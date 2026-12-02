@@ -338,7 +338,7 @@ def test_openrig_only_repo_is_fresh_install(v059_project, run_install) -> None:
 
 
 def test_upgrade_preserves(v059_project, run_install) -> None:
-    """Test 9: a -y upgrade of the v0.5.9 fixture keeps every user byte and backs up edits."""
+    """Test 9: a -y upgrade of the v0.5.9 fixture keeps every user byte, edited rules included."""
     local = (
         "openrig:\n  id_prefix: XYZ\nides: [claude, cursor]\n"
         "code_graph:\n  backend: none\n  base_branch: develop\n"
@@ -355,7 +355,7 @@ def test_upgrade_preserves(v059_project, run_install) -> None:
     user_files = ("LICENSE", "pyproject.toml", "uv.lock", ".gitattributes", "CLAUDE.local.md")
     (project / "CLAUDE.local.md").write_text("# my local notes\n", encoding="utf-8")
     user_shas = {rel: sha256(project / rel) for rel in user_files}
-    local_sha = sha256(project / ".agents/local/hacf.yml")
+    local_before = (project / ".agents/local/hacf.yml").read_bytes()
 
     run = run_install(project, "-y")
     assert run.returncode == 0, run.output
@@ -367,13 +367,17 @@ def test_upgrade_preserves(v059_project, run_install) -> None:
     assert settings["model"] == "sonnet"
     assert "Bash(make lint)" in settings["permissions"]["allow"]
     assert "Read(./secrets/**)" in settings["permissions"]["deny"]
-    assert sha256(project / ".agents/local/hacf.yml") == local_sha
+    # Every earlier byte is kept; the upgrade only appends the absent readme key.
+    appended = b"readme:\n  roadmap_path: docs/ROADMAP.md\n"
+    assert (project / ".agents/local/hacf.yml").read_bytes() == local_before + appended
     assert (project / ".agents/skills/team-own/SKILL.md").read_text(encoding="utf-8") == own_skill
     for rel, sha in user_shas.items():
         assert sha256(project / rel) == sha, rel
     backups = list((project / ".agents" / ".backup").glob("*/.agents/rules/python.md"))
-    assert [b.read_bytes() for b in backups] == [modified]
-    assert python_rules.read_bytes() == (REPO_ROOT / ".agents/rules/python.md").read_bytes()
+    # OPR.99.0.19.5 MR 3: an edited rule file is kept, never backed up and replaced.
+    assert backups == []
+    assert python_rules.read_bytes() == modified
+    assert "kept (edited): .agents/rules/python.md" in run.output
     lines = report_lines(run.output)
     assert any("the upgrade is complete" in line for line in lines), lines
     assert any("saved v0.5.x uninstaller" in line for line in lines), lines
@@ -425,6 +429,7 @@ def test_manifest_records_installed_commit(project: Path, run_install, upstream)
         "version", "installed_commit", "installed_at", "files",
         "settings_rules", "hooks", "blocks", "mcp_entries", "source", "ides",
         "installer_sha256",  # the saved installer copy (C2, OPR.99.0.10.3)
+        "language",  # the project language (OPR.99.0.19.5)
     }  # fmt: skip
     assert manifest["installed_commit"] == upstream.sha
     assert manifest["installed_at"].endswith("+00:00")

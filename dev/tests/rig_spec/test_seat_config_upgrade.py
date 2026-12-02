@@ -48,11 +48,31 @@ ALWAYS = (
     "bin/seat-config.py",
     "bin/progress-report.py",
     "bin/hacf-host.py",
+    "bin/grant-lint.py",
     "host.example.yml",
 )
 LEAD, EXEC = f"orch-lead@{RIG}", f"build-execute@{RIG}"
 RECORDED = FIXTURES / "rig-ps-full-0.7.21.json"  # a real 0.7.21 record, normalised (R79)
 NO_PROFILE = FIXTURES / "rig-ps-full-no-profile.json"
+
+LAUNCH_ASK = "Bash(rig up:*)"  # one of OpenRig 0.7.26's own launch asks (seat-rules.py)
+OWN_ASK = "Bash(git push *)"
+
+
+def status_record(
+    seat: str, deny: list[str] | None = None, ask: list[str] = (), planned: bool = False
+) -> dict:
+    """A fake 0.7.24-shape status record: the recorded rules sit at openRigAdds.claudeDeny.
+
+    `planned` is a planned claude-code account that has no claudeDeny (it holds no rules).
+    """
+    adds: dict = {"claudeAllow": [], "claudeAsk": list(ask)}
+    if deny is not None:
+        adds["claudeDeny"] = deny
+    basis = "planned" if planned else "recorded"
+    account = {"basis": basis, "runtime": "claude-code", "openRigAdds": adds}
+    return {"seat_ref": seat, "permissions": {"account": account}}
+
 
 FAKE_RIG = r"""#!/usr/bin/env python3
 import json, os, sys, time
@@ -177,12 +197,10 @@ class World:
         nodes = [recorded["orch.lead"], recorded["build.execute"], other]
         (self.fake / "ps.json").write_text(json.dumps(nodes))
         (self.fake / f"status-{LEAD}.json").write_text(
-            json.dumps({"seat_ref": LEAD, "permissions": {"selectionState": "inherit"}})
+            json.dumps(status_record(LEAD, planned=True))  # a seat that has never had rules
         )
         (self.fake / f"status-{EXEC}.json").write_text(
-            json.dumps(
-                {"seat_ref": EXEC, "permissions": {"desired": {"allow": [], "deny": ["Monitor"]}}}
-            )
+            json.dumps(status_record(EXEC, deny=["Monitor"]))
         )
         self.env = {
             "HOME": str(self.home),
@@ -301,6 +319,17 @@ def test_b_cleanroom_like_sets_the_key_beside_the_other(tmp_path: Path) -> None:
     assert "  replace: bin/brief.sh" in r.stdout
 
 
+def test_apply_copies_the_grant_lint_beside_brief(eta: World) -> None:
+    """OPR.99.0.17.4 MR 4a: an upgraded spec gets the lint its brief.sh runs, byte for byte."""
+    lint = eta.live / "bin" / "grant-lint.py"
+    assert not lint.exists()
+    r = eta.apply()
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "  add: bin/grant-lint.py" in r.stdout
+    assert lint.read_bytes() == (eta.src / "bin" / "grant-lint.py").read_bytes()
+    assert os.access(lint, os.X_OK)
+
+
 # --- (c) restore is byte-identical ---------------------------------------------------------------
 
 
@@ -312,10 +341,12 @@ def test_c_restore_is_byte_identical(eta: World) -> None:
     (backup,) = eta.backups()
     assert json.loads((backup / "seats" / f"{EXEC}.rollback.json").read_text()) == {
         "allow": [],
+        "ask": [],
         "deny": ["Monitor"],
     }
     assert json.loads((backup / "seats" / f"{LEAD}.rollback.json").read_text()) == {
         "allow": [],
+        "ask": [],
         "deny": [],
     }
     for name in ("SHA256SUMS", "plan.txt", f"seats/{LEAD}.before.json", "spec/rig.yaml"):
@@ -453,7 +484,7 @@ def _seven(w: World) -> list[str]:
     assert {(n["canonicalSessionName"].split("@")[0], n["profile"]) for n in nodes} == set(SEVEN)
     (w.fake / "ps.json").write_text(json.dumps(nodes))
     for m, _ in SEVEN:
-        status = {"seat_ref": f"{m}@{RIG}", "permissions": {"allow": [], "deny": []}}
+        status = status_record(f"{m}@{RIG}", deny=[])
         (w.fake / f"status-{m}@{RIG}.json").write_text(json.dumps(status))
     names = [f"{m}@{RIG}" for m, _ in SEVEN]
     return [n for n in names if n != LEAD] + [LEAD]
@@ -1272,7 +1303,8 @@ def test_r_an_edited_roles_yml_is_refused_with_its_diff_and_override_lines(eta: 
     assert "not expressible" not in r.stdout
     # OPR.99.0.14.8 MR 4: the shared treg deny is no part of this refusal's edit. The one line
     # naming it is HACF's own header entry, which the diff shows because the live file lacks it.
-    assert [line for line in out if TREG in line] == [TREG_HEADER]
+    changed = [line for line in out if line.startswith(("    +", "    -"))]  # not diff context
+    assert [line for line in changed if TREG in line] == [TREG_HEADER]
     a = eta.apply()
     assert a.returncode == 1
     assert REFUSED in a.stderr and CARRY[1].strip() in a.stderr
@@ -2081,12 +2113,187 @@ def test_w_the_eta_overrides_validate_on_the_shipped_defaults(tmp_path: Path) ->
 
 
 def test_w_the_eta_fixture_differs_only_by_the_allowed_tools() -> None:
-    """MR 8: eta's roles.yml is the shipped table less Monitor and TaskStop on three roles."""
+    """MR 8: eta's roles.yml is the shipped table less Monitor and TaskStop on three roles.
+
+    The fixture is a v0.6.7 table, so it has no bash_deny (v0.6.9).
+    """
     shipped = yaml.safe_load((HACF / "roles.yml").read_text())["roles"]
     mine = yaml.safe_load((ETA67 / "roles.yml").read_text())["roles"]
     for role, entry in shipped.items():
+        del entry["bash_deny"]
         if role in ("execute", "audit", "lead"):
             entry["tools_deny"] = [
                 t for t in entry["tools_deny"] if t not in ("Monitor", "TaskStop")
             ]
     assert mine == shipped
+
+
+# --- an edited bash_deny (OPR.99.0.17.7 MR 3, P118) --------------------------------------------
+
+ADDED = "Bash(git stash*)"
+PUSH = "Bash(git push*)"
+BASH_CARRY = f"      execute: {{bash_deny: {{remove_deny: [{PUSH}], add_deny: [{ADDED}]}}}}"
+
+
+def _bash_edit(roles: dict) -> None:
+    roles["execute"]["bash_deny"].remove(PUSH)
+    roles["execute"]["bash_deny"].append(ADDED)
+
+
+def test_b_upgrade_carries_a_bash_deny_add_and_remove(eta: World) -> None:
+    """The refusal prints the overrides.yml line; with it in place the seat rules hold the edit."""
+    _roles_edit(eta, _bash_edit)
+    r = eta.plan()
+    assert r.returncode == 1, r.stderr
+    out = r.stdout.splitlines()
+    at = out.index("  the overrides.yml lines that carry it:")
+    assert out[at + 1] == "    seats:"
+    printed = yaml.safe_load("\n".join(["seats:", out[at + 2]]))
+    assert printed == {
+        "seats": {"execute": {"bash_deny": {"remove_deny": [PUSH], "add_deny": [ADDED]}}}
+    }
+    assert "not expressible" not in r.stdout
+    (eta.live / "overrides.yml").write_text("\n".join(out[at + 1 : at + 3]) + "\n")
+    assert eta.plan().stdout.splitlines()[-1] == (
+        "  next: overrides.yml already carries these; re-run with --take-hacf roles.yml"
+    )
+    r = eta.plan("--take-hacf", "roles.yml")
+    assert "refused:" not in r.stdout, r.stdout
+    rules = next(
+        json.loads(line.split("rules: ", 1)[1])
+        for line in r.stdout.splitlines()
+        if "rules: {" in line and ADDED in line
+    )
+    assert ADDED in rules["deny"] and PUSH not in rules["deny"]
+    shipped = yaml.safe_load((HACF / "roles.yml").read_text())["roles"]["execute"]["bash_deny"]
+    assert f"default vs override: execute.bash_deny default {len(shipped)} denies" in r.stdout
+
+
+def test_b_one_line_carries_both_lists_of_a_role(eta: World) -> None:
+    """A role with a tools_deny and a bash_deny edit gets one overrides.yml line for both."""
+
+    def change(roles: dict) -> None:
+        _bash_edit(roles)
+        roles["execute"]["tools_deny"].append("Bash")
+
+    _roles_edit(eta, change)
+    out = eta.plan().stdout.splitlines()
+    lines = [line for line in out if line.startswith("      execute: ")]
+    assert len(lines) == 1
+    assert yaml.safe_load(lines[0].strip())["execute"] == {
+        "tools": {"add_deny": ["Bash"]},
+        "bash_deny": {"remove_deny": [PUSH], "add_deny": [ADDED]},
+    }
+
+
+def test_b_a_removed_universal_ban_is_not_carried(eta: World) -> None:
+    """A universal ban removed in the live table is named, never printed as a carry line."""
+    gone = "Bash(git rebase*)"
+    _roles_edit(eta, lambda roles: roles["lead"]["bash_deny"].remove(gone))
+    r = eta.plan()
+    assert r.returncode == 1
+    assert "the overrides.yml lines that carry it:" not in r.stdout
+    assert (
+        "  not expressible in overrides.yml (move them by hand, then use --take-hacf roles.yml): "
+        f"lead.bash_deny ({gone})"
+    ) in r.stdout.splitlines()
+
+
+def test_b_a_live_table_without_bash_deny_takes_heads(eta: World) -> None:
+    """No list in the live roles.yml is no difference: the file is replaced, not refused."""
+    _roles_edit(eta, lambda roles: [entry.pop("bash_deny") for entry in roles.values()])
+    r = eta.plan()
+    assert "refused:" not in r.stdout, r.stdout
+    assert TEXT_ONLY in r.stdout.splitlines()
+    a = eta.apply()
+    assert a.returncode == 0, a.stdout + a.stderr
+    assert (eta.live / "roles.yml").read_bytes() == (eta.src / "roles.yml").read_bytes()
+
+
+# --- MR 9i (P137): the recorded ask survives the plan's rules and the rollback ------------------
+
+
+def _seat_block(text: str, session: str) -> list[str]:
+    """The lines a plan prints under one seat."""
+    lines = text.splitlines()
+    start = next(i for i, x in enumerate(lines) if x.startswith(f"  {session} ("))
+    block = []
+    for line in lines[start + 1 :]:
+        if not line.startswith("    "):
+            break
+        block.append(line.strip())
+    return block
+
+
+def test_9i_the_plan_merges_the_seats_record_and_the_rollback_carries_its_ask(eta: World) -> None:
+    """Plan: rules are the role's denies plus the record's, and its own ask; never empty lists."""
+    record = status_record(EXEC, deny=["Monitor", "Bash(rm -rf *)"], ask=[LAUNCH_ASK, OWN_ASK])
+    (eta.fake / f"status-{EXEC}.json").write_text(json.dumps(record))
+    r = eta.plan()
+    assert r.returncode == 1, r.stderr
+    block = _seat_block(r.stdout, EXEC)
+    rules_line = next(x for x in block if x.startswith("rules: "))
+    rules = json.loads(rules_line.removeprefix("rules: "))
+    assert list(rules) == ["allow", "ask", "deny"]
+    assert rules["ask"] == [OWN_ASK] and LAUNCH_ASK not in rules["ask"]
+    assert "Bash(rm -rf *)" in rules["deny"] and len(rules["deny"]) > 100  # the role's denies too
+    rollback_line = next(x for x in block if x.startswith("rollback rules: "))
+    rollback = json.loads(rollback_line.removeprefix("rollback rules: "))
+    assert rollback == {"allow": [], "ask": [OWN_ASK], "deny": ["Monitor", "Bash(rm -rf *)"]}
+    print(rules_line[:160])
+    print(next(x for x in block if x.startswith("rollback: ")))
+    print(rollback_line)
+    a = eta.apply()
+    assert a.returncode == 0, a.stdout + a.stderr
+    (backup,) = eta.backups()
+    saved = json.loads((backup / "seats" / f"{EXEC}.rollback.json").read_text())
+    assert saved == rollback and saved != {"allow": [], "deny": []}
+    assert json.loads((backup / "seats" / f"{EXEC}.json").read_text()) == rules
+
+
+def test_9i_a_record_with_no_deny_list_makes_the_rollback_unknown_and_apply_refuses(
+    eta: World,
+) -> None:
+    """No deny list and no planned account: rollback unknown, rules manual, apply refuses."""
+    (eta.fake / f"status-{EXEC}.json").write_text(json.dumps({"permissions": {"account": {}}}))
+    r = eta.plan()
+    block = _seat_block(r.stdout, EXEC)
+    assert any(x.startswith("rollback: unknown") for x in block), block
+    rules_line = next(x for x in block if x.startswith("rules: manual ("))
+    assert "seat-config refused" not in rules_line and "no recorded denies found" in rules_line
+    assert not any(x.startswith("rules: {") for x in block)  # never the role's rules alone
+    before = tree(eta.live)
+    a = eta.apply()
+    assert a.returncode != 0 and "rollback is unknown" in a.stderr
+    assert tree(eta.live) == before and eta.backups() == []
+
+
+def test_9i_a_planned_account_without_claude_deny_has_an_empty_rollback(eta: World) -> None:
+    """P115: that shape means no recorded rules, so the rollback is empty (and its asks)."""
+    record = status_record(EXEC, ask=[LAUNCH_ASK, OWN_ASK], planned=True)
+    (eta.fake / f"status-{EXEC}.json").write_text(json.dumps(record))
+    r = eta.plan()
+    block = _seat_block(r.stdout, EXEC)
+    line = next(x for x in block if x.startswith("rollback rules: "))
+    assert json.loads(line.removeprefix("rollback rules: ")) == {
+        "allow": [],
+        "ask": [OWN_ASK],
+        "deny": [],
+    }
+
+
+def test_9i_an_unreadable_status_record_prints_no_rules(eta: World) -> None:
+    """No record, no merge: the role's rules are never printed in its place."""
+    (eta.fake / f"status-{EXEC}.json").unlink()
+    r = eta.plan()
+    block = _seat_block(r.stdout, EXEC)
+    assert any(x.startswith("rules: manual (") for x in block), block
+    assert not any(x.startswith("rules: {") for x in block)
+    assert any(x.startswith("rollback: unknown") for x in block)
+
+
+def test_9i_ops_rollback_paragraph_names_ask() -> None:
+    """OPS.md's "Rollback, per seat" says the rollback holds allow, ask and deny."""
+    text = (HACF / "OPS.md").read_text(encoding="utf-8")
+    section = text.split("## Rollback, per seat", 1)[1].split("\n## ", 1)[0]
+    assert "`allow`, `ask` and `deny`" in section and "launch asks" in section

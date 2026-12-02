@@ -613,9 +613,13 @@ def prepare_project(scratch: Path, arm: int) -> Path:
     must(["git", "init", "-q", "-b", "main"], project, env)
     commit_all(project, env, "workload: seed and missions")
     installer_home = private_dir(scratch / "install-home")
+    # R1: the installer checks that its own version is HEAD's, so it runs from HEAD's blob. An
+    # uncommitted version bump in the work tree then cannot fail the install.
+    installer = private_dir(scratch / "installer") / "HACF-install.sh"
+    blob = must(["git", "-C", str(CHECKOUT), "show", "HEAD:HACF-install.sh"], scratch, env)
+    installer.write_text(blob, encoding="utf-8")
     must(
-        ["bash", str(CHECKOUT / "HACF-install.sh"), f"--source={CHECKOUT}", "--rig", "-y",
-         "--ides=claude"],
+        ["bash", str(installer), f"--source={CHECKOUT}", "--rig", "-y", "--ides=claude"],
         project,
         clean_env(scratch, HOME=str(installer_home)),
     )  # fmt: skip

@@ -1,17 +1,48 @@
+<!--
+README standard. `python3 .agents/scripts/hyper_readme.py check` reads this file.
+
+Fixed by the standard (keep as it is):
+- the section order: banner, pitch block, badges, introduction, Features, your other sections,
+  Roadmap, References, License;
+- the headings "Features" (no version in it), "Roadmap" with "Built" and "Planned", and "References";
+- the pitch shape: the two hacf:pitch marker comments, an intro that names no version and ends with
+  a colon, then one bullet per released version, oldest first, each ending "(vX.Y.Z);" and the last
+  "(vX.Y.Z).";
+- the Features shape: one "### <title> (vX.Y.Z)" subsection per released version, oldest first;
+- the References section.
+
+Set per project: the name, the tagline, the intro, the badge slug (owner/repository) and the
+Features content.
+
+Images (`python3 .agents/scripts/hyper_media.py icon|banner <master>` makes the sizes):
+embed the size just above the displayed size (for example `icon-256.webp` for a 128 px display).
+
+Until the v0.1.0 release, Features and Built name v0.1.0 while docs/ROADMAP.md lists it as Planned.
+-->
+
 <div align="center">
-    <!-- <img src="./media/logo.png" alt="{{PROJECT_NAME}} Logo" width="200" height="200"/> -->
+    <!-- <img src="assets/brand/icon-256.webp" alt="{{PROJECT_NAME}} icon" width="128"/> -->
     <h1>{{PROJECT_NAME}}</h1>
     <h3><em>{{PROJECT_DESCRIPTION}}</em></h3>
 </div>
 
 <p align="center">
-    <strong>{{PROJECT_DESCRIPTION}}</strong>
+    <!-- <img src="assets/brand/banner-1280x720.webp" alt="{{PROJECT_NAME}} banner" width="640"/> -->
 </p>
 
+<!-- hacf:pitch -->
 <p align="center">
-    <a href="https://github.com/{{GITHUB_USERNAME}}/{{REPO_NAME}}/releases/latest"><img src="https://img.shields.io/badge/release-v0.1.0-blue" alt="Latest Release"/></a>
-    <a href="https://github.com/{{GITHUB_USERNAME}}/{{REPO_NAME}}/stargazers"><img src="https://img.shields.io/github/stars/{{GITHUB_USERNAME}}/{{REPO_NAME}}?style=social" alt="GitHub stars"/></a>
-    <a href="https://github.com/{{GITHUB_USERNAME}}/{{REPO_NAME}}/blob/main/LICENSE"><img src="https://img.shields.io/github/license/{{GITHUB_USERNAME}}/{{REPO_NAME}}" alt="License"/></a>
+    <strong>{{PROJECT_NAME}} is {{ONE_LINE_WHAT_IT_IS}}. {{HOW_IT_WORKS}} It covers {{THE_PATH_OR_SCOPE}}:</strong>
+</p>
+
+<!-- one bullet per released version, oldest first -->
+- {{SHORT_CLAUSE}} (v0.1.0).
+<!-- /hacf:pitch -->
+
+<p align="center">
+    <a href="https://github.com/{{REPO_SLUG}}/releases/latest"><img src="https://img.shields.io/badge/release-v0.1.0-blue" alt="Latest Release"/></a>
+    <a href="https://github.com/{{REPO_SLUG}}/stargazers"><img src="https://img.shields.io/github/stars/{{REPO_SLUG}}?style=social" alt="GitHub stars"/></a>
+    <a href="https://github.com/{{REPO_SLUG}}/blob/main/LICENSE"><img src="https://img.shields.io/github/license/{{REPO_SLUG}}" alt="License"/></a>
 </p>
 
 ---
@@ -19,17 +50,25 @@
 ## Table of Contents
 
 - [🤔 What is {{PROJECT_NAME}}?](#-what-is-{{PROJECT_NAME}})
+- [✨ Features](#-features)
 - [⚡ Get Started](#-get-started)
 - [📚 Core Architecture](#-core-architecture)
 - [📂 Directory Structure](#-directory-structure)
 - [🤖 Supported Integrations & Commands](#-supported-integrations--commands)
 - [📖 Detailed Tutorials & Scripts](#-detailed-tutorials--scripts)
 - [ Support](#-support)
+- [🗺️ Roadmap](#️-roadmap)
+- [📚 References](#-references)
 - [📄 License](#-license)
 
 ## 🤔 What is {{PROJECT_NAME}}?
 
 [Insert a detailed explanation of the problem this project solves and its high-level approach.]
+
+## ✨ Features
+
+### {{SHORT_TITLE}} (v0.1.0)
+- **{{FEATURE_NAME}}**: {{FEATURE_DESCRIPTION}}.
 
 ## ⚡ Get Started
 
@@ -80,6 +119,21 @@ This project is built using the Hypergraph Agentic Coding Framework. The followi
 ##  Support
 
 For support, bug reports, or feature requests, please open a GitHub issue. 
+
+## 🗺️ Roadmap
+
+The plan is kept in [docs/ROADMAP.md](docs/ROADMAP.md).
+
+### Built
+- v0.1.0: {{FIRST_RELEASE_TITLE}}
+
+### Planned
+
+## 📚 References
+
+List every paper or source that this project's methods, equations, parameters or test oracles rely
+on: a full citation, the DOI, and what it is used for. Never invent a citation, and do not commit
+copyrighted PDFs.
 
 ## 📄 License
 

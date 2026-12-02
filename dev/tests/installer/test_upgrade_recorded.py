@@ -128,7 +128,9 @@ def test_upgrade_keeps_recorded_ides(project: Path, run_install) -> None:
 
     run = run_install(project, "-y", "--ides=cursor,claude,cursor")
     assert run.returncode == 0, run.output
-    assert "(recorded)" not in run.output
+    # The language line has its own "(recorded)" (OPR.99.0.19.5); no other line may carry one.
+    others = [line for line in run.output.splitlines() if "language: " not in line]
+    assert not [line for line in others if "(recorded)" in line]
     assert manifest_of(project)["ides"] == ["claude", "cursor"]
     assert (project / ".cursor").is_dir()
 

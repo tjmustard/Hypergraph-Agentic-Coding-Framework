@@ -845,6 +845,68 @@ def test_pause_stop_with_an_unverified_snapshot_stays_paused_and_up(park, capsys
     assert park.record()["state"] == "paused-by-person" and park.calls("down ") == []
 
 
+# --------------------------------------------------------------- R10: manual verbs leave a line
+
+
+def manual_lines(park) -> list[str]:
+    """The `manual ...` lines of supervisor.log, without their time."""
+    return [
+        x.partition(" ")[2] for x in park.log().splitlines() if x.partition(" ")[2][:7] == "manual "
+    ]
+
+
+def test_each_manual_verb_logs_one_line(park, capsys) -> None:
+    """R10: each manual verb writes `manual <verb> <rig> by <who> -> <result>`."""
+    assert run(park, capsys, "pause", RIG, "--reason", "t")[0] == 0
+    assert manual_lines(park) == [f"manual pause {RIG} by a-person -> done"]
+    park.put_record("running", down="none")
+    assert run(park, capsys, "park", RIG)[0] == 0
+    park.stopped()
+    assert run(park, capsys, "restore", RIG)[0] == 0
+    park.put_record("running", down="none")
+    assert run(park, capsys, "resume", RIG)[0] == 0
+    assert manual_lines(park) == [
+        f"manual pause {RIG} by a-person -> done",
+        f"manual park {RIG} by a-person -> done",
+        f"manual restore {RIG} by a-person -> done",
+        f"manual resume {RIG} by a-person -> done",
+    ]
+
+
+def test_a_manual_verb_that_fails_or_is_refused_says_so(park, capsys) -> None:
+    """R10: the result is not always done."""
+    park.rig.reply(SNAPSHOTS, "No snapshots\n")
+    assert run(park, capsys, "park", RIG)[0] == 1
+    assert manual_lines(park) == [f"manual park {RIG} by a-person -> failed (exit 1)"]
+    code = park.tool.main(["restore", RIG])
+    capsys.readouterr()
+    assert code == 2
+    assert manual_lines(park)[-1].startswith(f"manual restore {RIG} by a-person -> refused: ")
+
+
+def test_manual_lines_are_never_supervisor_cycles(host, tool, capsys) -> None:
+    """R10: the tick and park readers skip a `manual` line, whatever it says."""
+    host.write_config("projects: {}\n")
+    lines = [
+        "2026-01-01T00:00:00Z manual park m-rig by person -> done",
+        "2026-01-01T00:00:01Z manual restore m-rig by person -> done seconds=5.0",
+        "2026-01-01T00:00:02Z manual pause m-rig by person -> tick start",
+    ]
+    (host.state).mkdir(parents=True, exist_ok=True)
+    (host.state / "supervisor.log").write_text("\n".join(lines) + "\n")
+    park_log, restored, last_tick = tool._park_history()
+    assert (park_log, restored, last_tick) == ([], {}, None)
+    assert tool._queued_lines() == []
+
+
+def test_cmd_unbuilt_is_gone(tool) -> None:
+    """R11: no verb is "not in this build"; the placeholder and its registration are removed."""
+    assert not hasattr(tool, "cmd_unbuilt")
+    assert all(handler.__name__ != "cmd_unbuilt" for handler in tool.HANDLERS.values())
+    source = (Path(tool.__file__)).read_text()
+    assert "unbuilt" not in source and "not in this build" not in source
+
+
 def seat(park) -> None:
     """The caller is a seat of the rig."""
     park.monkeypatch.setenv("OPENRIG_SESSION_NAME", f"build-execute@{RIG}")

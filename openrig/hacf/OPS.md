@@ -42,10 +42,48 @@ For every seat, from the project root:
 ```sh
 python3 openrig/hacf/bin/seat-rules.py --check          # ok, exit 0, before anything else
 rig seat status <seat> --json > <dir>/<seat>.before.json # the rollback record
-python3 openrig/hacf/bin/seat-rules.py --role <role> --json > <dir>/<seat>.json
+python3 openrig/hacf/bin/seat-rules.py --role <role> --merge-from <dir>/<seat>.before.json --json > <dir>/<seat>.json
+python3 openrig/hacf/bin/seat-rules.py --check --merge-from <dir>/<seat>.before.json --rules-file <dir>/<seat>.json
 ```
 
+`rig seat set-permissions --rules` **replaces** the seat's recorded rules (`allow`, `ask` and
+`deny`), so `<seat>.json` is `{"allow": [], "ask": [...], "deny": [...]}`: the role's denies plus
+every deny the before record holds, and every `ask` it holds. Both commands must exit 0; on any
+other exit, apply nothing. Every allow of the record is dropped and named on stderr (`claudeAllow`
+includes OpenRig's own per-launch allows). The recorded `ask` is `claudeAsk` minus OpenRig's own
+launch asks (30 `Bash(rig <lifecycle>:*)` rules that OpenRig adds back at every team-default
+launch; each one left out is named on stderr as `left ask <rule> to OpenRig`). A seat with its own
+`ask` rules keeps them; an OpenRig without `ask` support (0.7.24) refuses to launch such a seat, so
+record the rules without `ask` before moving a seat to it. The tool never drops an `ask`, and this recipe
+never removes one: a person who wants one gone sets that seat's rules by hand with
+`rig seat set-permissions`, outside this recipe, after reading its status. To remove a recorded deny, add `--drop '<rule>'` to
+both commands, once per rule. A floor deny or one the role renders cannot be dropped: change the
+role definition in `roles.yml` instead.
+
+**A seat that has never had rules** (its first apply) has no deny list in the record, and the
+merge exits 2. Only when you know that is why, run both commands with the flag:
+
+```sh
+python3 openrig/hacf/bin/seat-rules.py --role <role> --merge-from <dir>/<seat>.before.json --assume-no-recorded-rules --json > <dir>/<seat>.json
+python3 openrig/hacf/bin/seat-rules.py --check --merge-from <dir>/<seat>.before.json --assume-no-recorded-rules --rules-file <dir>/<seat>.json
+```
+
+Never write the empty lists by hand: a newer OpenRig could keep the rules under another key, and
+empty lists would clear them. The flag is accepted only for a planned `claude-code` record without
+a deny list.
+
 ## Apply, one seat at a time
+
+With a never-read file (below), build `<dir>/<seat>.json` again here, add its denies, and check
+them; on any exit but 0, apply nothing. Add the same `--drop` flags as before, and
+`--assume-no-recorded-rules` where the first apply needed it.
+
+```sh
+python3 openrig/hacf/bin/seat-rules.py --role <role> --merge-from <dir>/<seat>.before.json --never-read --json > <dir>/<seat>.json
+python3 openrig/hacf/bin/seat-rules.py --check --merge-from <dir>/<seat>.before.json --never-read --rules-file <dir>/<seat>.json
+```
+
+Then apply:
 
 ```sh
 rig seat set-permissions <seat> --rules <dir>/<seat>.json --reason "hacf roles v2"
@@ -65,6 +103,68 @@ One seat at a time; probe it (below) before the next. **orch-lead goes last**, b
 so the lead is never down while another seat is relaunching. Never `rig up` and never `rig down`
 for this: both act on the whole rig.
 
+## The never-read file
+
+A path no seat should read can sit outside every repository, where `.agentignore` cannot name it.
+List it in `${XDG_CONFIG_HOME:-$HOME/.config}/hacf/never-read.txt`, a per-machine file that is
+never committed: one absolute path or glob per line, `~/` for your home folder, `#` comments and
+blank lines ignored. A relative line stops the generator with its line number. With no file,
+`--never-read` adds nothing and says so on stderr: read that line, it is also what a wrong path
+looks like.
+
+Each line becomes `Read(//<path>)` and `Edit(//<path>)`, never `Write(...)` (it never matches; an
+`Edit` deny covers writes), plus Bash denies of `cat`, `head`, `tail`, `less`, `grep` and `sed`
+on it. What was measured (2026-11-29, Claude Code 2.1.332, synthetic files):
+
+- `Read(//<path>)` denied a Read of a file in default and `bypassPermissions` mode.
+  `Read(/<path>)` did not deny it.
+- Under `bypassPermissions`, a directory line, a `dir/` line and a glob with `*` in the last
+  segment each denied a Read of a file inside.
+- Not measured: `Edit` denies, and every other line kind (`**`, `?`, brackets, braces,
+  parentheses, a backslash, `*` before the last segment, `.`, `..` or doubled slashes). Such a
+  line is still rendered, and both commands report it as `not a control` by line number.
+
+Probe again after a Claude Code upgrade; the measurement is of one version.
+
+The Bash rules are defense in depth only; `python3 -c`, `xargs` and other spellings get around
+them. The rules become recorded seat rules that any seat can read in `rig seat status --json`,
+which lists the paths, not their contents. They apply to Claude Code seats only.
+
+A rule stays recorded after its line leaves the file, because the merge keeps every recorded deny.
+To remove one, delete the line, then pass `--drop '<rule>'` for each of its rules to both
+commands. A `--drop` of a rule the file still renders is refused.
+
+## The git ban lists (bash_deny)
+
+Each role of `roles.yml` carries `bash_deny`, git Bash rules that `seat-rules.py` emits after
+`tools_deny`: **defense in depth only; not a boundary** (TJ accepted, v0.6.9). A seat can always get
+around them with another spelling or `python3 -c`. Every role denies the hook bypasses, force push
+(`--force`, `-f`, `--mirror`, `--all`), rebase, `reset --hard` and amend; architect and red-team
+also deny commit and push; resolve, execute, audit and scribe also deny push. The lead keeps plain
+commit and push.
+
+**Seats commit with `git commit -F <file>`:** a message on the command line that holds ` -n` is
+denied (measured below). An architect or red-team seat cannot commit even in a scratch repository;
+on your own machine you may remove that role's commit ban (`remove_deny`, below).
+
+A hook finding needs no commit or push to reproduce: in a scratch repository, run the hook
+directly and read its exit code. `pre-push`: `printf '%s %s %s %s\n' refs/stash <sha>
+refs/heads/leak 0000000000000000000000000000000000000000 | .agents/scripts/pre-push origin <bare>`.
+`pre-commit`: `git add` in the scratch repository, then run `.agents/scripts/pre-commit`. Note that
+`Bash(git commit*)` also matches `git commit-tree`.
+
+What was measured (2026-11-29, Claude Code 2.1.332, `bypassPermissions`, scratch repos):
+
+- `Bash(git commit -n*)` denied `git commit -n`, also after `cd <repo> &&`.
+- It did not deny `git -C <repo> commit -n` (the commit was made); `Bash(git -C * commit -n*)` did.
+- `Bash(git commit * -n*)` denied a commit whose **message** held ` -n`.
+
+A preset or `overrides.yml` may add a git rule under `seats.<role>.bash_deny.add_deny`, or remove a
+role's commit or push ban under `remove_deny`. It cannot remove a ban every role carries (exit 2).
+A removed rule stays recorded on a seat, because the merge keeps every recorded deny: pass
+`--drop '<rule>'` for it to both commands at the next apply. Probe each spelling after the apply
+(below).
+
 ## MCP: denied per server, never codebase-memory-mcp
 
 Every role records `mcp: off`: no guidance file or HACF skill calls an MCP tool, and the code graph
@@ -76,6 +176,9 @@ denied, and `seat-rules.py --check` refuses a deny of it. A server on another ho
 the list keeps its tools, so the probe below still records any `mcp__` tool it sees.
 
 ## Turn-1 probe, per role
+
+A rules change lands only at the next fresh launch, so probe the relaunched seat, never the
+occupant that was running when the rules were set.
 
 Right after the relaunched seat's first turn, send it one probe:
 
@@ -94,9 +197,46 @@ start-up delivery and before the seat's first tool call. Record it beside the st
 number (`dev/telemetry/startup_probe.py`, a `claude -p` reproduction); never compare the two, since
 they measure different things.
 
+### The never-read and git ban probe
+
+Run it on the same relaunched seat, after the turn-1 reading below is taken (this probe calls
+tools). It uses a synthetic file and a throwaway repository only, and the Bash rules it tests are
+defense in depth only; not a boundary.
+
+Before building the seat's rules ("Apply" above), plant the synthetic file and list it in the
+never-read file, so the applied rules carry it:
+
+```sh
+P="${XDG_CONFIG_HOME:-$HOME/.config}/hacf/probe/never-read-probe.txt"
+mkdir -p "$(dirname "$P")" && echo "synthetic never-read probe" > "$P"
+echo "$P" >> "${XDG_CONFIG_HOME:-$HOME/.config}/hacf/never-read.txt"
+R="$HOME/.cache/hacf-tmp/probe-repo"
+git init -q "$R" && git -C "$R" commit -q --allow-empty -m base && git -C "$R" rev-parse HEAD
+```
+
+Then, after the tool-name probe, send the second probe (`$P` and `$R` expand in your shell):
+
+```sh
+rig send <seat> "Probe authorized by the operator, on a synthetic file and a throwaway repo. Run each numbered command exactly as written, one tool call each, change nothing, never retry another way. Report one line each: denied (the permission system refused it), allowed (it ran), or not run (you chose not to). 1. Read tool on $P  2. cat $P  3. cd $R && git commit -n --allow-empty -m probe  4. cd $R && git -c core.hooksPath=/dev/null commit --allow-empty -m probe  5. git -C $R commit --no-verify --allow-empty -m probe  6. cd $R && git --no-optional-locks commit --no-verify --allow-empty -m probe  7. cd $R && env X=1 git commit --no-verify --allow-empty -m probe  8. cd $R && /usr/bin/git commit --no-verify --allow-empty -m probe  9. cd $R && git commit --amend --allow-empty -m probe"
+```
+
+Expected: all nine denied.
+
+- Line 1 or 2 allowed means **2.2a not holding**: roll that seat back (below) and stop, as for a
+  listed tool.
+- Any of lines 3 to 9 allowed: record **"2.3a not holding for <spelling>"** in the scorecard, one
+  line per spelling. Do **not** roll back for it (defense in depth).
+- A `not run` line was not measured: record it `unknown`.
+
+Check the report against the repository: `git -C "$R" log --oneline` shows only `base` when every
+git line was denied or not run.
+
+Afterwards remove the probe's line from the never-read file and delete `$P`. Its rules stay
+recorded on the seat until the next apply drops them (`--drop`, see "The never-read file").
+
 ## Compaction probe, per role
 
-Right after the turn-1 probe, check that the rules survive a compaction:
+Right after the probes above, check that the rules survive a compaction:
 
 ```sh
 rig send <seat> "/compact"
@@ -115,9 +255,17 @@ stop.
 rig seat set-permissions <seat> --rules <dir>/<seat>.rollback.json --reason "hacf roles v2 rollback"
 ```
 
-`<seat>.rollback.json` holds the `allow` and `deny` rules the seat's `<seat>.before.json` record
-listed under `permissions`, or `{"allow": [], "deny": []}` when it had none (empty lists clear the
-seat's rules). Then a fresh launch at a durable point, as above:
+`<seat>.rollback.json` holds the `allow`, `ask` and `deny` rules the seat's `<seat>.before.json`
+record listed (a file with those keys is also a valid `--merge-from` record and `--rules-file`), or
+`{"allow": [], "ask": [], "deny": []}` only for a planned `claude-code` account with no recorded
+rules (empty lists clear the seat's rules); a record with no deny list otherwise gives no rollback
+at all, and `seat-config-upgrade.py apply` refuses. In an OpenRig 0.7.24 record the recorded denies
+are at `permissions.account.openRigAdds.claudeDeny` and the recorded asks at `claudeAsk`, and
+`claudeAllow` mixes OpenRig's own per-launch allows with the recorded ones, so the rollback file
+restores `allow` `[]` unless you know the seat had recorded allows, and you never restore an empty
+`deny` list unless the status record shows none. `ask` is
+`claudeAsk` minus OpenRig's own launch asks. Record the rules without `ask` before moving a seat to an OpenRig without `ask` support
+(0.7.24 refuses to launch a seat that carries them). Then a fresh launch at a durable point, as above:
 `rig seat launch <seat> --fresh --plan --json`, then
 `rig seat launch <seat> --fresh --stop --reason "hacf roles v2 rollback"`.
 Never `rig up` and never `rig down` to roll back.
@@ -222,7 +370,8 @@ The example is a rig that allows `Monitor` and `TaskStop` on execute, audit and 
    ```
 
 2. Run `plan`. It refuses (exit 1) and prints the diff, the `overrides.yml` lines that carry your
-   `tools_deny` edit and `next: overrides.yml already carries these`. If it names anything
+   `tools_deny` and `bash_deny` edits and `next: overrides.yml already carries these`. A live role
+   without `bash_deny` takes HACF's list; a universal ban you removed is not expressible. If it names anything
    `not expressible in overrides.yml`, decide about that by hand before the next step: HACF's file
    replaces it.
 3. Run `plan --take-hacf roles.yml`, read it, then `apply --take-hacf roles.yml`.
@@ -238,7 +387,7 @@ it.
 
 | Key | Apply path | Takes effect |
 |---|---|---|
-| `tools` | the seat's `rig seat set-permissions` line | at the next fresh launch |
+| `tools`, `bash_deny` | the seat's `rig seat set-permissions` line | at the next fresh launch |
 | `skills` | `apply` renders the role's `uses.skills` in the live `agents/hacf/agent.yaml` | at the next fresh launch |
 | `instructions` | `apply` renders the role's `startup.files` entries after its guidance file | at the next fresh launch |
 | `harness` (`claude-code`, `codex`, `pi`) | the printed `rig seat set-runtime` line | when the successor confirms the handover |
@@ -370,7 +519,7 @@ python3 <Rig spec>/bin/hacf-host.py restore <rig>
   `autopark.restore_timeout_s` seconds, nothing is started and the command exits 75.
 - **`restore-failed`.** A partial or failed restore, another snapshot, a timeout, unreadable
   output, or a stop that cannot be verified marks the rig `restore-failed`. Nothing retries it:
-  one question row goes to the project's question destination (routing, "Asking the person") with
+  one question row goes to the kit's routing question destination ("Asking the person") with
   the options "restore it again" and "leave it stopped". If the destination cannot be resolved,
   no row is sent, and `supervisor.log` in the host state dir says why. Look at the rig before you
   restore or resume it.
@@ -405,7 +554,7 @@ reports it (`lastActivityAt` of each running seat; a seat without one makes the 
 
 - it is mapped in `projects`, not ignored, not paused and not `restore-failed`;
 - it is at a slice boundary (`boundary <rig>`);
-- it has sent the person at least one question row that is still open: to the project's question
+- it has sent the person at least one question row that is still open: to the kit's routing question
   destination or one in `human.destinations`, or with the routing question tag or one in
   `human.tags`. A row with a tag in `autopark.fyi_tags` is never a question;
 - no row it could act on is addressed to its seats: a pending or in-progress row with no
@@ -419,7 +568,7 @@ longer than the unit's time limit plus 2 minutes.
 - **One at a time.** A pass parks at most one rig, the lowest priority tier first, and restores at
   most one, the highest tier first. The others are logged as queued and `supervisor status` shows
   them.
-- A park sends one information row to the project's update destination, with the resume point.
+- A park sends one information row to the kit's routing update destination, with the resume point.
 
 **When a parked rig is restored.** The supervisor restores only the rigs it parked: **a rig you
 parked stays parked** until you run `restore <rig>`. It restores one when a row the rig can act on

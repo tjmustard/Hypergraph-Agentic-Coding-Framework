@@ -42,7 +42,7 @@ so it never overwrites your lore. It is also refused inside an engine phase (`HA
 
 | Status | Meaning |
 |---|---|
-| PROPOSED | Written by an agent or imported; waiting for a person. A PROPOSED node with `origin: user-decision` already binds agents until it is rejected. |
+| PROPOSED | Written by an agent or imported; waiting for a person. A PROPOSED node with `origin: user-decision` already binds agents until it is rejected. No verb creates a new `user-decision` node (the existing ones stay binding); a person makes a decision binding by approving it to CANON. |
 | CANON | Approved by a person. Binding on every agent. A **stale** CANON node (its anchors changed or vanished) stays binding until it is retired or superseded. |
 | REJECTED | Turned down; node and body are kept. |
 | SUPERSEDED | Replaced by a newer CANON node. |
@@ -62,7 +62,8 @@ anything CANON.
 ## The approval flow
 
 Approval happens in `/hyper-lore-approve`, or in `/hyper-audit` Phase 3.5 for the nodes a slice
-proposed. Both follow the same steps, one node per approval — there is no approve-all:
+proposed. Both follow the same steps, one node per approval — there is no approve-all. Many nodes at once
+take a separate path that the person runs ([below](#the-lore-gate-is-procedural)):
 
 1. **One request.** `approval-request <ID>` prints the exact body that will be hashed, its sha256, a
    random nonce and every id the approval would supersede or retire. It writes a pending record under
@@ -88,20 +89,98 @@ confirmation prompt (the ticketless TTY fallback). Otherwise it exits 4.
 
 **Permission modes.** Lore approvals need Claude Code's **default or acceptEdits** mode. The gate hook
 denies the gated verbs (approve, reject, retire, reopen, review) in bypassPermissions, dontAsk and plan
-mode with "switch to default or acceptEdits (Shift+Tab) and retry". Every gated verb is also refused
-under `HACF_AUTONOMOUS=1`, which the workflow engine sets: an engine run can propose lore, never approve
-it.
+mode with "switch to default or acceptEdits (Shift+Tab) and retry". `apply-review` is denied to an agent
+in every permission mode, and never gets a ticket. Every gated verb, `apply-review` included, is also
+refused under `HACF_AUTONOMOUS=1`, which the workflow engine sets: an engine run can propose lore, never
+approve it.
 
 After an approval session, `/hyper-lore-approve` recommends a commit that touches only lore paths; it
 does not commit for you.
 
+## The lore gate is procedural
+
+On both paths below, approval stops accidents and rule-following agents, not a determined seat. A record
+of a bulk apply says what it can: it shows a human-run path; it cannot prove that a person, not a seat,
+chose. A seat that fakes a terminal, fills in the page or an export itself, or writes the graph directly
+is not stopped.
+
+**One node.** The conversation above: `approval-request`, your answer and warrant, then the gated command.
+
+**Many nodes.** Bulk approval is on since v0.6.9 (the person approved the decision that adds this
+path); a release turns it on only after the person approves the superseding decision. That decision
+supersedes the earlier conversational-gate decision where they differ, which is on bulk approval; the
+earlier decision's other protections stay binding.
+
+1. A seat may run `python3 .agents/scripts/hyper_lore.py review-page [--all-projects]`. It writes one
+   offline page of every PROPOSED node, and every stale CANON node, with its effects, and records the
+   batch's id, nonce, expiry (24 hours by default) and body hashes in each project. It changes no node.
+   The seat tells the person where the page is.
+2. The person chooses each node individually (nothing is pre-selected and no control sets more than one).
+   Every choice except keep needs a warrant: the person writes it, or for an approve presses that node's
+   "Use example" button, which fills its box with `Approved: <id> <title>`. The person then presses "Copy
+   chosen decisions", which puts a `hacf.lore-review/v1` export on the clipboard. "Save file" appears only
+   when the copy fails.
+3. The person pastes into their agent session. The agent saves the paste verbatim to
+   `.agents/state/lore/review-exports/<batch_id>.json` (git-ignored), never over an existing file, and runs
+   the read-only `python3 .agents/scripts/hyper_lore.py review-check <that file>`. It shows the person the
+   report: what would apply, be kept or be skipped and why, and the one line to run.
+4. The person runs that line, `python3 .agents/scripts/hyper_lore.py apply-review <export.json>`, in their
+   own terminal. The agent never runs `apply-review`.
+
+Because the agent writes the saved file from the paste, the list of chosen nodes that `apply-review` shows
+at the terminal, with its count and manifest prefix, is the person's check of what will apply. Read it
+before answering.
+
+**What `apply-review` checks.** It refuses the whole batch, writing nothing, when:
+
+- it runs under `HACF_AUTONOMOUS=1` or `HACF_OUTBOX`, the switch is off, or stdin and stdout are not a
+  terminal;
+- the export is not exactly `hacf.lore-review/v1`: an unknown key, a missing or repeated key, an id that
+  is not one lore id (no wildcard, range or "all"), a node or project named twice, an unknown decision,
+  or a malformed value;
+- a project's root is not the top of a git work tree, has no lore graph, or has no batch record for the
+  batch; the batch id, nonce, creation time or expiry differ from that record; the batch was already used
+  or has expired; or git `user.name` and `user.email` are not set there.
+
+It skips one node, and reports why, when the node is not in the graph; it supersedes another chosen node,
+or is superseded by one (both are skipped); it is not PROPOSED; its body file is missing or unusable; its
+body changed since the export or since the page was made, or it is not in the batch record; a
+single-node approval request is pending for it; or the warrant is empty or only repeats the title. Each
+decision also carries `warrant_source` (`example`, `typed` or `none`; an export without it is refused as
+made by an older page). A node marked `example` whose decision is not approve, or whose warrant is not
+exactly the example for its current title, is skipped (`the example warrant does not match`); a node marked
+`typed` whose warrant is exactly the example is skipped (`marked typed but it is the example`). The value
+is kept in the node's history. A keep decision writes nothing. `apply-review` has no retire or review: a stale CANON node is skipped as not
+PROPOSED, so decide it with the single-node flow.
+
+It then shows every node that will apply, with its decision, title and what it supersedes or retires,
+and asks for two answers read from `/dev/tty`, never from stdin, an argument or the environment: the
+number of decisions, and the manifest's first 8 characters. Any other answer writes nothing.
+
+**What it writes.** Each project is one locked write, all or nothing, which first re-checks the batch
+record, each node's status, body and pending requests, and what it supersedes. If one project fails, the
+others stay applied, the command exits 1, and a new page is needed for the rest. Approve makes the node
+CANON and reject makes it REJECTED; modify and clarify leave it PROPOSED, write your words to
+`.agents/state/lore/review-feedback/`, and send one queue row to the project's rig lead when `host.yml`
+maps one. Each applied node's history records the batch id, the export's hash and "procedural: a
+human-run path; it cannot prove a human chose".
+
+**Review it afterwards.** `validate` lists every applied batch (id, node count, date and who), so you can
+check that you recognise each one; `list --json` shows each node's batch id.
+
+**Why no seat runs these verbs.** An approval is the person's own decision, and the gate cannot tell who
+answered: it can only rely on seats following the rule. No seat runs `apply-review`, and a seat runs a
+single-node gated verb only to carry out the answer you gave it, behind the permission prompt.
+
 ## What the gate guarantees, and what it does not
 
 The CANON gate is **procedural**: it makes sure a cooperating agent cannot make CANON without a person
-answering a prompt. It is not a security boundary.
+answering a prompt or running `apply-review` themselves. It is not a security boundary.
 
 **Remaining bypasses:**
 
+- **A faked terminal or a seat-made export.** A process that gives `apply-review` or a single-node verb a
+  terminal it controls can answer the prompts itself.
 - **A deliberately forged ticket.** Anyone (or any process) that writes a well-formed ticket file with the
   right verb, id and nonce passes the ticket check.
 - **Direct Python writes to `lore_hypergraph.yml`.** The firewall's Edit denies stop the agent's file

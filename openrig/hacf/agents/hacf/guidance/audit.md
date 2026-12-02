@@ -48,7 +48,9 @@ section by section and record a verdict per item:
   auditors forgive, and it is the one that protects the architecture.
 - **Binding lore** — `python3 .agents/scripts/hyper_lore.py list --json`. CANON nodes, stale CANON
   nodes and PROPOSED nodes with `origin: user-decision` are **binding constraints**
-  (`binding: true`), as are the slice's `lore_refs`. Code that contradicts one is a finding.
+  (`binding: true`), as are the slice's `lore_refs`. Code that contradicts one is a finding. No
+  verb creates a new `user-decision` node (the existing ones stay binding); a person makes a
+  decision binding by approving it to CANON.
 - **Proof contract and tests** — run the deterministic ones yourself and report each command, its
   exit code and what you saw. You keep your own full run of the project's check; the builder's is
   not yours (`protocol.md`, the test-run rule).

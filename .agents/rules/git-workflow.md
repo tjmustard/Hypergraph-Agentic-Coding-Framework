@@ -8,5 +8,10 @@
 - `spec/process/`
 This internal path is blocked by a `pre-commit` hook. Do not attempt to version control it.
 
+## Commits and pushes
+Never `--no-verify`, `-n` or `-c core.hooksPath` a commit or push, and never `--amend`: a fix is a new commit. The commit-msg hook adds the `Agentic-Framework` footer line when an `Agentic-Assistant` line is present; it never refuses a commit.
+
+An HACF OpenRig team also carries per-role Bash denies for these (the kit's `roles.yml`, `bash_deny`): defense in depth only; not a boundary. This rule holds with or without them.
+
 ## Handling Rejections
 If your commit or push is blocked, read the stderr output carefully. Do not force-bypass it. Unstage the forbidden file or rename your branch when you are ready to publish.

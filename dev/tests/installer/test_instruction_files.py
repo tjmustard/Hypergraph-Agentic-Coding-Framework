@@ -274,10 +274,11 @@ def test_extractor_bites() -> None:
     assert not in_unselected_ide_dir(".claude/settings.json", "claude")
 
 
+@pytest.mark.parametrize("language", ["python", "node", "none"])
 @pytest.mark.parametrize("ide", SINGLE_IDES)
-def test_every_pointed_path_exists(project: Path, run_install, ide: str) -> None:
+def test_every_pointed_path_exists(project: Path, run_install, ide: str, language: str) -> None:
     """(7) for each single-IDE install, every path the instruction files point at exists."""
-    run = run_install(project, "-y", f"--ides={ide}")
+    run = run_install(project, "-y", f"--ides={ide}", f"--lang={language}")
     assert run.returncode == 0, run.output
     files = instruction_files(project)
     assert any(path.name == "AGENTS.md" for path in files), files

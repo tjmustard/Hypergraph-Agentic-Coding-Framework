@@ -39,7 +39,7 @@ A high-level roadmap where any immediate tasks are broken down into clear atomic
 
 ### Known Constraints & Open Questions
 Limitations, barriers, and uncertainties that affect execution. Include both technical constraints and product unknowns.
-Binding lore, cited by id (R23): CANON nodes, stale CANON nodes (binding until retired or superseded) and PROPOSED nodes with `origin: user-decision` (binding until rejected); `list --json` marks them `binding: true`.
+Binding lore, cited by id (R23): CANON nodes, stale CANON nodes (binding until retired or superseded) and PROPOSED nodes with `origin: user-decision` (binding until rejected); `list --json` marks them `binding: true`. No verb creates a new `user-decision` node (the existing ones stay binding); a person makes a decision binding by approving it to CANON.
 
 ### The Graveyard
 A strict, exhaustively detailed log of:

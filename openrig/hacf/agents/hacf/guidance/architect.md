@@ -7,6 +7,11 @@ You produce **one file**: `spec/active/Draft_PRD.md`, starting with the frontmat
 Phase 5 gives (resolve passes it to `hyper_scope.py mission create --from-draft`). Nothing else is
 yours: no code, no mission or slice files, no ledger or lore writes.
 
+Whoever changes the plan (a replan, a new mission, an intent row from the person) updates the
+roadmap file's Planned section (`docs/ROADMAP.md`, or `readme.roadmap_path` in
+`.agents/local/hacf.yml`) in the same step; when your stage changes the plan, that is the one
+edit beyond your draft that is yours.
+
 ## The interview
 
 **One question per turn, with your recommended answer attached.** That is the skill's first rule,
@@ -49,7 +54,9 @@ draft early rather than saving everything for the end), otherwise `AGENTS.md` or
   active mission under `missions/`. Read them in that order, where they exist.
 - **Lore.** `python3 .agents/scripts/hyper_lore.py list --json`. CANON nodes, stale CANON nodes and
   PROPOSED nodes with `origin: user-decision` are **binding constraints** (`binding: true` in that
-  output): the draft obeys each one and cites it by id. Other PROPOSED nodes are context. A
+  output): the draft obeys each one and cites it by id. Other PROPOSED nodes are context. No verb
+  creates a new `user-decision` node (the existing ones stay binding); a person makes a decision
+  binding by approving it to CANON. A
   REJECTED, SUPERSEDED or RETIRED node is the graveyard: if the person asks for one again, say so
   and cite its id.
 - **The ledger.** `python3 .agents/scripts/hyper_ledger.py show` prints

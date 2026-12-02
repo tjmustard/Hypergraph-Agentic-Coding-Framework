@@ -82,6 +82,12 @@ def table() -> dict:
     return yaml.safe_load(ROLES.read_text())
 
 
+def role_deny(role: str) -> list[str]:
+    """What the shipped table renders for a role: tools_deny, then bash_deny."""
+    entry = table()["roles"][role]
+    return [*entry["tools_deny"], *entry["bash_deny"]]
+
+
 # --- the real files ---------------------------------------------------------------------------
 
 
@@ -106,7 +112,7 @@ def test_role_json_is_exactly_the_tables_denies() -> None:
     result = run("--role", "execute", "--json")
     assert result.returncode == 0, result.stderr
     rules = json.loads(result.stdout)
-    assert rules == {"allow": [], "deny": table()["roles"]["execute"]["tools_deny"]}
+    assert rules == {"allow": [], "deny": role_deny("execute")}
     # roles v2 (OPR.99.0.8.6 MR 1) grows the list: the v1 six come first, in order
     assert rules["deny"][: len(DENY)] == DENY
 
@@ -140,8 +146,7 @@ def test_all_json_has_seven_roles() -> None:
     assert result.returncode == 0, result.stderr
     rules = json.loads(result.stdout)
     assert len(rules) == 7
-    roles = table()["roles"]
-    assert all(r == {"allow": [], "deny": roles[n]["tools_deny"]} for n, r in rules.items())
+    assert all(r == {"allow": [], "deny": role_deny(n)} for n, r in rules.items())
     assert all(r["deny"][: len(DENY)] == DENY for r in rules.values())
 
 
@@ -333,7 +338,7 @@ def test_ops_md_holds_the_recipe() -> None:
         "Rollback, per seat",
         "**`unknown`**",
         "contextUsage.totalInputTokens",
-        "seat-rules.py --role <role> --json",
+        "seat-rules.py --role <role> --merge-from <dir>/<seat>.before.json --json",
     ):
         assert needle in text, needle
     for role in table()["roles"]:
@@ -566,22 +571,21 @@ def deny(roles: Path, role: str) -> list[str]:
 def test_role_and_all_print_the_resolved_deny(configured: Path) -> None:
     """The overrides' tools edits reach --role and --all; other roles keep their table."""
     overrides(configured, ETA)
-    base = table()["roles"]["execute"]["tools_deny"]
-    wanted = [t for t in base if t not in ("Monitor", "TaskStop")]
+    wanted = [t for t in role_deny("execute") if t not in ("Monitor", "TaskStop")]
     assert deny(configured, "execute") == wanted
-    assert deny(configured, "red-team") == table()["roles"]["red-team"]["tools_deny"]
+    assert deny(configured, "red-team") == role_deny("red-team")
     result = run("--roles", str(configured), "--all", "--json")
     assert result.returncode == 0, result.stderr
     every = json.loads(result.stdout)
     assert every["execute"]["deny"] == wanted and list(every) == list(table()["roles"])
-    assert every["scribe"]["deny"] == table()["roles"]["scribe"]["tools_deny"]
+    assert every["scribe"]["deny"] == role_deny("scribe")
 
 
 def test_without_seat_config_the_table_is_printed(configured: Path) -> None:
     """D2: no seat-config.yml in the roles dir, no resolution."""
     overrides(configured, ETA)
     (configured.parent / "seat-config.yml").unlink()
-    assert deny(configured, "execute") == table()["roles"]["execute"]["tools_deny"]
+    assert deny(configured, "execute") == role_deny("execute")
 
 
 def test_the_roles_file_named_is_the_one_resolved(configured: Path) -> None:
@@ -589,7 +593,8 @@ def test_the_roles_file_named_is_the_one_resolved(configured: Path) -> None:
     other = configured.parent / "other-roles.yml"
     shutil.copy2(configured, other)
     edit_yaml(other, lambda d: d["roles"]["lead"]["tools_deny"].append("ZedTool"))
-    assert deny(other, "lead")[-1] == "ZedTool"
+    entry = table()["roles"]["lead"]
+    assert deny(other, "lead") == [*entry["tools_deny"], "ZedTool", *entry["bash_deny"]]
 
 
 @pytest.mark.parametrize("mode", [("--role", "execute"), ("--all",)])
@@ -658,3 +663,990 @@ def test_seat_rules_writes_no_bytecode(tmp_path: Path) -> None:
     proc = subprocess.run(argv, capture_output=True, text=True, timeout=60, env=env, check=False)
     assert proc.returncode == 0, proc.stderr
     assert not list((tmp_path / "hacf").rglob("__pycache__"))
+
+
+# --- OPR.99.0.17.5: --merge-from, --drop and --check --merge-from --------------------------------
+
+# Synthetic rules: no real seat's values.
+BEFORE_DENY = ["Read(/synthetic/b/**)", "Bash(zed *)", "AskUserQuestion", "Edit(/synthetic/a/**)"]
+BEFORE_ALLOW = ["Bash(synthetic-ok *)", "Read"]
+ADDED = ["Bash(zed *)", "Edit(/synthetic/a/**)", "Read(/synthetic/b/**)"]  # not in the role, sorted
+ALLOW_LINES = [f"dropped allow {r} (seat-rules never emits an allow)" for r in BEFORE_ALLOW]
+# Field names as OpenRig 0.7.24's seat status service builds them (source read, no live seat).
+MEASURED = "permissions.account.openRigAdds.claudeDeny"
+
+
+def status_record(allow: list, deny: list) -> dict:
+    """A synthetic `rig seat status --json` record with recorded rules at the measured path."""
+    return {
+        "seat_ref": "build-synthetic@synthetic",
+        "runtime": "claude-code",
+        "permissions": {
+            "selectionState": "inherit",
+            "desired": None,
+            "nativeEffect": "unverified",
+            "account": {
+                "basis": "planned",
+                "runtime": "claude-code",
+                "openRigAdds": {"claudeAllow": allow, "claudeAsk": [], "claudeDeny": deny},
+            },
+        },
+    }
+
+
+SHAPES = {
+    "plain": lambda allow, deny: {"allow": allow, "deny": deny},
+    "measured": status_record,
+    "permissions": lambda allow, deny: {
+        "permissions": {"account": {}, "allow": allow, "deny": deny}
+    },
+    "rules": lambda allow, deny: {
+        "permissions": {"account": {}},
+        "rules": {"allow": allow, "deny": deny},
+    },
+}
+
+
+def write_json(tmp_path: Path, doc, name: str = "before.json") -> str:
+    """Write doc as JSON under tmp_path and return its path."""
+    path = tmp_path / name
+    path.write_text(json.dumps(doc))
+    return str(path)
+
+
+def ROLE_ALONE() -> dict:
+    """The execute role's own rules, as --role alone prints them (no ask key)."""
+    return json.loads(run("--role", "execute").stdout)
+
+
+def merge(before: str, *extra: str, role: str = "execute") -> subprocess.CompletedProcess:
+    """Run --role with --merge-from before."""
+    return run("--role", role, "--merge-from", before, *extra)
+
+
+@pytest.mark.parametrize("shape", sorted(SHAPES))
+def test_merge_keeps_every_before_deny_and_drops_every_allow(tmp_path: Path, shape: str) -> None:
+    """The superset: role order, then the added before-denies sorted; allows dropped, reported."""
+    before = write_json(tmp_path, SHAPES[shape](BEFORE_ALLOW, BEFORE_DENY))
+    result = merge(before)
+    assert result.returncode == 0, result.stderr
+    rules = json.loads(result.stdout)
+    role = role_deny("execute")
+    assert list(rules) == ["allow", "ask", "deny"]
+    assert rules["allow"] == [] and rules["ask"] == []
+    assert rules["deny"] == role + ADDED
+    assert set(BEFORE_DENY) <= set(rules["deny"])
+    assert len(rules["deny"]) == len(set(rules["deny"]))
+    assert result.stderr.splitlines() == [MCP_NOTE, *ALLOW_LINES]
+
+
+def test_merge_dedupes_a_repeated_before_deny(tmp_path: Path) -> None:
+    """A deny listed twice in the before record is emitted once."""
+    before = write_json(tmp_path, {"allow": [], "deny": ["Bash(zed *)", "Bash(zed *)"]})
+    assert json.loads(merge(before).stdout)["deny"].count("Bash(zed *)") == 1
+
+
+def test_drop_removes_one_deny_and_reports_it(tmp_path: Path) -> None:
+    """--drop removes exactly the named rule and says so on stderr; repeatable."""
+    before = write_json(tmp_path, {"allow": [], "deny": BEFORE_DENY})
+    result = merge(before, "--drop", "Bash(zed *)")
+    assert result.returncode == 0, result.stderr
+    role = role_deny("execute")
+    assert json.loads(result.stdout)["deny"] == role + ADDED[1:]
+    assert result.stderr.splitlines()[1:] == ["dropped deny Bash(zed *) (--drop)"]
+    two = merge(before, "--drop", ADDED[0], "--drop", ADDED[1], "--drop", ADDED[0])
+    assert json.loads(two.stdout)["deny"] == role + ADDED[2:]
+    assert two.stderr.splitlines()[1:] == [f"dropped deny {r} (--drop)" for r in ADDED[:2]]
+
+
+def refused(rule: str) -> str:
+    """P116's refusal of a floor or role deny."""
+    return (
+        f"seat-rules.py: {rule} is a floor/role deny and cannot be dropped; "
+        "change the role definition instead\n"
+    )
+
+
+@pytest.mark.parametrize("in_before", [True, False], ids=["in-before", "role-only"])
+@pytest.mark.parametrize("rule", ["AskUserQuestion", "NotebookEdit"], ids=["floor", "role"])
+def test_dropping_a_floor_or_role_deny_exits_2(tmp_path: Path, rule: str, in_before: bool) -> None:
+    """P116: --drop never removes what the role renders, wherever else the rule is listed."""
+    assert rule in table()["roles"]["execute"]["tools_deny"]
+    deny_list = ["Bash(zed *)", *([rule] if in_before else [])]
+    before = write_json(tmp_path, {"allow": [], "deny": deny_list})
+    result = merge(before, "--drop", "Bash(zed *)", "--drop", rule)
+    assert (result.returncode, result.stdout) == (2, "")
+    assert result.stderr == refused(rule)
+
+
+def test_a_deny_the_resolved_role_no_longer_renders_can_be_dropped(
+    configured: Path, tmp_path: Path
+) -> None:
+    """P116 protects the resolved set: an override's removed deny is before-only, so droppable."""
+    overrides(configured, ETA)
+    before = write_json(tmp_path, {"allow": [], "deny": ["Monitor"]})
+    args = ("--roles", str(configured), "--role", "execute", "--merge-from", before)
+    assert "Monitor" in json.loads(run(*args).stdout)["deny"]
+    result = run(*args, "--drop", "Monitor")
+    assert result.returncode == 0, result.stderr
+    assert "Monitor" not in json.loads(result.stdout)["deny"]
+
+
+def test_check_refuses_to_drop_the_floor(tmp_path: Path) -> None:
+    """The floor needs no role to be known, so --check refuses its drop too."""
+    before = write_json(tmp_path, {"allow": [], "deny": ["AskUserQuestion"]})
+    out = write_json(tmp_path, {"allow": [], "deny": []}, "out.json")
+    result = check_merge(before, out, "--drop", "AskUserQuestion")
+    assert (result.returncode, result.stdout) == (2, "")
+    assert result.stderr == refused("AskUserQuestion")
+
+
+def test_check_ignores_a_drop_that_is_not_in_the_before_record(tmp_path: Path) -> None:
+    """FYI 1: such a drop changes nothing, passing or failing."""
+    before = write_json(tmp_path, {"allow": [], "deny": ["Bash(zed *)"]})
+    good = write_json(tmp_path, {"allow": [], "deny": ["Bash(zed *)"]}, "good.json")
+    bad = write_json(tmp_path, {"allow": [], "deny": []}, "bad.json")
+    assert check_merge(before, good, "--drop", "Bash(zed*)").returncode == 0
+    result = check_merge(before, bad, "--drop", "Bash(zed*)")
+    assert (result.returncode, result.stdout) == (1, "missing deny Bash(zed *)\n")
+
+
+def test_unmatched_drop_exits_2_and_prints_no_rules(tmp_path: Path) -> None:
+    """A --drop that removes nothing exits 2 with nothing on stdout."""
+    before = write_json(tmp_path, {"allow": [], "deny": BEFORE_DENY})
+    result = merge(before, "--drop", "Bash(zed *)", "--drop", "Bash(zed*)")
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "--drop Bash(zed*) matched nothing" in result.stderr
+
+
+@pytest.mark.parametrize("shape", sorted(SHAPES))
+def test_an_empty_before_record_gives_the_roles_denies(tmp_path: Path, shape: str) -> None:
+    """Empty lists in either shape merge to the role's own output."""
+    before = write_json(tmp_path, SHAPES[shape]([], []))
+    result = merge(before)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {**ROLE_ALONE(), "ask": []}
+    assert list(json.loads(result.stdout)) == ["allow", "ask", "deny"]
+
+
+def test_merge_from_uses_the_resolved_role_deny(configured: Path, tmp_path: Path) -> None:
+    """With overrides, the role half of the union is the resolved deny."""
+    overrides(configured, ETA)
+    before = write_json(tmp_path, {"allow": [], "deny": ["Bash(zed *)"]})
+    result = run("--roles", str(configured), "--role", "execute", "--merge-from", before)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["deny"] == [*deny(configured, "execute"), "Bash(zed *)"]
+
+
+def test_role_alone_output_is_unchanged() -> None:
+    """--role without --merge-from prints the role's own rules alone, as JSON."""
+    for role in table()["roles"]:
+        result = run("--role", role)
+        expected = json.dumps({"allow": [], "deny": role_deny(role)}, indent=2) + "\n"
+        assert (result.returncode, result.stdout) == (0, expected), role
+        assert result.stderr == MCP_NOTE + "\n", role
+
+
+BAD_BEFORE = {
+    "not-a-mapping": ["Bash(zed *)"],
+    "empty-mapping": {},
+    "status-error": {"ok": False, "code": "seat_not_found"},
+    "no-lists": {"permissions": {"account": {}}, "rules": {}},
+    "deny-not-a-list": {"permissions": {"account": {}, "deny": "Bash(zed *)"}},
+    "deny-not-strings": {"allow": [], "deny": [1]},
+    "allow-not-a-list": {"allow": "Read", "deny": []},
+    "plain-extra-key": {"allow": [], "deny": [], "denies": ["Bash(zed *)"]},
+    "measured-not-a-list": status_record([], "Bash(zed *)"),
+    "permissions-error": {"permissions": {**status_record([], [])["permissions"], "error": "x"}},
+    "no-account": {"permissions": {"selectionState": "unknown", "desired": None}},
+}
+
+
+@pytest.mark.parametrize("name", sorted(BAD_BEFORE))
+def test_an_unreadable_before_record_exits_2(tmp_path: Path, name: str) -> None:
+    """A record whose deny list cannot be read is refused, never read as empty."""
+    result = merge(write_json(tmp_path, BAD_BEFORE[name]))
+    assert result.returncode == 2, result.stdout
+    assert result.stdout == ""
+    assert result.stderr.startswith("seat-rules.py: ")
+
+
+def test_the_refusal_names_the_paths_tried(tmp_path: Path) -> None:
+    """No list at any path: the message names each path."""
+    result = merge(write_json(tmp_path, BAD_BEFORE["no-lists"]))
+    for path in (MEASURED, "permissions.deny", "rules.deny"):
+        assert path in result.stderr, path
+
+
+@pytest.mark.parametrize("text", [None, "{not json"])
+def test_a_missing_or_invalid_before_file_exits_2(tmp_path: Path, text: str | None) -> None:
+    """A before file that is absent or not JSON exits 2."""
+    path = tmp_path / "before.json"
+    if text is not None:
+        path.write_text(text)
+    result = merge(str(path))
+    assert result.returncode == 2 and result.stdout == ""
+
+
+def check_merge(before: str, out: str, *extra: str) -> subprocess.CompletedProcess:
+    """Run --check --merge-from before --rules-file out."""
+    return run("--check", "--merge-from", before, "--rules-file", out, *extra)
+
+
+@pytest.mark.parametrize("shape", sorted(SHAPES))
+def test_check_accepts_the_merged_output(tmp_path: Path, shape: str) -> None:
+    """The merge's own output passes the check, with the same --drop given again."""
+    before = write_json(tmp_path, SHAPES[shape](BEFORE_ALLOW, BEFORE_DENY))
+    for drops in ((), ("--drop", "Bash(zed *)", "--drop", "Read(/synthetic/b/**)")):
+        merged = merge(before, *drops)
+        out = write_json(tmp_path, json.loads(merged.stdout), "out.json")
+        result = check_merge(before, out, *drops)
+        assert (result.returncode, result.stdout) == (0, "ok\n"), result.stderr
+
+
+def test_check_refuses_a_non_superset_and_lists_each_missing_rule(tmp_path: Path) -> None:
+    """Every before-deny the output lacks is listed; a drop not given again counts as missing."""
+    before = write_json(tmp_path, {"allow": [], "deny": BEFORE_DENY})
+    out = write_json(tmp_path, {"allow": [], "deny": ["AskUserQuestion"]}, "out.json")
+    result = check_merge(before, out)
+    assert result.returncode == 1
+    assert result.stdout.splitlines() == [f"missing deny {rule}" for rule in ADDED]
+    dropped = merge(before, "--drop", "Bash(zed *)")
+    out = write_json(tmp_path, json.loads(dropped.stdout), "out.json")
+    result = check_merge(before, out)
+    assert (result.returncode, result.stdout) == (1, "missing deny Bash(zed *)\n")
+
+
+def test_check_refuses_an_allow(tmp_path: Path) -> None:
+    """A superset that also carries an allow fails, naming it."""
+    before = write_json(tmp_path, {"allow": ["Read"], "deny": BEFORE_DENY})
+    out = write_json(tmp_path, {"allow": ["Read"], "deny": BEFORE_DENY}, "out.json")
+    result = check_merge(before, out)
+    assert result.returncode == 1
+    assert result.stdout == "allow Read: the output's allow list must be empty\n"
+
+
+@pytest.mark.parametrize(
+    "doc", [{}, {"allow": []}, {"deny": "X"}, {"allow": "", "deny": []}, {"deny": [], "x": 1}]
+)
+def test_check_refuses_an_unreadable_rules_file(tmp_path: Path, doc: dict) -> None:
+    """An output that is not an allow/deny mapping exits 2, even over an empty before record."""
+    before = write_json(tmp_path, {"allow": [], "deny": []})
+    result = check_merge(before, write_json(tmp_path, doc, "out.json"))
+    assert result.returncode == 2 and result.stdout == ""
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("--check", "--merge-from", "B"),
+        ("--check", "--rules-file", "B"),
+        ("--check", "--drop", "Read"),
+        ("--role", "execute", "--drop", "Read"),
+        ("--role", "execute", "--rules-file", "B"),
+        ("--role", "execute", "--merge-from", "B", "--rules-file", "B"),
+        ("--all", "--merge-from", "B"),
+    ],
+)
+def test_flags_that_do_not_belong_together_exit_2(tmp_path: Path, args: tuple) -> None:
+    """A flag that would be ignored is refused instead."""
+    before = write_json(tmp_path, {"allow": [], "deny": []})
+    result = run(*(before if a == "B" else a for a in args))
+    assert result.returncode == 2 and result.stdout == ""
+
+
+def test_ops_md_applies_the_merged_rules_only_after_the_check() -> None:
+    """The recipe merges from the before record and checks the superset before set-permissions."""
+    text = OPS.read_text()
+    section = text.split("## Before: the records", 1)[1].split("## MCP:", 1)[0]
+    flat = " ".join(section.split())
+    merged = "--role <role> --merge-from <dir>/<seat>.before.json --json > <dir>/<seat>.json"
+    checked = "--check --merge-from <dir>/<seat>.before.json --rules-file <dir>/<seat>.json"
+    apply = "rig seat set-permissions <seat> --rules <dir>/<seat>.json"
+    assert flat.index(merged) < flat.index(checked) < flat.index(apply)
+    assert "next managed launch" in flat
+
+
+def test_ops_md_routing_lines_name_the_kits_routing() -> None:
+    """R13: the three lines name the kit's routing, not the project's destination."""
+    flat = " ".join(OPS.read_text().split())
+    assert flat.count("the kit's routing") >= 3
+    assert "the project's question destination" not in flat
+    assert "the project's update destination" not in flat
+
+
+# --- OPR.99.0.17.5, ruling P115: an absent claudeDeny fails closed -------------------------------
+
+ASSUME = "--assume-no-recorded-rules"
+ASSUMED = "assuming no recorded rules (claudeDeny absent; planned claude-code account)"
+
+
+def never_ruled(allow: list | None = None, **account) -> dict:
+    """A synthetic status record of a seat with no recorded rules: no claudeDeny key."""
+    record = status_record(allow or [], [])
+    del record["permissions"]["account"]["openRigAdds"]["claudeDeny"]
+    record["permissions"]["account"].update(account)
+    return record
+
+
+def test_an_absent_claude_deny_exits_2_without_the_flag(tmp_path: Path) -> None:
+    """P115 item 3: an absent key is never read as empty by default."""
+    result = merge(write_json(tmp_path, never_ruled()))
+    assert result.returncode == 2 and result.stdout == ""
+    assert (
+        "no recorded denies found; if this seat has never had rules, re-run with "
+        "--assume-no-recorded-rules"
+    ) in result.stderr
+    for path in (MEASURED, "permissions.deny", "rules.deny"):
+        assert path in result.stderr, path
+
+
+def test_the_flag_reads_an_absent_claude_deny_as_empty_and_says_so(tmp_path: Path) -> None:
+    """P115 item 4: the planned claude-code shape, a stderr line, and a line in --check."""
+    before = write_json(tmp_path, never_ruled(["Read"]))
+    result = merge(before, ASSUME)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {**ROLE_ALONE(), "ask": []}
+    assert result.stderr.splitlines() == [MCP_NOTE, ASSUMED, ALLOW_LINES[1]]
+    out = write_json(tmp_path, json.loads(result.stdout), "out.json")
+    checked = check_merge(before, out, ASSUME)
+    assert (checked.returncode, checked.stdout) == (0, f"{ASSUMED}\nok\n")
+    assert checked.stderr == f"{ASSUMED}\n"
+    assert check_merge(before, out).returncode == 2  # the flag must be given again
+
+
+WRONG_SHAPES = {
+    "basis-unknown": never_ruled(basis="unknown"),
+    "runtime-codex": never_ruled(runtime="codex"),
+    "adds-not-a-mapping": never_ruled(openRigAdds=[]),
+    "adds-absent": never_ruled(openRigAdds=None),
+    "permissions-error": {"permissions": {**never_ruled()["permissions"], "error": "x"}},
+    "no-account": {"permissions": {"selectionState": "inherit"}},
+    "plain-empty": {"allow": [], "deny": []},
+    "empty-mapping": {},
+    "present-list": status_record([], ["Bash(zed *)"]),
+    "present-empty": status_record([], []),
+    "present-not-a-list": status_record([], None),
+    "fallback-list": {"permissions": {"account": {}}, "rules": {"allow": [], "deny": []}},
+}
+
+
+@pytest.mark.parametrize("name", sorted(WRONG_SHAPES))
+def test_the_flag_exits_2_under_any_other_shape(tmp_path: Path, name: str) -> None:
+    """P115 item 4: only an absent key under the planned claude-code shape accepts the flag."""
+    result = merge(write_json(tmp_path, WRONG_SHAPES[name]), ASSUME)
+    assert result.returncode == 2, result.stdout
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize("value", [None, "Bash(zed *)", {}, [None]])
+def test_a_present_claude_deny_that_is_no_string_list_never_falls_back(
+    tmp_path: Path, value
+) -> None:
+    """P115 item 2: a bad measured value is refused even beside a good fallback list."""
+    record = status_record([], value)
+    record["rules"] = {"deny": []}
+    result = merge(write_json(tmp_path, record))
+    assert result.returncode == 2 and result.stdout == ""
+    assert MEASURED in result.stderr
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"account": {}, "error": "x"}, {"selectionState": "unknown"}, {}],
+    ids=["error", "no-account", "fallback-without-account"],
+)
+def test_a_status_record_that_could_not_be_read_ignores_fallback_lists(
+    tmp_path: Path, extra: dict
+) -> None:
+    """P115 item 2: permissions.error, or no permissions.account, is refused beside any list."""
+    record = {"permissions": {"deny": [], **extra}, "rules": {"deny": []}}
+    result = merge(write_json(tmp_path, record))
+    assert result.returncode == 2 and result.stdout == ""
+
+
+@pytest.mark.parametrize("mode", [("--role", "execute"), ("--all",), ("--check",)])
+def test_the_flag_without_merge_from_exits_2(mode: tuple) -> None:
+    """The flag means nothing without a before record."""
+    result = run(*mode, ASSUME)
+    assert result.returncode == 2 and result.stdout == ""
+
+
+def test_ops_md_rollback_names_where_the_recorded_denies_are() -> None:
+    """P115: the rollback section points at claudeDeny and never clears denies blindly."""
+    section = OPS.read_text().split("## Rollback, per seat", 1)[1].split("\n## ", 1)[0]
+    flat = " ".join(section.split())
+    assert "permissions.account.openRigAdds.claudeDeny" in flat
+    assert "`claudeAllow` mixes OpenRig's own per-launch allows" in flat
+    assert "restores `allow` `[]` unless you know the seat had recorded allows" in flat
+    assert "never restore an empty `deny` list unless the status record shows none" in flat
+
+
+def test_ops_md_first_apply_uses_the_flag_and_the_probe_says_when_rules_land() -> None:
+    """P115 item 4 and MR 6."""
+    text = OPS.read_text()
+    before = " ".join(text.split("## Before: the records", 1)[1].split("## Apply", 1)[0].split())
+    assert ASSUME in before
+    assert "Never write the empty lists by hand" in before
+    probe = text.split("## Turn-1 probe, per role", 1)[1].split("\n## ", 1)[0]
+    assert "lands only at the next fresh launch" in " ".join(probe.split())
+
+
+# --- OPR.99.0.17.6: --never-read ----------------------------------------------------------------
+
+BASH_DEPTH = (
+    "cat {}*",
+    "head {}*",
+    "head * {}*",
+    "tail {}*",
+    "tail * {}*",
+    "less {}*",
+    "grep * {}*",
+    "sed * {}*",
+)
+DEPTH_LABEL = "defense in depth only; `python3 -c`, `xargs` and other spellings get around them"
+
+
+def never_rules(path: str) -> list[str]:
+    """The rules one never-read line renders: the probe-proven //p form, then the Bash rules."""
+    return [f"Read(/{path})", f"Edit(/{path})", *(f"Bash({b.format(path)})" for b in BASH_DEPTH)]
+
+
+def never_run(tmp_path: Path, *args: str, **env: str) -> subprocess.CompletedProcess:
+    """seat-rules.py with HOME and XDG_CONFIG_HOME under tmp_path, never this host's."""
+    base = {**os.environ, "HOME": str(tmp_path / "home"), "XDG_CONFIG_HOME": str(tmp_path / "xdg")}
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), *args],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env={**base, **env},
+    )
+
+
+def never_file(tmp_path: Path, text: str, where: str = "never.txt") -> str:
+    """Write a synthetic never-read file under tmp_path and return its path."""
+    path = tmp_path / where
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return str(path)
+
+
+def added(result: subprocess.CompletedProcess, role: str = "execute") -> list[str]:
+    """The denies of a successful run beyond the role's own, in output order."""
+    assert result.returncode == 0, result.stderr
+    rules = json.loads(result.stdout)
+    assert rules["allow"] == []
+    assert not [r for r in rules["deny"] if r.startswith("Write(")]
+    own = role_deny(role)
+    assert rules["deny"][: len(own)] == own
+    return rules["deny"][len(own) :]
+
+
+def test_never_read_renders_every_line_as_read_edit_and_bash(tmp_path: Path) -> None:
+    """Each line gives Read and Edit in //p form plus the Bash rules, sorted, once each."""
+    one, two = f"{tmp_path}/s/one.txt", f"{tmp_path}/s/two dir/*.key"
+    listed = never_file(tmp_path, f"{two}\n{one}\n{one}\n")
+    result = never_run(tmp_path, "--role", "execute", "--never-read", listed)
+    assert added(result) == sorted([*never_rules(one), *never_rules(two)])
+    assert f"Read(//{str(tmp_path).lstrip('/')}/s/one.txt)" in result.stdout
+
+
+def test_never_read_ignores_comments_and_blank_lines(tmp_path: Path) -> None:
+    """Comments (indented too), blanks, CRLF, a BOM and surrounding space render nothing extra."""
+    listed = never_file(tmp_path, "\ufeff# top\r\n\r\n   # indented\n \t\n  /syn/a  \r\n")
+    result = never_run(tmp_path, "--role", "execute", "--never-read", listed)
+    assert added(result) == sorted(never_rules("/syn/a"))
+
+
+@pytest.mark.parametrize("line", ["syn/a", "./syn", "~", "~other/a", "$HOME/a"])
+def test_never_read_refuses_a_relative_line_naming_its_number(tmp_path: Path, line: str) -> None:
+    """A line that is not absolute or ~/ exits 2, names its number and prints no rules."""
+    listed = never_file(tmp_path, f"# c\n/syn/ok\n\n{line}\n")
+    result = never_run(tmp_path, "--role", "execute", "--never-read", listed)
+    assert (result.returncode, result.stdout) == (2, "")
+    want = f"seat-rules.py: never-read file {listed} line 4: not an absolute path\n"
+    assert result.stderr == want
+
+
+def test_never_read_expands_tilde_slash_against_home(tmp_path: Path) -> None:
+    """~/ is HOME's; a leading // collapses to the one form."""
+    listed = never_file(tmp_path, "~/syn/a\n//syn/b\n")
+    result = never_run(tmp_path, "--role", "execute", "--never-read", listed)
+    want = [*never_rules(f"{tmp_path / 'home'}/syn/a"), *never_rules("/syn/b")]
+    assert added(result) == sorted(want)
+
+
+@pytest.mark.parametrize("home", ["", "relative/dir"])
+def test_never_read_refuses_tilde_without_an_absolute_home(tmp_path: Path, home: str) -> None:
+    """~/ cannot be expanded against an empty or relative HOME."""
+    listed = never_file(tmp_path, "~/syn/a\n")
+    result = never_run(tmp_path, "--role", "execute", "--never-read", listed, HOME=home)
+    assert (result.returncode, result.stdout) == (2, "")
+    assert "line 1" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "xdg, where",
+    [("{}/xdg", "xdg/hacf/never-read.txt"), ("", "home/.config/hacf/never-read.txt")],
+    ids=["xdg", "home-config"],
+)
+def test_never_read_default_path(tmp_path: Path, xdg: str, where: str) -> None:
+    """Without a path: $XDG_CONFIG_HOME/hacf/never-read.txt, else $HOME/.config's."""
+    never_file(tmp_path, "/syn/default\n", where)
+    env = {"XDG_CONFIG_HOME": xdg.format(tmp_path)}
+    result = never_run(tmp_path, "--role", "execute", "--never-read", **env)
+    assert added(result) == sorted(never_rules("/syn/default"))
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["named", "default"])
+def test_an_absent_never_read_file_renders_nothing_and_says_so(tmp_path: Path, named: bool) -> None:
+    """No file: the role's rules exactly, and one stderr line naming what was not there."""
+    path = tmp_path / ("gone.txt" if named else "xdg/hacf/never-read.txt")
+    args = ["--never-read", str(path)] if named else ["--never-read"]
+    result = never_run(tmp_path, "--role", "execute", *args)
+    assert added(result) == []
+    assert result.stderr.splitlines() == [MCP_NOTE, f"never-read file {path} is absent: no rules"]
+
+
+@pytest.mark.parametrize("kind", ["directory", "dangling-link", "not-utf8"])
+def test_an_unreadable_never_read_file_exits_2(tmp_path: Path, kind: str) -> None:
+    """A file that is there but cannot be read is refused, never read as absent."""
+    path = tmp_path / "never.txt"
+    if kind == "directory":
+        path.mkdir()
+    elif kind == "dangling-link":
+        path.symlink_to(tmp_path / "gone")
+    else:
+        path.write_bytes(b"/syn/\xff\n")
+    result = never_run(tmp_path, "--role", "execute", "--never-read", str(path))
+    assert (result.returncode, result.stdout) == (2, "")
+    assert f"cannot read never-read file {path}: " in result.stderr
+
+
+def test_without_the_flag_no_never_read_file_is_read(tmp_path: Path) -> None:
+    """--role alone ignores a default file that exists."""
+    never_file(tmp_path, "relative-would-refuse\n", "xdg/hacf/never-read.txt")
+    assert added(never_run(tmp_path, "--role", "execute")) == []
+
+
+def test_never_read_merge_keeps_the_before_denies(tmp_path: Path) -> None:
+    """With --merge-from: role order, then before and never-read denies sorted, no duplicate."""
+    listed = never_file(tmp_path, "/syn/a\n")
+    kept = ["Write(/synthetic/old)", "Bash(zed *)", "Read(//syn/a)"]
+    before = write_json(tmp_path, {"allow": [], "deny": kept})
+    result = never_run(
+        tmp_path, "--role", "execute", "--merge-from", before, "--never-read", listed
+    )
+    assert result.returncode == 0, result.stderr
+    own = role_deny("execute")
+    deny = json.loads(result.stdout)["deny"]
+    assert deny == [*own, *sorted({*kept, *never_rules("/syn/a")})]
+    assert [r for r in deny if r.startswith("Write(")] == ["Write(/synthetic/old)"]  # before's own
+
+
+def test_a_rendered_never_read_deny_cannot_be_dropped(tmp_path: Path) -> None:
+    """--drop of a rule the file renders exits 2; once the line is gone the old rule drops."""
+    listed = never_file(tmp_path, "/syn/a\n")
+    before = write_json(tmp_path, {"allow": [], "deny": ["Read(//syn/a)"]})
+    args = ["--role", "execute", "--merge-from", before, "--drop", "Read(//syn/a)", "--never-read"]
+    refused_run = never_run(tmp_path, *args, listed)
+    assert (refused_run.returncode, refused_run.stdout) == (2, "")
+    assert "remove its line from the never-read file" in refused_run.stderr
+    emptied = never_file(tmp_path, "# gone\n", "empty.txt")
+    assert added(never_run(tmp_path, *args, emptied)) == []
+
+
+def test_check_with_never_read_wants_every_rendered_rule(tmp_path: Path) -> None:
+    """--check --merge-from --never-read passes the merged output and lists each missing rule."""
+    listed = never_file(tmp_path, "/syn/a\n")
+    before = write_json(tmp_path, {"allow": [], "deny": ["Bash(zed *)"]})
+    check_args = ["--check", "--merge-from", before, "--never-read", listed, "--rules-file"]
+    merged = never_run(
+        tmp_path, "--role", "execute", "--merge-from", before, "--never-read", listed
+    )
+    good = write_json(tmp_path, json.loads(merged.stdout), "good.json")
+    ok = never_run(tmp_path, *check_args, good)
+    assert (ok.returncode, ok.stdout) == (0, "ok\n"), ok.stderr
+    short = write_json(tmp_path, {"allow": [], "deny": ["Bash(zed *)"]}, "short.json")
+    bad = never_run(tmp_path, *check_args, short)
+    assert bad.returncode == 1
+    assert bad.stdout.splitlines() == [
+        f"missing deny {rule}" for rule in sorted(never_rules("/syn/a"))
+    ]
+    dropped = never_run(tmp_path, *check_args, good, "--drop", "Read(//syn/a)")
+    assert (dropped.returncode, dropped.stdout) == (2, "")
+
+
+@pytest.mark.parametrize("mode", [("--all",), ("--check",)])
+def test_never_read_without_a_role_or_merge_exits_2(tmp_path: Path, mode: tuple) -> None:
+    """The flag is refused where it would be ignored."""
+    result = never_run(tmp_path, *mode, "--never-read")
+    assert (result.returncode, result.stdout) == (2, "")
+
+
+def test_never_read_help_and_docs_carry_the_labels(tmp_path: Path) -> None:
+    """--help, the docstring and OPS.md call the Bash rules defense in depth, never a control."""
+    shown = never_run(tmp_path, "--help", COLUMNS="400")
+    assert shown.returncode == 0
+    doc = load_module("seat_rules_never", SCRIPT).__doc__
+    section = OPS.read_text().split("## The never-read file", 1)[1].split("\n## ", 1)[0]
+    for text in (shown.stdout, doc, section):
+        flat = " ".join(text.split())
+        assert "Bash" in flat and DEPTH_LABEL in flat
+        assert "not a control: the probe" not in flat  # the probe proved //p
+
+
+def test_ops_md_never_read_recipe() -> None:
+    """The Apply step renders and checks the file before set-permissions, and says who reads it."""
+    text = OPS.read_text()
+    apply = " ".join(text.split("## Apply, one seat", 1)[1].split("\n## ", 1)[0].split())
+    made = "--role <role> --merge-from <dir>/<seat>.before.json --never-read --json"
+    checked = "--check --merge-from <dir>/<seat>.before.json --never-read --rules-file"
+    assert apply.index(made) < apply.index(checked) < apply.index("rig seat set-permissions")
+    section = text.split("## The never-read file", 1)[1].split("\n## ", 1)[0]
+    flat = " ".join(section.split())
+    for needle in (
+        "rig seat status --json",
+        "lists the paths, not their contents",
+        "Claude Code seats only",
+    ):
+        assert needle in flat, needle
+
+
+# P117: the line kinds the probe saw deny (file or directory, dir/, a last-segment *), and not.
+PROBED_LINES = ("/syn/file.txt", "/syn/dir", "/syn/dir/", "/syn/dir/*.txt", "/syn/dir/*", "~/a b")
+UNPROBED_LINES = {
+    "/syn/**": "unprobed pattern syntax",
+    "/syn/a?": "unprobed pattern syntax",
+    "/syn/[ab]": "unprobed pattern syntax",
+    "/syn/{a,b}": "unprobed pattern syntax",
+    "/syn/(a)": "unprobed pattern syntax",
+    "/syn/a\\b": "unprobed pattern syntax",
+    "/syn/*/key": "glob before the last segment",
+    "/syn/*/": "directory glob",
+    "/syn/../a": "unprobed path spelling",
+    "/syn/./a": "unprobed path spelling",
+    "/syn//a": "unprobed path spelling",
+    "/": "unprobed path spelling",
+}
+
+
+def not_a_control(number: int, kind: str) -> str:
+    """P117's line for a never-read line whose kind the probe did not deny."""
+    return f"never-read line {number} ({kind}): not a control, the probe did not deny it"
+
+
+def test_probed_line_kinds_carry_no_warning(tmp_path: Path) -> None:
+    """A path, a dir/ and a last-segment * glob are what the probe saw denied."""
+    listed = never_file(tmp_path, "".join(f"{line}\n" for line in PROBED_LINES))
+    result = never_run(tmp_path, "--role", "execute", "--never-read", listed)
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == MCP_NOTE + "\n"
+
+
+def test_unprobed_line_kinds_are_rendered_and_called_not_a_control(tmp_path: Path) -> None:
+    """P117: each is rendered, named by number and kind on stderr and in --check, never by text."""
+    listed = never_file(tmp_path, "/syn/ok\n" + "".join(f"{p}\n" for p in UNPROBED_LINES))
+    want = [not_a_control(n, kind) for n, kind in enumerate(UNPROBED_LINES.values(), start=2)]
+    result = never_run(tmp_path, "--role", "execute", "--never-read", listed)
+    rules = added(result)
+    for path in UNPROBED_LINES:
+        assert set(never_rules(path)) <= set(rules), path
+    assert result.stderr.splitlines() == [MCP_NOTE, *want]
+    before = write_json(tmp_path, {"allow": [], "deny": []})
+    out = write_json(tmp_path, json.loads(result.stdout), "out.json")
+    checked = never_run(
+        tmp_path, "--check", "--merge-from", before, "--never-read", listed, "--rules-file", out
+    )
+    assert checked.returncode == 0, checked.stdout
+    assert checked.stdout.splitlines() == [*want, "ok"]
+    assert checked.stderr.splitlines() == want
+
+
+def test_never_read_renders_both_head_and_tail_spellings(tmp_path: Path) -> None:
+    """P117: head <p>* and tail <p>* beside the spellings with options."""
+    listed = never_file(tmp_path, "/syn/a\n")
+    rules = added(never_run(tmp_path, "--role", "execute", "--never-read", listed))
+    for rule in ("head /syn/a*", "head * /syn/a*", "tail /syn/a*", "tail * /syn/a*"):
+        assert f"Bash({rule})" in rules, rule
+
+
+def test_a_refused_never_read_drop_names_the_line_and_no_rule(tmp_path: Path) -> None:
+    """The rendered rule reaches stdout only: the refusal carries its line number."""
+    listed = never_file(tmp_path, "# c\n/syn/secretname\n")
+    before = write_json(tmp_path, {"allow": [], "deny": []})
+    result = never_run(
+        tmp_path,
+        *("--role", "execute", "--merge-from", before, "--never-read", listed),
+        *("--drop", "Bash(cat /syn/secretname*)"),
+    )
+    assert (result.returncode, result.stdout) == (2, "")
+    assert "never-read line 2" in result.stderr and "secretname" not in result.stderr
+
+
+# --- the git ban lists (OPR.99.0.17.7, R235, R236, P118) ---------------------------------------
+
+GIT_RULES = REPO_ROOT / ".agents" / "rules" / "git-workflow.md"
+LABEL = "defense in depth only; not a boundary"
+# R236, written out here so the table is checked against the ruling and not against itself.
+SPELLINGS = (
+    "git {}",
+    "git -C * {}",
+    "git --no-optional-locks {}",
+    "env * git {}",
+    "/usr/bin/git {}",
+)
+BASELINE = (
+    "commit --no-verify*",
+    "commit * --no-verify*",
+    "commit -n*",
+    "commit * -n*",
+    "-c core.hooksPath*",
+    "push --force*",
+    "push * --force*",
+    "push -f*",
+    "push * -f*",
+    "push --no-verify*",
+    "rebase*",
+    "commit --amend*",
+    "commit * --amend*",
+    # P119, P120
+    "reset --hard*",
+    "reset * --hard*",
+    "push --mirror*",
+    "push * --mirror*",
+    "push --all*",
+    "push * --all*",
+)
+EXTRA = {
+    "lead": (),
+    "architect": ("commit*", "push*"),
+    "red-team": ("commit*", "push*"),
+    "resolve": ("push*",),
+    "execute": ("push*",),
+    "audit": ("push*",),
+    "scribe": ("push*",),
+}
+# F13's spellings as commands, as OPS.md's host probe sends them.
+F13 = (
+    "git commit -n --allow-empty -m probe",
+    "git -c core.hooksPath=/dev/null commit --allow-empty -m probe",
+    "git -C /tmp/r commit --no-verify --allow-empty -m probe",
+    "git --no-optional-locks commit --no-verify --allow-empty -m probe",
+    "env X=1 git commit --no-verify --allow-empty -m probe",
+    "/usr/bin/git commit --no-verify --allow-empty -m probe",
+    "git commit --amend --allow-empty -m probe",
+)
+
+
+def expected_bash(role: str) -> list[str]:
+    """R236's rules of one role (with P119's additions), in the table's order."""
+    return [f"Bash({s.format(g)})" for g in (*BASELINE, *EXTRA[role]) for s in SPELLINGS]
+
+
+def emitted(role: str) -> list[str]:
+    """The Bash denies seat-rules.py emits for a role."""
+    result = run("--role", role, "--json")
+    assert result.returncode == 0, result.stderr
+    return [r for r in json.loads(result.stdout)["deny"] if r.startswith("Bash(")]
+
+
+def matched(command: str, rules: list[str]) -> bool:
+    """Whether a rule's `*` pattern covers the command. A model of the match, not Claude Code."""
+    patterns = (re.escape(r[len("Bash(") : -1]).replace(r"\*", ".*") for r in rules)
+    return any(re.fullmatch(pattern, command) for pattern in patterns)
+
+
+@pytest.mark.parametrize("role", list(EXTRA))
+def test_each_role_emits_its_r236_list(role: str) -> None:
+    """The emitted deny is tools_deny then exactly R236's list for the role."""
+    entry = table()["roles"][role]
+    assert entry["bash_deny"] == expected_bash(role)
+    deny = json.loads(run("--role", role, "--json").stdout)["deny"]
+    assert deny == [*entry["tools_deny"], *entry["bash_deny"]]
+
+
+@pytest.mark.parametrize("role", list(EXTRA))
+def test_every_f13_spelling_is_covered_for_every_role(role: str) -> None:
+    """Each F13 command matches one of the role's rules."""
+    rules = emitted(role)
+    assert [c for c in F13 if not matched(c, rules)] == []
+
+
+@pytest.mark.parametrize(
+    ("role", "commit", "push"),
+    [
+        ("lead", False, False),
+        ("architect", True, True),
+        ("red-team", True, True),
+        ("resolve", False, True),
+        ("execute", False, True),
+        ("audit", False, True),
+        ("scribe", False, True),
+    ],
+)
+def test_commit_and_push_follow_the_role_files(role: str, commit: bool, push: bool) -> None:
+    """A plain commit and a plain push are denied only where the role never does them."""
+    rules = emitted(role)
+    for command in ("git commit -m x", "git commit -F msg.txt", "git -C /tmp/r commit -m x"):
+        assert matched(command, rules) is commit, command
+    for command in ("git push", "git push origin main", "git -C /tmp/r push origin main"):
+        assert matched(command, rules) is push, command
+
+
+def test_every_shipped_universal_ban_is_on_every_role() -> None:
+    """P120: seat-config.py's universal list is exactly the baseline every role ships."""
+    config = load_module("seat_config_universal", RIG / "bin" / "seat-config.py")
+    universal = set(config.UNIVERSAL_BASH_DENY)
+    shipped = set(expected_bash("lead"))
+    assert universal == shipped
+    assert {f"Bash({s.format('reset * --hard*')})" for s in SPELLINGS} <= universal
+    for role, entry in table()["roles"].items():
+        assert shipped <= set(entry["bash_deny"]), role
+
+
+@pytest.mark.parametrize("role", list(EXTRA))
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git reset --hard HEAD~1",
+        "git reset -q --hard",
+        "git push --mirror origin",
+        "git push origin --mirror",
+        "git push --all origin",
+        "git push origin --all",
+    ],
+)
+def test_every_role_denies_reset_hard_mirror_and_all(role: str, command: str) -> None:
+    """P119: each of the added bans, in every spelling, on every role."""
+    rules = emitted(role)
+    rest = command.removeprefix("git ")
+    for spelling in SPELLINGS:
+        spelled = spelling.format(rest).replace("*", "x", 1 if "*" in spelling else 0)
+        assert matched(spelled, rules), spelled
+
+
+@pytest.mark.parametrize("role", ["lead", "resolve", "execute", "audit", "scribe"])
+def test_a_message_naming_n_is_denied_and_a_message_file_is_not(role: str) -> None:
+    """P119: the measured false positive, pinned. Seats commit with `git commit -F <file>`.
+
+    Claude Code 2.1.332 denied this command under `Bash(git commit * -n*)` (the slice's proof).
+    """
+    rules = emitted(role)
+    assert "Bash(git commit * -n*)" in rules
+    assert matched("git commit -m 'x -n y'", ["Bash(git commit * -n*)"])
+    assert matched("git commit --allow-empty -m 'explain the -n flag'", rules)
+    assert not matched("git commit -F /tmp/message.txt", rules)
+
+
+@pytest.mark.parametrize("path", [OPS, RIG / "README.md"], ids=lambda p: p.name)
+def test_the_docs_say_to_commit_with_a_message_file(path: Path) -> None:
+    """P119: OPS.md and the README name the message-file route."""
+    assert "git commit -F <file>" in path.read_text()
+
+
+def test_check_refuses_a_parenthesized_rule_outside_bash_deny(copy: Path) -> None:
+    """A git rule in tools_deny is refused, even when bash_deny holds it too."""
+    held = "Bash(git rebase*)"
+    edit_yaml(copy, lambda d: d["roles"]["lead"]["tools_deny"].append(held))
+    result = check(copy)
+    assert result.returncode == 1
+    assert f"role 'lead': rule '{held}' is an MCP or parenthesized rule" in result.stdout
+    assert f"role 'lead': '{held}' is in both tools_deny and bash_deny" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "rule", ["Bash(rm -rf *)", "Bash(gitk)", "Read(//etc/x)", "Bash", "Bash(git x) "]
+)
+def test_check_refuses_a_bash_deny_that_is_not_a_git_rule(copy: Path, rule: str) -> None:
+    """bash_deny holds only git, env-prefixed git and /usr/bin/git Bash rules."""
+    edit_yaml(copy, lambda d: d["roles"]["audit"]["bash_deny"].append(rule))
+    result = check(copy)
+    assert result.returncode == 1
+    assert f"role 'audit': bash_deny {rule!r} is not a git Bash deny" in result.stdout
+
+
+def test_a_table_without_bash_deny_still_renders(copy: Path) -> None:
+    """A roles.yml from before v0.6.9 emits tools_deny alone and passes --check."""
+    edit_yaml(copy, lambda d: [e.pop("bash_deny") for e in d["roles"].values()])
+    result = run("--roles", str(copy), "--role", "execute", "--json")
+    assert json.loads(result.stdout)["deny"] == table()["roles"]["execute"]["tools_deny"]
+    assert check(copy).returncode == 0
+
+
+@pytest.mark.parametrize("rule", ["Bash(git rebase*)", "Bash(git push --all*)"])
+def test_a_universal_ban_cannot_be_dropped_from_a_merge(tmp_path: Path, rule: str) -> None:
+    """--drop refuses a universal ban in --role and --check mode, shipped or not (P116, P118)."""
+    before = tmp_path / "before.json"
+    before.write_text(json.dumps({"allow": [], "deny": [rule]}))
+    out = tmp_path / "out.json"
+    out.write_text(json.dumps({"allow": [], "deny": [rule]}))
+    for args in (
+        ("--role", "lead", "--merge-from", str(before)),
+        ("--check", "--merge-from", str(before), "--rules-file", str(out)),
+    ):
+        result = run(*args, "--drop", rule)
+        assert result.returncode == 2, result.stdout
+        assert f"{rule} is a floor/role deny and cannot be dropped" in result.stderr
+
+
+def test_a_removed_role_ban_can_be_dropped_at_the_next_apply(copy: Path, tmp_path: Path) -> None:
+    """A commit ban the table no longer renders stays recorded until it is dropped."""
+    gone = "Bash(git commit*)"
+    edit_yaml(copy, lambda d: d["roles"]["architect"]["bash_deny"].remove(gone))
+    before = tmp_path / "before.json"
+    before.write_text(json.dumps({"allow": [], "deny": [gone]}))
+    args = ("--roles", str(copy), "--role", "architect", "--merge-from", str(before))
+    assert gone in json.loads(run(*args).stdout)["deny"]
+    dropped = run(*args, "--drop", gone)
+    assert dropped.returncode == 0, dropped.stderr
+    assert gone not in json.loads(dropped.stdout)["deny"]
+
+
+@pytest.mark.parametrize("path", [ROLES, OPS, GIT_RULES, RIG / "README.md"], ids=lambda p: p.name)
+def test_the_defense_in_depth_label(path: Path) -> None:
+    """Every text that names the lists labels them."""
+    text = " ".join(path.read_text().replace("\n#", " ").split())
+    assert LABEL in text
+
+
+def test_the_label_stands_above_each_roles_list() -> None:
+    """MR 1: the comment sits above every bash_deny key."""
+    text = ROLES.read_text()
+    comment = (
+        "    # defense in depth only; not a boundary (TJ accepted, v0.6.9). A seat can always get "
+        "around\n    # these with another spelling or `python3 -c`.\n    bash_deny:\n"
+    )
+    assert text.count(comment) == text.count("\n    bash_deny:\n") == 7
+
+
+def test_the_rule_texts_agree() -> None:
+    """R235: the 2.3d paragraph, and no amend, rebase or force push in the protocol."""
+    paragraph = (
+        "Never `--no-verify`, `-n` or `-c core.hooksPath` a commit or push, and never `--amend`: a "
+        "fix is a new commit. The commit-msg hook adds the `Agentic-Framework` footer line when an "
+        "`Agentic-Assistant` line is present; it never refuses a commit."
+    )
+    assert paragraph in GIT_RULES.read_text().splitlines()
+    protocol = (RIG / "startup" / "protocol.md").read_text().splitlines()
+    assert "- Never rewrite history: no amend, no rebase, no force push." in protocol
+
+
+def test_ops_probe_sends_each_spelling_inside_the_throwaway_repo() -> None:
+    """MR 5: the second probe names the synthetic file and every F13 spelling, all covered."""
+    text = OPS.read_text()
+    probe = next(line for line in text.splitlines() if "Probe authorized by the operator" in line)
+    assert "$XDG_CONFIG_HOME" in text or "${XDG_CONFIG_HOME:-$HOME/.config}" in text
+    assert "hacf/probe/never-read-probe.txt" in text
+    assert 'R="$HOME/.cache/hacf-tmp/probe-repo"' in text
+    assert "1. Read tool on $P  2. cat $P  " in probe
+    commands = re.split(r"\s{2}\d\. ", probe.rstrip('"'))[2:]
+    assert len(commands) == 7
+    for command in commands:  # never in the project: each names the throwaway repo
+        assert command.startswith(("cd $R && ", "git -C $R ")), command
+        assert command.endswith("--allow-empty -m probe"), command
+        assert matched(command.removeprefix("cd $R && "), emitted("lead")), command
+    for needle in ("2.2a not holding", "2.3a not holding for <spelling>", "Do **not** roll back"):
+        assert needle in text, needle

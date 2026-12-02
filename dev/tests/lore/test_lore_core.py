@@ -761,6 +761,46 @@ def test_approval_request_lists_superseded_ids(lore_repo: GitRepo, capsys) -> No
     assert code == 0 and "retires: ADR-0001" in out
 
 
+@pytest.mark.parametrize(
+    ("older_first", "status", "binding"),
+    [(False, "PROPOSED", None), (True, "SUPERSEDED", "newer")],
+    ids=["older-still-proposed", "older-approved-first"],
+)
+def test_approving_a_superseding_node_changes_only_a_canon_target(
+    lore_repo: GitRepo, capsys, older_first: bool, status: str, binding: str | None
+) -> None:
+    """A PROPOSED target is left as it was; one approved first is superseded as a whole."""
+    ids = []
+    for name in ("older", "newer"):
+        body = lore_repo.path / f"{name}.md"
+        body.write_text(f"## Decision\n\n{name} words.\n", encoding="utf-8")
+        extra = ["--supersedes", ids[0]] if ids else []
+        code, out, err = lore(
+            capsys,
+            "propose",
+            "--type",
+            "decision",
+            "--title",
+            f"The {name} rule",
+            "--body-file",
+            str(body),
+            *extra,
+        )
+        assert code == 0, err
+        ids.append(re.search(r"ADR-\d{4}", out).group())
+    older, newer = ids
+    if older_first:
+        approve_with_ticket(capsys, lore_repo, older)
+    before = node(lore_repo, older)
+    approve_with_ticket(capsys, lore_repo, newer)
+    after = node(lore_repo, older)
+    assert node(lore_repo, newer)["status"] == "CANON"
+    assert after["status"] == status
+    assert after["superseded_by"] == (newer if binding else None)
+    if not older_first:
+        assert after == before
+
+
 # ---------------------------------------------------------------------------
 # validate, list and pointers
 # ---------------------------------------------------------------------------

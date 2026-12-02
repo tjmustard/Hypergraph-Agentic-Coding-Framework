@@ -4,12 +4,27 @@
     <h3><em>A staged, fresh-context pipeline for AI-assisted coding: specify, attack, resolve, build, audit. Run it stage by stage yourself, or as a team of OpenRig agent seats.</em></h3>
 </div>
 
+<!-- hacf:pitch -->
 <p align="center">
-    <strong>HACF turns a feature request into a specification that is drafted, attacked and resolved in separate fresh-context stages before any code is written, then builds it one slice at a time and audits each slice against that specification. Each stage can run as its own long-lived agent seat in an OpenRig team, with a lead seat handing the work along. Project state lives in files that scripts write, not in an agent's memory, and a decision an agent proposes binds the other agents only after a person approves it.</strong>
+    <strong>HACF turns a feature request into a specification that is drafted, attacked and resolved in separate fresh-context stages before any code is written, then builds it one slice at a time and audits each slice against that specification. Each stage can run as its own long-lived agent seat in an OpenRig team, with a lead seat handing the work along. Project state lives in files that scripts write, not in an agent's memory, and a decision an agent proposes binds the other agents only after a person approves it. It has grown release by release:</strong>
 </p>
 
+- the staged pipeline, its deterministic scripts, support for more IDEs and the installer (v0.0.1–v0.5.8);
+- date-only file names for process and handoff documents (v0.5.9);
+- missions and slices, the lore graph with its CANON gate, ledger v2 and the sandboxed workflow engine (v0.6.0);
+- a seven-seat OpenRig team spec you can copy into your project (v0.6.1);
+- an OpenRig version contract with a range probe (v0.6.2);
+- the framework's new name, and the team's role table and context guard (v0.6.3);
+- per-role context caps, startup trim and the two-line commit footer (v0.6.4);
+- an upgrade path that carries seat configuration into a running team's spec (v0.6.5);
+- per-seat model configuration with cost and token telemetry (v0.6.6);
+- per-seat config v2, seat presets and a progress report (v0.6.7);
+- host operations: a heavy-job scheduler, pause, resume, park and restore across rigs (v0.6.8);
+- a README standard with its checker, safety guards and procedural bulk lore approval (v0.6.9).
+<!-- /hacf:pitch -->
+
 <p align="center">
-    <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/releases/latest"><img src="https://img.shields.io/badge/release-v0.6.8-blue" alt="Latest Release"/></a>
+    <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/releases/latest"><img src="https://img.shields.io/badge/release-v0.6.9-blue" alt="Latest Release"/></a>
     <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/stargazers"><img src="https://img.shields.io/github/stars/tjmustard/Hypergraph-Agentic-Coding-Framework?style=social" alt="GitHub stars"/></a>
     <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/blob/main/LICENSE"><img src="https://img.shields.io/github/license/tjmustard/Hypergraph-Agentic-Coding-Framework" alt="License"/></a>
 </p>
@@ -20,6 +35,7 @@
 ## Table of Contents
 
 - [🤔 What is the Hypergraph Agentic Coding Framework?](#-what-is-the-hypergraph-agentic-coding-framework)
+- [✨ Features](#-features)
 - [⚡ Get Started](#-get-started)
 - [📚 Core Architecture](#-core-architecture)
 - [👥 Running HACF with an OpenRig Team](#-running-hacf-with-an-openrig-team)
@@ -30,8 +46,9 @@
 - [🎯 Models and Cost Control](#-models-and-cost-control)
 - [❓ Troubleshooting Overview](#-troubleshooting-overview)
 - [🚧 Known Issues and Limitations](#-known-issues-and-limitations)
-- [🗺️ Roadmap](#-roadmap)
 - [🤝 Support](#-support)
+- [🗺️ Roadmap](#-roadmap)
+- [📚 References](#-references)
 - [📄 License](#-license)
 
 ## 🤔 What is the Hypergraph Agentic Coding Framework?
@@ -63,6 +80,101 @@ Coding 4.0 was HACF as five skills you ran in order: `/hyper-architect`, `/hyper
 
 The five skills still work on their own, with no OpenRig installed. OpenRig support is partial and is described as it stands in [Running HACF with an OpenRig Team](#-running-hacf-with-an-openrig-team).
 
+## ✨ Features
+
+What each release added or changed, oldest first. [CHANGELOG.md](CHANGELOG.md) has the full record.
+
+### The first releases (v0.0.1–v0.5.8)
+
+- A staged pipeline of agent skills (architect, red team, resolve, execute, audit), with `/hyper-discover` and `/hyper-baseline` for existing code and the `hyper-` prefix on every skill.
+- Deterministic scripts for state: `hypergraph_updater.py` for the blast radius and `archive_specs.py` for the memory flush.
+- One source of skills in `.agents/skills/`, bridged to Claude Code, Gemini CLI / Antigravity, Windsurf, Cursor, Cline and Roo Code, with GitHub Copilot and Zed reading `AGENTS.md`.
+- The first parallel workflow engine, and three-tier model routing for skills.
+- `HACF-install.sh` with upgrade modes, `--dry-run` and `--files=`, plus `pre-commit`, `commit-msg` and `pre-push` git hooks.
+
+### Date-only document names (v0.5.9)
+
+- `hyper-process-document` names its output `process_<YYYYMMDD>_<slug>.md`, and `hyper-handoff` names its output `handoff_<YYYYMMDD>.md`.
+- A second document written on the same date gets a `_v2` or `_v3` suffix.
+- The time of day left the file names: agents run workflows autonomously, so it no longer said when the work was done.
+
+### Missions, lore and the workflow engine (v0.6.0)
+
+- Missions and slices at the repository root, read, linted and tracked by `hyper_spec.py`.
+- A validated, locked component ledger written by `hyper_ledger.py`, and an optional code graph (off by default).
+- The lore hypergraph, with one-node-at-a-time approval by the user through `/hyper-lore-approve`.
+- The agent firewall rendered from `.agentignore` (not a security boundary).
+- The headless engine `hyper_engine.py`: one git worktree and a sandboxed session per slice, with an explicit `land`.
+- A consent-first, manifest-driven installer, updater and uninstaller, and a reversible migration from v0.5.x.
+
+### The OpenRig team (v0.6.1)
+
+- A seven-seat team spec under `openrig/hacf/` that runs the pipeline one stage per seat.
+- `HACF-install.sh --rig` copies the spec into your project, only when you ask.
+- [docs/OpenRig-Team.md](docs/OpenRig-Team.md): starting a per-project team and recovering it.
+- OpenRig 0.6.13 and 0.7.16 accepted.
+
+### The OpenRig version contract (v0.6.2)
+
+- `.agents/config/openrig_contract.yml` lists the OpenRig versions HACF calls.
+- A range probe: an unlisted version inside the range is called only after an isolated probe passes.
+- `hyper_openrig.py contract show` and `contract probe`, and an opt-out in `.agents/local/hacf.yml`.
+- OpenRig 0.7.21 accepted.
+
+### The new name and the team guard (v0.6.3)
+
+- The framework was renamed to the Hypergraph Agentic Coding Framework (still HACF).
+- A per-role table of the native tools each seat denies (`roles.yml`, `seat-rules.py`).
+- A fail-closed context guard, dry-run by default.
+- A local-checkout install stays pinned to its installed commit on a plain re-run.
+
+### Context caps and checkpoints (v0.6.4)
+
+- Per-role context caps for the guard, and checkpoint watchdogs for the builder and the lead.
+- A trimmed start-up: per-role tool denies, and the account's claude.ai connectors turned off for the team.
+- The two-line commit footer, added by the `commit-msg` hook when it is missing.
+- `hyper_spec.py lint` gained `--min-confidence` and `--mission-close`.
+- `view-layout.sh` arranges a team's Herdr view.
+
+### Updating an existing team (v0.6.5)
+
+- `seat-config-upgrade.py` (`plan`, `apply`, `restore`) carries HACF's seat configuration into a live rig spec.
+- A saved copy of the installer that checks its own hash.
+- `--no-mcp-entry` and `--mcp-entry`.
+- A per-project daemon runtime for HACF's own code-graph runs, and `index --if-stale`.
+- A privacy scan of the working tree.
+
+### Per-seat models (v0.6.6)
+
+- The per-seat config format: HACF's `seat-config.yml` defaults and your own `overrides.yml`.
+- The upgrade plan prints each seat's model change, with an Opus rollback.
+- Tiered defaults for the builder and the scribe, the two seats that held in the H5 experiment.
+- Telemetry in dollars and tokens per slice.
+
+### Seat config v2 and progress reports (v0.6.7)
+
+- `tools`, `skills`, `instructions` and `harness` per seat, and a top-level `routing`.
+- Six seat presets, none selected by default.
+- `progress-report.py`, a read-only progress report, and `herdr-view.py` for a team's view.
+- OpenRig 0.7.23 accepted.
+- A daily OpenRig watcher self-test, upgrade requests and an outbox.
+
+### Host operations (v0.6.8)
+
+- A heavy-job scheduler that runs one heavy job at a time on a host.
+- Slice boundaries, pause, resume, park and restore for rigs, and an idle point before maintenance.
+- Opt-in auto-park, disabled unless you turn it on.
+- A cross-rig status view.
+- OpenRig 0.7.24 accepted.
+
+### README standard, safety guards and bulk lore approval (v0.6.9)
+
+- A README standard: `hyper_readme.py check`, `/hyper-readme-kit`, `hyper_media.py` and the templates.
+- Safety guards, none of them a security boundary: the lore origin gate, stricter `pre-commit` and `pre-push` hooks, a grant lint, seat-rule merging, never-read denies and per-role git ban lists.
+- Bulk lore approval on an offline review page, applied by you in your own terminal. The gate is procedural.
+- Installed rules follow the project's language, with a new Node set.
+- OpenRig 0.7.26 accepted.
+
 ## ⚡ Get Started
 
 ### Supported Platforms
@@ -90,6 +202,7 @@ HACF is a toolchain you install **into** your own repository. Never clone the HA
     bash HACF-install.sh
     ```
 3.  Run `/hyper-init` to generate standard repository docs (`README.md`, `CONTRIBUTING.md`, …), then `/hyper-architect` to specify your first feature.
+    - Run `/hyper-readme-kit` for the walkthrough that takes your README to the standard, with its roadmap file, icon and banner.
 
 ### Installing into an Existing Repo
 
@@ -106,7 +219,7 @@ The installer checks git, bash >= 4, `python3` >= 3.10 and PyYAML >= 5.4 before 
 3. runs the project scaffold, `python3 .agents/scripts/hyper_scaffold.py apply` (see below);
 4. writes the HACF managed block into `AGENTS.md`, `CLAUDE.md` and `GEMINI.md`, keeping every byte outside it;
 5. merges its Claude Code settings and renders the agent firewall from `.agentignore`;
-6. installs the git hooks: `pre-commit` (staged files only), `commit-msg` (drops an agent commit's `Claude-Session:` line and adds its missing `Agentic-Framework` line, else rewrites `Claude-Session:` to `Agentic Coding Assisted: Claude Code`) and `pre-push` (blocks pushing `research/*` and `swimlane/*` branches);
+6. installs the git hooks: `pre-commit` (staged files only), `commit-msg` (drops an agent commit's `Claude-Session:` line and adds its missing `Agentic-Framework` line, else rewrites `Claude-Session:` to `Agentic Coding Assisted: Claude Code`) and `pre-push`, an accident guard that blocks pushing `research/*` and `swimlane/*` branches, and any pushed commit (branch or tag, peeled to its commit) that no ordinary local branch contains, and refuses a tag that is not `v*` unless a per-clone `git config --local hacf.allowTag` glob allows it (remote-tracking refs never count as containing, and a global value is ignored);
 7. writes `.agents/hacf-manifest.json`, which the uninstaller and `/hyper-update` use.
 
 **What the scaffold creates.** `hyper_scaffold.py apply` creates only what is missing and reports each item as `created`, `kept`, `adopted` or `skipped`; a second run writes nothing. It creates the root `SPEC.md`, `project.yaml`, `workspace.yaml` and `missions/` (OpenRig manifests are adopted unchanged); the lore tree `lore/ADRs/`, `lore/STORIES/`, `lore/proposed/` and `lore/canon/`; and, when no lore graph exists, an empty `lore_hypergraph.yml` with `lore/MAP.md` and `lore/CANON.md`, written by `python3 .agents/scripts/hyper_lore.py init`. An existing lore graph is kept unchanged. It also writes `.agents/local/hacf.yml`, `.agents/state/.gitignore`, `.agents/memory/activeContext.md`, the `spec/` and `tests/` directories, a managed block in `.gitignore`, and the lore merge drivers (repo-local git config plus `<git-common-dir>/info/attributes`, never a tracked `.gitattributes`). A root item that already exists and is not HACF's or OpenRig's stops the scaffold before it writes anything.
@@ -493,37 +606,11 @@ The engine caps spending per phase (`autonomy.max_budget_usd_per_phase`) and per
 - Host operations: OpenRig gaps found while building the host layer (no held rig state, no row-arrival hook, best-effort snapshots, no per-rig memory figure) are drafted for an upstream report, not filed.
 - Host operations: The park and restore cycle ran live on OpenRig 0.7.23 only, with one seat; 0.7.24 has not been run live. The grace rule fixed after the trial has had no dry-run trial, and the test rig's row closing is tested with fakes only.
 - Host operations: A rig whose HACF kit is older than v0.6.7 is never parked.
-- Host operations: The grace is not re-read just before `rig down`, and the effect of idle pane output on it is not measured.
-- Host operations: `status` shows `running` for a stopped rig with no HACF record; manual park and restore write no `park` or `restore` line to `supervisor.log`; the log does not record each pass's park conditions.
+- Host operations: The effect of idle pane output on the auto-park grace is not measured.
 - Host operations: A signal sent straight to the `job run` process frees the heavy-job lock after its 10 second grace.
 - Host operations: Changes to host scripts outside HACF are not made, and the advisor experiment's run is not part of this release.
 - **Per-seat models** (v0.6.6): build-execute (`claude-sonnet-5-5`, medium) and desk-scribe (`claude-haiku-5-5`) ship as tiered defaults because they held in the H5 experiment; every other seat, including orch-lead, stays on `claude-opus-5-5`. The result is directional, in API list-price dollars, not the bill (`dev/telemetry/h5-v066.md`). The shipped model ids age while HACF is parked: override a retired id in `overrides.yml`. A fresh `rig up` runs each seat on the harness default until the commands seat-config-upgrade prints are run, and restoring to v0.6.5 leaves `overrides.yml`, which v0.6.5 does not read.
 - **Live seats' first-turn context** (about 48.7k-50.4k tokens) is above the headless probe's 36.9k-41.9k; not re-measured in v0.6.6.
-
-## 🗺️ Roadmap
-
-- [ ] Agent Compatibility
-  - [x] Claude Code
-  - [x] Gemini CLI / Antigravity
-  - [x] Windsurf
-  - [x] Cursor
-  - [x] Cline
-  - [x] Roo Code
-  - [x] GitHub Copilot (via AGENTS.md)
-  - [x] Zed (via AGENTS.md)
-  - [ ] Aider
-  - [ ] Continue.dev
-- [x] v0.6.0: missions and slices, lore and the CANON gate, ledger v2, the optional code graph, the sandboxed workflow engine, managed-block installer
-- [x] v0.6.1: the OpenRig team spec (`--rig`); OpenRig 0.6.13 and 0.7.16 accepted
-- [x] v0.6.2: the OpenRig contract file and range probe; OpenRig 0.7.21 accepted
-- [x] v0.6.3: the left-out tests and normalised recorded fixtures return to the public repository
-- [x] v0.6.4: the OpenRig team's per-role context caps, guard and checkpoints, startup trim, context telemetry, the two-line commit footer, the team view layout, and the confidence and lore-capture lint gates
-- [x] v0.6.5: the upgrade path for an existing team (seat-config plan/apply/restore, the saved installer copy and the kept pin, the `.mcp.json` entry following the recorded install method), a per-project code-graph runtime for HACF's own runs with `index --if-stale`, the working-tree privacy scan, and the upgrade copy test
-- [x] v0.6.6: the per-seat config format (`seat-config.yml` defaults, your own `overrides.yml`), seat-config-upgrade printing each seat's model commands with an Opus revert, tiered models for the seats that held, the H5 cost and token telemetry, and the KI-3, K10, D2, KI-6 and K9 fixes
-- [x] v0.6.7: per-seat config v2 (`tools`, `skills`, `instructions`, `harness`, `routing`) with six presets and upgrade apply lines, the `progress-report.py` and `herdr-view.py` tools, OpenRig 0.7.23 accepted, the export gate's OpenRig contract step, a daily watcher with a self-test, upgrade requests and an outbox, the compat harness step, and fixes to the progress report, seat config, the watcher and compat runs
-- [x] v0.6.8: host operations (`hacf-host.py`: the heavy-job scheduler, slice boundaries, pause, resume, park and restore, opt-in auto-park that is off by default, the idle point and the cross-rig status view), OpenRig 0.7.24 accepted, the dev-only test rig, host sweep and advisor experiment kit, and fixes to job-run signals, compat runs, the watcher, kit lookup, restore checks and auto-park's grace
-- [ ] HACF is paused while later versions are planned; deferred items (KI-1, KI-2, KI-4, KI-5, K11, `symbol_impact --include-tests`, the `.mcp.json` `env` block, shared uv caches) are deferred, unplanned
-- [ ] v0.7.0: legacy flat MiniPRDs are no longer read (no earlier than 2027-01-31)
 
 ## 🤝 Support
 
@@ -533,6 +620,40 @@ For support, bug reports, or feature requests, please open a GitHub issue.
 
 - **[Zevi Arnovitz](https://zeviarnovitz.com/)**: the core Architect → Red Team → Resolve → Execute → Audit workflow that forms the backbone of this framework was shaped by his thinking and collaboration.
 - **[Matt Pocock](https://github.com/mattpocock)**: the `/hyper-grill-docs` and `/hyper-handoff` skills are adapted from his [`mattpocock/skills`](https://github.com/mattpocock/skills) repository (MIT License). The grill-me interview approach in `/hyper-architect` was also inspired by his work. His originals are excellent; go check them out.
+
+## 🗺️ Roadmap
+
+The plan is kept in [docs/ROADMAP.md](docs/ROADMAP.md).
+
+### Built
+
+- v0.0.1–v0.5.8: the first releases: the five-stage pipeline and its deterministic scripts, support for more IDEs, the first parallel workflow engine and the installer
+  Agent compatibility: Claude Code, Gemini CLI / Antigravity, Windsurf, Cursor, Cline, Roo Code,
+  GitHub Copilot (via AGENTS.md), Zed (via AGENTS.md).
+- v0.5.9: date-only file names for process and handoff documents
+- v0.6.0: missions and slices, lore and the CANON gate, ledger v2, the optional code graph, the sandboxed workflow engine, managed-block installer
+- v0.6.1: the OpenRig team spec (`--rig`); OpenRig 0.6.13 and 0.7.16 accepted
+- v0.6.2: the OpenRig contract file and range probe; OpenRig 0.7.21 accepted
+- v0.6.3: the left-out tests and normalised recorded fixtures return to the public repository
+- v0.6.4: the OpenRig team's per-role context caps, guard and checkpoints, startup trim, context telemetry, the two-line commit footer, the team view layout, and the confidence and lore-capture lint gates
+- v0.6.5: the upgrade path for an existing team (seat-config plan/apply/restore, the saved installer copy and the kept pin, the `.mcp.json` entry following the recorded install method), a per-project code-graph runtime for HACF's own runs with `index --if-stale`, the working-tree privacy scan, and the upgrade copy test
+- v0.6.6: the per-seat config format (`seat-config.yml` defaults, your own `overrides.yml`), seat-config-upgrade printing each seat's model commands with an Opus revert, tiered models for the seats that held, the H5 cost and token telemetry, and the KI-3, K10, D2, KI-6 and K9 fixes
+- v0.6.7: per-seat config v2 (`tools`, `skills`, `instructions`, `harness`, `routing`) with six presets and upgrade apply lines, the `progress-report.py` and `herdr-view.py` tools, OpenRig 0.7.23 accepted, the export gate's OpenRig contract step, a daily watcher with a self-test, upgrade requests and an outbox, the compat harness step, and fixes to the progress report, seat config, the watcher and compat runs
+- v0.6.8: host operations (`hacf-host.py`: the heavy-job scheduler, slice boundaries, pause, resume, park and restore, opt-in auto-park that is off by default, the idle point and the cross-rig status view), OpenRig 0.7.24 accepted, the dev-only test rig, host sweep and advisor experiment kit, and fixes to job-run signals, compat runs, the watcher, kit lookup, restore checks and auto-park's grace
+  After this release HACF was paused while later versions were planned.
+- v0.6.9: the README standard (`hyper_readme.py check`, `/hyper-readme-kit`), safety guards (the lore origin gate, stricter git hooks, a grant lint, seat-rule merging, never-read denies, per-role git ban lists), procedural bulk lore approval, language-aware rules, OpenRig 0.7.26 accepted, and fixes to the park re-check and the host log
+
+### Planned
+
+- v0.7.0: legacy flat MiniPRDs are no longer read (no earlier than 2027-01-31)
+- Agent compatibility: Aider
+- Agent compatibility: Continue.dev
+- Deferred, unplanned (no version is promised): KI-1, KI-2, KI-4, KI-5, K11, `symbol_impact --include-tests`, the `.mcp.json` `env` block, shared uv caches
+- Other deferred items are listed in [docs/ROADMAP.md](docs/ROADMAP.md)
+
+## 📚 References
+
+No paper or published method is cited in this README or in `docs/`.
 
 ## 📄 License
 

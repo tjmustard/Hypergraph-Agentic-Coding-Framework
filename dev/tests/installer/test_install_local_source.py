@@ -203,7 +203,7 @@ def test_dirty_source_installs_commit_only(
     (src / untracked).write_text("not committed\n", encoding="utf-8")
     index_before = sha256(src / ".git" / "index")
 
-    run = install(scratch, source_copy, project, "-y", "--ides=claude")
+    run = install(scratch, source_copy, project, "-y", "--ides=claude", "--lang=python")
     assert run.returncode == 0, run.output
     env = git_env(scratch)
     assert (project / tracked).read_bytes() == blob(src, source_copy.head, tracked, env)
@@ -274,9 +274,9 @@ def _refusal(case: str, tmp_path: Path, project: Path, src: Source, env: dict[st
     if case == "version-mismatch":
         installer = path / "HACF-install.sh"
         text = installer.read_text(encoding="utf-8")
-        installer.write_text(text.replace('HACF_VERSION="0.6.8"', 'HACF_VERSION="0.5.9"', 1))
+        installer.write_text(text.replace('HACF_VERSION="0.6.9"', 'HACF_VERSION="0.5.9"', 1))
         git(["-c", "commit.gpgsign=false", "commit", "-q", "-am", "old version"], path, env)
-        return str(path), project, [], None, "carries HACF 0.5.9; this installer is 0.6.8"
+        return str(path), project, [], None, "carries HACF 0.5.9; this installer is 0.6.9"
     if case == "symlinked-payload-root":
         git(["rm", "-r", "-q", "--", ".agents/rules"], path, env)
         os.symlink("../dev", path / ".agents" / "rules")

@@ -1,0 +1,155 @@
+{
+  "date": "2026-12-02T13:47:43Z",
+  "hacf_tree": "d3b8862ae0370522d80214ae1c787c7508eb3a79",
+  "harness_absent": [],
+  "harnesses": [
+    "agy"
+  ],
+  "help_commands": [
+    {
+      "flags": [
+        "--workspace"
+      ],
+      "words": [
+        "proof"
+      ]
+    },
+    {
+      "flags": [
+        "--artifact-type",
+        "--candidate-sha",
+        "--file",
+        "--json",
+        "--mission",
+        "--money-evidence",
+        "--name",
+        "--verdict"
+      ],
+      "words": [
+        "proof",
+        "add"
+      ]
+    },
+    {
+      "flags": [
+        "--workspace"
+      ],
+      "words": [
+        "scope"
+      ]
+    },
+    {
+      "flags": [
+        "--json",
+        "--mission"
+      ],
+      "words": [
+        "scope",
+        "audit"
+      ]
+    },
+    {
+      "flags": [],
+      "words": [
+        "scope",
+        "slice"
+      ]
+    },
+    {
+      "flags": [
+        "--json",
+        "--mission",
+        "--note",
+        "--reason"
+      ],
+      "words": [
+        "scope",
+        "slice",
+        "close"
+      ]
+    },
+    {
+      "flags": [
+        "--depends-on",
+        "--intent",
+        "--json",
+        "--title"
+      ],
+      "words": [
+        "scope",
+        "slice",
+        "create"
+      ]
+    },
+    {
+      "flags": [
+        "--json",
+        "--mission",
+        "--state"
+      ],
+      "words": [
+        "scope",
+        "slice",
+        "ls"
+      ]
+    },
+    {
+      "flags": [
+        "--add",
+        "--json",
+        "--mission"
+      ],
+      "words": [
+        "scope",
+        "slice",
+        "progress"
+      ]
+    }
+  ],
+  "integrity": "sha512-qiTq6Ofv0ZzKN5hWkb9aSFwpsSIYsVU+1GcUC90GwZA2CNQPhlRIYDavVM/driFjc+RCd08wwN3uq6TR094nBQ==",
+  "rig_version_output": "0.7.26 (78e8058b)",
+  "version": "0.7.26",
+  "watched": [
+    [
+      "lifecycle-manifest.js",
+      "daemon/dist/domain/lifecycle-manifest.js",
+      null
+    ],
+    [
+      "mission-composition.js",
+      "dist/lib/scope/mission-composition.js",
+      null
+    ],
+    [
+      "scope-audit.js",
+      "dist/lib/scope/scope-audit.js",
+      null
+    ],
+    [
+      "scaffold-placeholder.js",
+      "dist/lib/scope/scaffold-placeholder.js",
+      null
+    ],
+    [
+      "missionManifest",
+      "dist/commands/scope.js",
+      "missionManifest"
+    ],
+    [
+      "SLICE_MANIFEST",
+      "dist/commands/scope.js",
+      "SLICE_MANIFEST"
+    ],
+    [
+      "PROJECT_MANIFEST",
+      "daemon/dist/domain/workspace/default-workspace-scaffold.js",
+      "PROJECT_MANIFEST"
+    ],
+    [
+      "WORKSPACE_CATALOG",
+      "daemon/dist/domain/workspace/default-workspace-scaffold.js",
+      "WORKSPACE_CATALOG"
+    ]
+  ],
+  "watched_missing": []
+}

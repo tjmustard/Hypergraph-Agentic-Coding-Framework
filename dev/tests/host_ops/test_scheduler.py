@@ -804,14 +804,56 @@ def test_job_status_shows_the_holder_the_queue_and_the_host(sched) -> None:
     assert all(t["waiting_s"] >= 0 for t in data["queue"])
     assert (data["mem_available_mb"], data["min_mb"]) == (16384, 6144)
     assert data["idle_point"] is None and isinstance(data["non_cooperating"], list)
-    assert "token" not in json.dumps(data)
+    tokens = lease_tokens(sched)
+    assert not any(t in json.dumps(data) for t in tokens)
     text = finish(sched.start([PY, str(TOOL), "job", "status"]))[1]
+    assert not any(t in text for t in tokens)
     for part in ("holder: held (hi, pid ", "queue: 2", "MemAvailable: 16384 MB (floor 6144 MB)",
                  "idle point: none", "foreign heavy processes: 0",
                  "non-cooperating heavy processes: "):  # fmt: skip
         assert part in text, text
     done.touch()
     assert [finish(p)[0] for p in (holder, *waiting)] == [0, 0, 0]
+
+
+def lease_tokens(sched) -> set[str]:
+    """The lease token values in play: the holder's and each waiting ticket's (never printed)."""
+    tokens = {sched.holder().get("token")}
+    tokens.update(t.get("token") for t in sched.tickets().values())
+    tokens.discard(None)
+    assert tokens and all(isinstance(t, str) and len(t) >= 8 for t in tokens), "no usable tokens"
+    return tokens
+
+
+def test_job_status_token_check_is_hermetic_to_the_host_process_table(sched) -> None:
+    """P136: a heavy process of another rig whose path says `token` must not fail the check."""
+    sleeper_dir = sched.host.base / "hacf-tokentest"
+    sleeper_dir.mkdir()
+    script = sleeper_dir / "pytest"  # a pytest executable name, so is_heavy_process is true
+    script.write_text("import time\ntime.sleep(60)\n")
+    holder, done = sched.blocker("held", "--rig", "hi")
+    sleeper = subprocess.Popen([PY, str(script)])
+    try:
+        found: dict = {}
+
+        def listed() -> bool:
+            found.update(sched.status())
+            return any(ln.split(" ", 1)[0] == str(sleeper.pid) for ln in found["non_cooperating"])
+
+        wait_for(listed)
+        data = found
+        line = next(ln for ln in data["non_cooperating"] if ln.split(" ", 1)[0] == str(sleeper.pid))
+        assert "token" in line  # the premise: the host's own table puts `token` in the output
+        tokens = lease_tokens(sched)
+        assert not any(t in json.dumps(data) for t in tokens)
+        text = finish(sched.start([PY, str(TOOL), "job", "status"]))[1]
+        assert not any(t in text for t in tokens)
+        assert "non-cooperating heavy processes: " in text
+    finally:
+        sleeper.kill()
+        sleeper.wait()
+        done.touch()
+        finish(holder)
 
 
 def test_job_status_on_an_idle_host_writes_nothing(sched) -> None:

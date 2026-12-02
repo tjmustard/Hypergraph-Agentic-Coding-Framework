@@ -6,7 +6,9 @@ answers `whoami --json`, and HOME points at a temp dir that holds the run record
 
 from __future__ import annotations
 
+import json
 import os
+import shutil
 import stat
 import subprocess
 from pathlib import Path
@@ -19,15 +21,25 @@ SLICE = "missions/m1/slices/01-first/SPEC.md"
 OTHER_RIG = "other-rig"  # a stand-in for another team's rig name
 
 
+GRANT_ROW = "qitem-20990101000000-aaaaaaaaaaaaaaaa"
+GRANT = f'- Lore copy-aside around hypergraph_updater.py: "yes, copy aside" (row {GRANT_ROW})'
+
+
 def _fake_rig(bin_dir: Path, rig_name: str | None, exit_code: int = 0) -> None:
+    """`whoami --json`, and `queue show` of the one synthetic answered row."""
     bin_dir.mkdir(parents=True, exist_ok=True)
     payload = '{"identity":{"rigName":"%s"}}' % rig_name if rig_name else "{}"
+    row = json.dumps({"qitemId": GRANT_ROW, "state": "done", "answers": ["yes, copy aside"]})
     script = bin_dir / "rig"
     script.write_text(
         "#!/bin/sh\n"
         'if [ "$1 $2" = "whoami --json" ]; then\n'
         f"  echo '{payload}'\n"
         f"  exit {exit_code}\n"
+        "fi\n"
+        f'if [ "$*" = "queue show {GRANT_ROW} --full --json" ]; then\n'
+        f"  echo '{row}'\n"
+        "  exit 0\n"
         "fi\n"
         "exit 1\n"
     )
@@ -104,7 +116,7 @@ def test_case_a_other_rig_names_only_itself(tmp_path: Path, kind: str) -> None:
 
 def test_case_b_grants_and_environment_verbatim(tmp_path: Path) -> None:
     """Case B: the record's grants and environment lines are copied verbatim."""
-    grant = "- Lore copy-aside around hypergraph_updater.py (the person's words: 'yes'; row q-123)"
+    grant = GRANT
     record = BASE_RECORD + ["", "## Per-run grants", grant, ""]
     record += ["## Environment", "- HACF_PY310=/x/py"]
     _, env = _setup(tmp_path, "hacf", record)
@@ -115,6 +127,62 @@ def test_case_b_grants_and_environment_verbatim(tmp_path: Path) -> None:
     assert "none recorded" not in result.stdout
     assert "orch-lead@hacf" in result.stdout
     assert OTHER_RIG not in result.stdout
+
+
+def test_failing_grant_copies_no_grant(tmp_path: Path) -> None:
+    """One bad line: NOT COPIED with the lint's lines, no grant text, Environment unchanged."""
+    bad = '- Waiver: "never said" (row qitem-20990101000000-bbbbbbbbbbbbbbbb)'
+    record = BASE_RECORD + ["", "## Per-run grants", GRANT, bad, ""]
+    record += ["## Environment", "- HACF_PY310=/x/py"]
+    _, env = _setup(tmp_path, "hacf", record)
+    result = _run(env, "execute", SLICE, "OPR.1.1", "2222222")
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    at = lines.index("Per-run grants: NOT COPIED (grant-lint exit 1):")
+    assert lines[at + 1] == f"line 10: matches its row {GRANT_ROW}"
+    assert lines[at + 2] == "line 11: fail: row qitem-20990101000000-bbbbbbbbbbbbbbbb unresolved"
+    for text in ("copy-aside around", "yes, copy aside", "Waiver", "never said"):
+        assert text not in result.stdout, text
+    assert "- HACF_PY310=/x/py" in lines
+    assert "5. Rules:" in result.stdout
+
+
+def _lint_stub(directory: Path, code: int, line: str) -> None:
+    directory.mkdir(parents=True)
+    (directory / "grant-lint.py").write_text(f"print({line!r})\nraise SystemExit({code})\n")
+
+
+def _copied_brief(tmp_path: Path, env: dict, *args: str) -> subprocess.CompletedProcess:
+    """brief.sh as the lead runs it: a lone copy outside the rig spec."""
+    copy = tmp_path / "copied" / "brief.sh"
+    copy.parent.mkdir()
+    shutil.copy2(BRIEF, copy)
+    return subprocess.run(
+        ["bash", str(copy), *args], env=env, capture_output=True, text=True, timeout=30
+    )
+
+
+def test_copied_brief_runs_the_rig_specs_lint(tmp_path: Path) -> None:
+    """A lone copy of brief.sh finds the rig spec's lint."""
+    spec = tmp_path / "spec-kit"
+    _lint_stub(spec / "bin", 1, "stub says no")
+    record = [x for x in BASE_RECORD if not x.startswith("- Rig spec:")]
+    record += [f"- Rig spec: {spec}", "", "## Per-run grants", GRANT]
+    _, env = _setup(tmp_path, "hacf", record)
+    result = _copied_brief(tmp_path, env, "execute", SLICE, "S", "1")
+    assert result.returncode == 0, result.stderr
+    assert "Per-run grants: NOT COPIED (grant-lint exit 1):\nstub says no\n" in result.stdout
+    assert GRANT not in result.stdout
+
+
+def test_copied_brief_without_any_lint_copies_no_grant(tmp_path: Path) -> None:
+    """No lint anywhere: nothing is copied."""
+    record = BASE_RECORD + ["", "## Per-run grants", GRANT]
+    _, env = _setup(tmp_path, "hacf", record)
+    result = _copied_brief(tmp_path, env, "execute", SLICE, "S", "1")
+    assert result.returncode == 0, result.stderr
+    assert "Per-run grants: NOT COPIED (grant-lint exit 2):" in result.stdout
+    assert GRANT not in result.stdout
 
 
 def test_case_c_missing_rig_spec_refused(tmp_path: Path) -> None:

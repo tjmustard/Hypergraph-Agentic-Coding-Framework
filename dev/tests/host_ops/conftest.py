@@ -16,7 +16,9 @@ from pathlib import Path
 import pytest
 from conftest import REPO_ROOT
 
-TOOL = REPO_ROOT / "openrig" / "hacf" / "bin" / "hacf-host.py"
+# HACF_HOST_UNDER_TEST (test-only) points every test at a build copy of the tool, so a slice can be
+# proved before the live file (which every seat and the supervisor run) is swapped.
+TOOL = Path(os.environ.get("HACF_HOST_UNDER_TEST") or REPO_ROOT / "openrig/hacf/bin/hacf-host.py")
 EXAMPLE = REPO_ROOT / "openrig" / "hacf" / "host.example.yml"
 
 # The fake `rig`: it logs each call's argv and replays the canned reply keyed on that argv (or on

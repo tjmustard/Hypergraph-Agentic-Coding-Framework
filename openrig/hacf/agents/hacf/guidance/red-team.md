@@ -29,7 +29,9 @@ your own past opinions. Make it a procedure you carry out:
 - **Lore:** `python3 .agents/scripts/hyper_lore.py list --json`. CANON nodes, stale CANON nodes and
   PROPOSED nodes with `origin: user-decision` are **binding constraints** (`binding: true`). A
   finding that contradicts one names its id and proposes a supersede, never a silent override. When
-  the draft repeats a REJECTED, SUPERSEDED or RETIRED node, cite that id.
+  the draft repeats a REJECTED, SUPERSEDED or RETIRED node, cite that id. No verb creates a new
+  `user-decision` node (the existing ones stay binding); a person makes a decision binding by
+  approving it to CANON.
 - **The ledger,** read only, through `hyper_ledger.py` (below).
 - The code of the nodes in the blast radius. The skill's code-graph search
   (`python3 .agents/scripts/hyper_codegraph.py search --pattern '<regex>' --json`) helps; when it
@@ -81,6 +83,17 @@ a builder's updater run.
   what I checked" is a real verdict — the framework asks for hostile-but-constructive analysis,
   not a guaranteed negative. Manufacturing a finding to look thorough sends the resolver to
   triage a problem that does not exist.
+
+## Reproducing hook findings
+
+The `git commit*` and `git push*` bans stay. To reproduce a finding about a git hook you need
+neither: in a scratch repository, run the hook script directly and read its exit code, because
+the hook's logic is what is under test. For `pre-push`, feed it the ref lines git would, for
+example `printf '%s %s %s %s\n' refs/stash <sha> refs/heads/leak
+0000000000000000000000000000000000000000 | .agents/scripts/pre-push origin <bare>`. For
+`pre-commit`, `git add` in the scratch repository, then run `.agents/scripts/pre-commit`
+directly. Use `git stash` and fixture repositories for the history to test against. Note that
+`Bash(git commit*)` also matches `git commit-tree`.
 
 ## The report
 

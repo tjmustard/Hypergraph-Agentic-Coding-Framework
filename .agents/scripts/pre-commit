@@ -1,21 +1,79 @@
 #!/usr/bin/env bash
 # HACF pre-commit hook — block forbidden internal paths, then lint (installed by HACF-install.sh)
 # Ruff gets --force-exclude, so a staged file the project's ruff config excludes is not linted.
-# `git config hacf.lint false` skips the lint step; the forbidden-path block still runs.
+# `git config hacf.lint false` skips the lint step; the forbidden-path block and the lore origin
+# gate still run. `git config --add hacf.forbiddenPath <prefix>` forbids one more path prefix.
+# An accident guard, not a security boundary: `git commit --no-verify` skips this hook.
 set -euo pipefail
 
+list_file=$(mktemp)
+staged_graph=""
+trap 'rm -f -- "$list_file" ${staged_graph:+"$staged_graph"}' EXIT
+# git writes each NUL-separated list to $list_file first, so a failing git blocks the commit
+# (set -e does not see a failure inside a process substitution).
+
 # --- Block internal/forbidden files (agent_safeguards_setup PRD) ---
-staged_files=$(git diff --cached --name-only)
-for file in $staged_files; do
-    # Define directories you want strictly blocked from version control
-    if [[ $file == spec/process/* ]]; then
+# Define directories you want strictly blocked from version control. Each prefix is literal.
+prefixes=("spec/process/")
+rc=0
+git config -z --get-all hacf.forbiddenPath </dev/null >"$list_file" || rc=$?
+if [[ $rc -gt 1 ]]; then  # 1: the key is unset
+    echo "❌ COMMIT BLOCKED! git could not read hacf.forbiddenPath (exit $rc)."
+    exit 1
+fi
+while IFS= read -r -d '' prefix; do
+    if [[ -n $prefix ]]; then
+        prefixes+=("$prefix")
+    fi
+done <"$list_file"
+
+# Records are "status NUL path NUL", with two paths (old, new) for a rename or copy.
+git diff --cached --name-status -z -M --ignore-submodules=none >"$list_file"
+graph_staged=false
+while IFS= read -r -d '' status; do
+    IFS= read -r -d '' file
+    if [[ $status == [RC]* ]]; then
+        IFS= read -r -d '' file  # only the new path is checked
+    fi
+    if [[ $status == D* ]]; then  # removing a forbidden file is the fix
+        continue
+    fi
+    for prefix in "${prefixes[@]}"; do
+        if [[ $file == "$prefix"* ]]; then
+            printf -v quoted '%q' "$file"
+            echo "❌ COMMIT BLOCKED!"
+            echo "Error: You are trying to commit a forbidden internal file:"
+            echo "  -> $quoted"
+            echo "Please unstage this file by running: git restore --staged -- $quoted"
+            exit 1
+        fi
+    done
+    if [[ $file == lore_hypergraph.yml ]]; then
+        graph_staged=true
+    fi
+done <"$list_file"
+
+# --- Lore origin gate: the staged graph holds no new, changed or revived user-decision node ---
+if [[ $graph_staged == true && -f .agents/scripts/hyper_lore.py ]]; then
+    staged_graph=$(mktemp)
+    git show :lore_hypergraph.yml >"$staged_graph"
+    rc=0
+    report=$(python3 -B .agents/scripts/hyper_lore.py validate --origin-gate --against HEAD \
+        --graph "$staged_graph" </dev/null 2>&1) || rc=$?
+    if [[ $rc -eq 3 ]]; then  # git cannot tell: warn, do not block
+        reason=$(sed -n 's/^origin gate: unknown (\(.*\))$/\1/p' <<<"$report")
+        echo "⚠️  origin gate unknown: ${reason:-$report}"
+    elif [[ $rc -ne 0 ]]; then
+        printf '%s\n' "$report"
         echo "❌ COMMIT BLOCKED!"
-        echo "Error: You are trying to commit a forbidden internal file:"
-        echo "  -> $file"
-        echo "Please unstage this file by running: git restore --staged $file"
+        if [[ $rc -eq 1 ]]; then
+            echo "Error: the staged lore_hypergraph.yml fails validate --origin-gate (above)."
+        else
+            echo "Error: the origin gate could not run (exit $rc) on the staged lore_hypergraph.yml."
+        fi
         exit 1
     fi
-done
+fi
 
 # --- Lint switch: `git config hacf.lint false` skips the lint step (unset or any other value: on) ---
 if [[ $(git config --get hacf.lint </dev/null || true) == false ]]; then

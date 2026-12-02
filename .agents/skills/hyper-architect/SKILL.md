@@ -33,7 +33,7 @@ Your objective is to extract exhaustive technical and functional requirements fr
 
 6. **Interactive Only:** Before the first question, run `python3 .agents/scripts/hyper_gates.py mode`. If it prints `autonomous`, nobody can answer the interview: stop without asking anything.
 
-7. **Lore Constraints (R23):** Before Phase 1, read `python3 .agents/scripts/hyper_lore.py list --json`. CANON nodes, stale CANON nodes (binding until retired or superseded) and PROPOSED nodes with `origin: user-decision` (binding until rejected) are binding constraints; `list --json` marks them `binding: true`. The draft obeys each one and cites it by id. Other PROPOSED nodes are context, not constraints.
+7. **Lore Constraints (R23):** Before Phase 1, read `python3 .agents/scripts/hyper_lore.py list --json`. CANON nodes, stale CANON nodes (binding until retired or superseded) and PROPOSED nodes with `origin: user-decision` (binding until rejected) are binding constraints; `list --json` marks them `binding: true`. No verb creates a new `user-decision` node (the existing ones stay binding); a person makes a decision binding by approving it to CANON. The draft obeys each one and cites it by id. Other PROPOSED nodes are context, not constraints.
 
 ---
 

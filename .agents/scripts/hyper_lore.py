@@ -7,7 +7,7 @@ at live under `lore/`. Normative design: HACF's v0.6.0 design notes (not shipped
 hypergraph, progress/proof/notes and lore sections.
 
 CLI:
-    validate [--strict] [--json]
+    validate [--strict] [--json] [--origin-gate [--against <rev>] [--graph <file>]]
     show <ID>
     list [--status S] [--stale] [--json] [--with-commit]
     graph --json
@@ -23,6 +23,9 @@ CLI:
     approval-cancel <ID>
     approve | reject | retire | reopen <ID> --nonce N --warrant-file F
     review <ID> --still-valid --nonce N --warrant-file F
+    apply-review <export.json>                       (the person's own terminal; ships off)
+    review-page [--all-projects] [--out <file>] [--ttl-hours 24]
+    review-check <export.json>                       (read-only; prints the apply-review line)
     apply-outbox <dir>
     sync
     index
@@ -33,7 +36,8 @@ CLI:
     renumber <old> <new>
     install-drivers
 
-Exit codes: 0 ok, 1 validation, 2 usage, 3 lock, 4 refused, 5 conflict.
+Exit codes: 0 ok, 1 validation, 2 usage, 3 lock (validate --origin-gate: unknown), 4 refused,
+5 conflict.
 
 Write protocol (R22.1): every graph write takes the fcntl lock
 `$(git rev-parse --git-common-dir)/hacf/locks/lore.lock` before the graph is opened (a bounded
@@ -54,6 +58,15 @@ Semantics:
   does, and prints the files written. When lore_hypergraph.yml exists in any form (a graph, an
   empty or unparsable file, a symlink) it exits 4 and writes nothing. hyper_scaffold.py apply
   runs it when the graph is missing.
+- `validate --origin-gate` also errors on every `origin: user-decision` node unless the graph
+  at `--against` (default HEAD) holds that id as a user-decision with the same body sha, both
+  as recorded and as on disk: no verb creates or changes one. A PROPOSED or CANON one that is
+  REJECTED, RETIRED or SUPERSEDED at that rev is an error too. A rev with no graph allows none,
+  and an unborn branch read as the default HEAD has no graph (a new project's first commit).
+  When git cannot tell (no work tree, no such commit, an unreadable graph at the rev) it
+  prints `origin gate: unknown (<reason>)` and exits 3. `--graph <file>` checks that graph
+  instead of the working one; bodies are still read from the work tree. It is an accident
+  guard, not a security boundary: whoever can commit can skip it.
 - validate is read-only. Anchors to component ids tombstoned in the ledger's `removed_nodes`,
   and files anchors that match no existing path, are stale warnings for PROPOSED and CANON
   nodes; an anchor to an id that is neither a ledger node nor tombstoned is an error. A missing
@@ -117,6 +130,65 @@ forged ticket and a direct Python write to lore_hypergraph.yml remain possible.
 - Timestamps are written with `+00:00` and parsed through `_runtime.parse_ts()`, which also
   accepts `Z` (R19).
 
+Bulk review (`apply-review <export.json>`; off until LORE_GATE_V2 is True):
+- The person runs it in their own terminal. It is procedural: a human-run path; it cannot prove
+  a human chose. It stops accidents and rule-following agents, not a determined seat.
+- Refused under HACF_OUTBOX and HACF_AUTONOMOUS=1, while the switch is off, and without a
+  terminal on stdin and stdout. The gate hook denies it to an agent's shell in every mode.
+- The export (`hacf.lore-review/v1`) is exactly {kind: "tj-lore-review", schema, batch_id,
+  nonce, created_at, expires_at, projects: [{root, decisions: [{id, decision, warrant,
+  content_sha256, warrant_source}]}]}, decision one of approve|reject|keep|modify|clarify,
+  warrant_source one of example|typed|none. Anything else exits 2; an export without
+  warrant_source came from an older page, and a new page is needed.
+  Its manifest is the sha256 of its canonical JSON (sorted keys, no spaces, UTF-8).
+- Every project needs `.agents/state/lore/review-batches/<batch_id>.json` = {batch_id, nonce,
+  created_at, expires_at, nodes: {id: sha}} with the same values, unused and unexpired, else the
+  whole batch is refused (exit 4).
+- A decided id is skipped (one `skipped <root>:<id>: <reason>` line) when it is not in the graph,
+  is not PROPOSED, has another body sha than the export or the batch record, has a pending
+  single-node request, is one end of a supersedes pair inside the batch, or has an empty or
+  title-only warrant. It is also skipped when warrant_source is `example` but the decision is not
+  approve or the warrant is not exactly `Approved: <id> <title>` (the graph's current title),
+  and when it is `typed` but the warrant is exactly that. `keep` writes nothing. Ids not in the
+  export are never touched.
+- It shows each node that will apply and its effects, then reads the number of decisions and the
+  manifest's first 8 characters from /dev/tty. Any mismatch writes nothing.
+- One locked graph write per project, all or nothing, and the batch record is marked used.
+  modify and clarify keep the node PROPOSED, write
+  `.agents/state/lore/review-feedback/<batch_id>.md` and, where host.yml `projects` maps the root,
+  create one row to `orch-lead@<rig>`. Exit 0 when every project applied, else 1.
+- Each applied node's history entry carries `review: {batch_id, decision, path, export_sha256,
+  note, warrant_source}`; validate prints one line per applied batch and `list --json` shows the
+  batch id.
+
+Review page (`review-page`; not gated: it changes no node):
+- It lists the current project, or with --all-projects each rig of host.yml `lore_review`,
+  resolved through `projects`; a missing or empty list is refused. A root that a line of
+  `${XDG_CONFIG_HOME:-~/.config}/hacf/never-read.txt` matches (fnmatch, itself or a folder
+  above it) is refused before any project is read.
+- Per project: every PROPOSED node and every CANON node that is stale, with one radio group
+  (approve, reject, keep, modify, clarify; none checked), an empty warrant box and a "Use
+  example" button that fills that node's box with `Approved: <id> <title>`, for approve only.
+  No control sets more than one node. "Copy chosen decisions" puts the export on the clipboard;
+  "Save file" appears only when that fails. The page computes no hash and makes no request
+  (CSP default-src 'none').
+- It writes apply-review's batch record into each listed project and the page, mode 0600, never
+  over an existing file: by default under the project's .agents/state/lore/review-pages/, or
+  ${XDG_STATE_HOME:-~/.local/state}/hacf/lore-review/ with --all-projects. Refused under
+  HACF_OUTBOX.
+
+Review check (`review-check <export.json>`; read-only, not gated, so an agent may run it):
+- It writes nothing: no graph or lore file, ledger, batch record (the nonce stays unused),
+  ticket, pending record, feedback file or lock. It runs with the switch off, and under
+  HACF_AUTONOMOUS=1 and HACF_OUTBOX.
+- It prints the export's path, manifest sha256 and prefix; each project's root and batch status;
+  for each decision `would apply`, `would keep` or `would skip` with apply-review's reason; the
+  count; and, only when every project's batch is valid and something would apply, the one
+  apply-review line for the person to run. It warns when the export is in a git work tree and
+  not git-ignored.
+- Exit 0 when the line is printed, 1 when a batch would be refused or nothing would apply, 2 for
+  an export apply-review refuses as malformed.
+
 Index (S05b; R8, R20.6, R26):
 - `lore/MAP.md` is a hand-written intro plus the generated region `lore-map` (markers
   `<!-- BEGIN HACF GENERATED: lore-map -->` / `<!-- END HACF GENERATED: lore-map -->`, counted
@@ -139,7 +211,7 @@ Importers, merges and maintenance (S05b; R10, R22.6, R25.3):
   `hacf_lore_draft: 1` (or the given paths) without changing them: one PROPOSED node each,
   pointer = the file, content_sha256 = its bytes; id_counters rise to the highest imported
   number; then resolve-anchors. The same id and sha again is skipped; another sha or pointer
-  exits 5.
+  exits 5. A draft with `origin: user-decision` refuses the whole import (exit 1).
 - `import --adr-dirs` moves each `NNNN-slug.md` body verbatim to `lore/ADRs/ADR-NNNN-slug.md`
   (a taken id is renumbered from id_counters), keeps `legacy: {source, status}`, maps statuses
   (proposed and accepted -> PROPOSED, deprecated -> RETIRED, "superseded by N" -> SUPERSEDED
@@ -149,7 +221,9 @@ Importers, merges and maintenance (S05b; R10, R22.6, R25.3):
 - `merge-driver` merges lore_hypergraph.yml by id: union of nodes, 3-way merge of each field
   (list fields as sets), union of history ordered by `at`, the maximum id_counters. A status
   conflict, an id added on both sides with another pointer or sha, or any other double change
-  exits 1 with a report naming `renumber`, leaving ours.
+  exits 1 with a report naming `renumber`, leaving ours. A merged user-decision node that ours
+  lacks, or that differs from ours in origin or body sha, is named on stderr; the merge goes
+  on as before.
 - `merge-generated` rebuilds lore/CANON.md, and MAP.md's region after a `git merge-file` of the
   hand-written parts, from the merged graph, which it computes from HEAD, the merge head
   (GITHEAD_<sha> or MERGE_HEAD) and their merge base, reading canon files from either side.
@@ -168,21 +242,26 @@ Importers, merges and maintenance (S05b; R10, R22.6, R25.3):
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
 import copy
 import fcntl
+import fnmatch
 import hashlib
+import html
 import json
 import os
 import re
 import secrets
+import shlex
 import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterator, NamedTuple
+from typing import Any, Callable, Iterator, NamedTuple, TextIO
 
 import _runtime
 import hyper_ledger
@@ -199,6 +278,7 @@ EXIT_OK = 0
 EXIT_VALIDATION = 1
 EXIT_USAGE = 2
 EXIT_LOCK = 3
+EXIT_UNKNOWN = 3  # validate --origin-gate: git cannot tell
 EXIT_REFUSED = 4
 EXIT_CONFLICT = 5
 
@@ -233,11 +313,44 @@ TYPE_DIRS = {"decision": "lore/ADRs", "story": "lore/STORIES"}
 PROPOSED_DIR = "lore/proposed"
 CANON_DIR = "lore/canon"
 STATUSES = ("PROPOSED", "CANON", "REJECTED", "SUPERSEDED", "RETIRED")
-LIVE = ("PROPOSED", "CANON")  # the statuses stale marking applies to
-ORIGINS = ("user-decision", "design-choice", "agent", "import")
+DEAD_STATUSES = ("REJECTED", "RETIRED", "SUPERSEDED")
+LIVE = ("PROPOSED", "CANON")  # the statuses stale marking applies to; they bind a user decision
+USER_DECISION = "user-decision"
+ORIGINS = (USER_DECISION, "design-choice", "agent", "import")
 TICKET_METHOD = "AskUserQuestion+PreToolUse-ask+ticket"
 TTY_METHOD = "tty-confirm"
-METHODS = (TICKET_METHOD, TTY_METHOD)
+APPLY_METHOD = "apply-review"
+METHODS = (TICKET_METHOD, TTY_METHOD, APPLY_METHOD)
+
+# turned on by the release that ships bulk approval, only after the person approves the
+# superseding decision record
+LORE_GATE_V2 = True
+GATE_OFF = (
+    "bulk approval is not enabled yet (the release enables it after the person approves the gate "
+    "decision)"
+)
+PROCEDURAL = "procedural: a human-run path; it cannot prove a human chose"
+REVIEW_KIND = "tj-lore-review"
+REVIEW_SCHEMA = "hacf.lore-review/v1"
+REVIEW_BATCHES_REL = ".agents/state/lore/review-batches"
+REVIEW_FEEDBACK_REL = ".agents/state/lore/review-feedback"
+REVIEW_KEYS = ("kind", "schema", "batch_id", "nonce", "created_at", "expires_at", "projects")
+REVIEW_PROJECT_KEYS = ("root", "decisions")
+REVIEW_DECISION_KEYS = ("id", "decision", "warrant", "content_sha256", "warrant_source")
+REVIEW_RECORD_KEYS = ("batch_id", "decision", "path", "export_sha256", "note", "warrant_source")
+WARRANT_SOURCES = ("example", "typed", "none")  # example: the page's fixed text, chosen as it is
+# decision -> the status it leaves a PROPOSED node in (keep writes nothing)
+REVIEW_STATUS = {
+    "approve": "CANON",
+    "reject": "REJECTED",
+    "modify": "PROPOSED",
+    "clarify": "PROPOSED",
+}
+DECISIONS = (*REVIEW_STATUS, "keep")
+FEEDBACK_DECISIONS = ("modify", "clarify")
+BATCH_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+RIG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+RIG_TIMEOUT = 60
 
 NODE_KEYS = (
     "id",
@@ -1038,8 +1151,25 @@ def _check_history(out: _Checker, nid: str, node: dict) -> None:
         return
     for position, entry in enumerate(history):
         name = f"history[{position}]"
-        if not _check_record(out, nid, name, entry, HISTORY_KEYS, ("at",)):
+        reviewed = isinstance(entry, dict) and "review" in entry  # written by apply-review
+        keys = (*HISTORY_KEYS, "review") if reviewed else HISTORY_KEYS
+        if not _check_record(out, nid, name, entry, keys, ("at",)):
             continue
+        if reviewed:
+            review = entry["review"]
+            if (
+                not isinstance(review, dict)
+                or set(review) != set(REVIEW_RECORD_KEYS)
+                or not all(isinstance(value, str) and value for value in review.values())
+                or review["warrant_source"] not in WARRANT_SOURCES
+            ):
+                out.error(
+                    "history",
+                    nid,
+                    name,
+                    f"{name}.review must map exactly {', '.join(REVIEW_RECORD_KEYS)}, with "
+                    f"warrant_source one of {', '.join(WARRANT_SOURCES)}",
+                )
         if entry["to"] not in STATUSES or (
             entry["from"] is not None and entry["from"] not in STATUSES
         ):
@@ -1201,6 +1331,97 @@ def _invariant_problems(
             if isinstance(value, int) and (not isinstance(new_value, int) or new_value < value):
                 problems.append(f"id_counters.{prefix} would decrease")
     return problems
+
+
+# ---------------------------------------------------------------------------
+# The origin gate: no user-decision node is new or changed
+# ---------------------------------------------------------------------------
+
+
+class _GateUnknown(Exception):
+    """git cannot say what the compared rev holds; the message is the reason."""
+
+
+def _unborn_head(top: Path) -> bool:
+    """True inside a work tree whose HEAD names a branch that resolves to no commit."""
+    inside = _git(["rev-parse", "--is-inside-work-tree"], top)
+    if inside.stdout.strip() != "true":
+        return False
+    if _git(["symbolic-ref", "-q", "HEAD"], top).returncode != 0:
+        return False
+    return _git(["rev-parse", "--verify", "-q", "HEAD^{commit}"], top).returncode != 0
+
+
+def _user_decisions_at(top: Path, rev: str) -> dict[str, list[dict]]:
+    """Map each user-decision node id of the graph at rev to its nodes there.
+
+    A rev without a graph holds none, and so does the default HEAD of an unborn branch.
+    Every other failure raises _GateUnknown.
+    """
+    proc = _git(["rev-parse", "--verify", "--quiet", "--end-of-options", f"{rev}^{{commit}}"], top)
+    commit = proc.stdout.strip()
+    if proc.returncode != 0 or not commit:
+        if rev == "HEAD" and _unborn_head(top):
+            return {}
+        raise _GateUnknown(f"{rev} names no commit git can read")
+    listed = _git(["ls-tree", commit, "--", GRAPH_REL], top)
+    if listed.returncode != 0:
+        raise _GateUnknown(f"git cannot list the tree of {rev}")
+    if not listed.stdout.strip():
+        return {}
+    text = _git_blob(top, commit, GRAPH_REL)
+    if text is None:
+        raise _GateUnknown(f"git cannot read {GRAPH_REL} at {rev}")
+    try:
+        data = parse_graph(text, f"{rev}:{GRAPH_REL}")
+    except ValidationFailed as exc:
+        raise _GateUnknown(str(exc)) from None
+    found: dict[str, list[dict]] = {}
+    for node in nodes_of(data):
+        if node.get("origin") == USER_DECISION:
+            found.setdefault(str(node.get("id")), []).append(node)
+    return found
+
+
+def _body_sha(top: Path, node: dict) -> str | None:
+    """Return the sha of the node's body file (the one sync computes), or None."""
+    pointer = node.get("pointer")
+    rel = pointer.get("path") if isinstance(pointer, dict) else None
+    if _pointer_problem(rel) is not None:
+        return None
+    try:
+        return _file_state(top, rel)[1]
+    except OSError:
+        return None
+
+
+def origin_gate_findings(top: Path, data: dict, rev: str) -> list[Finding]:
+    """Return one error per user-decision node of data new, changed or revived since rev."""
+    allowed = _user_decisions_at(top, rev)
+    refused = (
+        "; no verb creates or changes a user-decision node "
+        "(a person makes a decision binding with the approval verbs)"
+    )
+    out = _Checker()
+    for node in nodes_of(data):
+        if node.get("origin") != USER_DECISION:
+            continue
+        nid = str(node.get("id"))
+        recorded = node.get("content_sha256")
+        before = allowed.get(nid, [])
+        dead = [old.get("status") for old in before if old.get("status") in DEAD_STATUSES]
+        if not before:
+            message = f"{nid} is not a user-decision node at {rev}{refused}"
+        elif recorded not in [old.get("content_sha256") for old in before]:
+            message = f"{nid} records another body sha than at {rev}{refused}"
+        elif dead and node.get("status") in LIVE:
+            message = f"user-decision node {nid} re-binds a {dead[0]} node"
+        elif _body_sha(top, node) != recorded:
+            message = f"{nid} has no body file matching its sha at {rev}{refused}"
+        else:
+            continue
+        out.error("origin_gate", _printable(nid), "", _printable(message))
+    return out.findings
 
 
 # ---------------------------------------------------------------------------
@@ -2357,12 +2578,22 @@ def _check_pending(top: Path, node: dict, nonce: str) -> tuple[dict, str]:
 
 
 def _append_history(
-    node: dict, at: str, old: str, new: str, by: str, warrant: str | None, ref: str | None
+    node: dict,
+    at: str,
+    old: str,
+    new: str,
+    by: str,
+    warrant: str | None,
+    ref: str | None,
+    review: dict | None = None,
 ) -> None:
     history = node.get("history")
     if not isinstance(history, list):
         raise ValidationFailed(f"node {node.get('id')}: history is not a list; nothing was written")
-    history.append({"at": at, "from": old, "to": new, "by": by, "warrant": warrant, "ref": ref})
+    entry = {"at": at, "from": old, "to": new, "by": by, "warrant": warrant, "ref": ref}
+    if review is not None:
+        entry["review"] = review
+    history.append(entry)
 
 
 def _place_canon_file(top: Path, node: dict, body: str, txn: _Txn) -> None:
@@ -2380,6 +2611,42 @@ def _place_canon_file(top: Path, node: dict, body: str, txn: _Txn) -> None:
         old = node["pointer"]["path"]
         node["pointer"] = {"path": rel}
         txn.after.append(lambda: _unlink_quietly(top / old))
+
+
+def _promote(
+    top: Path,
+    data: dict,
+    node: dict,
+    body: str,
+    approval: dict,
+    supersedes: list[str],
+    txn: _Txn,
+) -> None:
+    """Record one approval: the canon file, the approval record and what it supersedes.
+
+    The caller sets the node's status and appends its history entry.
+    """
+    _place_canon_file(top, node, body, txn)
+    node["content_sha256"] = approval["content_sha256"]
+    node["approval"] = approval
+    index = node_map(data)
+    for target in supersedes:
+        old = index.get(target)
+        if old is None or old.get("status") != "CANON":
+            continue
+        old["status"] = "SUPERSEDED"
+        old["superseded_by"] = node["id"]
+        old["stale"] = False
+        old["stale_reason"] = None
+        _append_history(
+            old,
+            approval["approved_at"],
+            "CANON",
+            "SUPERSEDED",
+            approval["approved_by"],
+            None,
+            node["id"],
+        )
 
 
 def do_gated(top: Path, verb: str, ids: list[str], nonce: str, warrant_file: str) -> str:
@@ -2415,9 +2682,7 @@ def do_gated(top: Path, verb: str, ids: list[str], nonce: str, warrant_file: str
         at = _runtime.utc_now_iso()
         old_status = current["status"]
         if verb == "approve":
-            _place_canon_file(top, current, body, txn)
-            current["content_sha256"] = sha
-            current["approval"] = {
+            approval = {
                 "approved_by": by,
                 "approved_at": at,
                 "warrant": warrant,
@@ -2426,16 +2691,8 @@ def do_gated(top: Path, verb: str, ids: list[str], nonce: str, warrant_file: str
                 "content_sha256": sha,
                 "nonce": nonce,
             }
-            index = node_map(data)
-            for target in record.get("affects", {}).get("supersedes", []) or []:
-                old = index.get(target)
-                if old is None or old.get("status") != "CANON":
-                    continue
-                old["status"] = "SUPERSEDED"
-                old["superseded_by"] = node_id
-                old["stale"] = False
-                old["stale_reason"] = None
-                _append_history(old, at, "CANON", "SUPERSEDED", by, None, node_id)
+            supersedes = record.get("affects", {}).get("supersedes", []) or []
+            _promote(top, data, current, body, approval, supersedes, txn)
         if verb == "review":
             current["stale"] = False
             current["stale_reason"] = None
@@ -2451,8 +2708,1077 @@ def do_gated(top: Path, verb: str, ids: list[str], nonce: str, warrant_file: str
 
 
 # ---------------------------------------------------------------------------
+# Bulk review: apply-review (the person's own terminal; procedural)
+# ---------------------------------------------------------------------------
+
+
+def open_tty() -> TextIO:
+    """Open the controlling terminal, the only source of the confirm's answers (never stdin)."""
+    return open("/dev/tty", encoding="utf-8", errors="replace")
+
+
+def _export_error(why: str) -> UsageError:
+    return UsageError(f"apply-review: the export {why}")
+
+
+def _unique_keys(pairs: list[tuple[str, Any]]) -> dict:
+    keys = [key for key, _ in pairs]
+    if len(keys) != len(set(keys)):
+        raise ValueError("an object repeats a key")
+    return dict(pairs)
+
+
+def _exact_keys(value: Any, keys: tuple[str, ...], what: str) -> None:
+    if not isinstance(value, dict) or set(value) != set(keys):
+        raise _export_error(f"{what} must have exactly the keys {', '.join(keys)}")
+
+
+def _export_line(value: Any, what: str) -> None:
+    if not isinstance(value, str) or not value or CONTROL_RE.search(value):
+        raise _export_error(f"{what} must be a non-empty single line")
+
+
+def _check_export(export: Any) -> None:
+    """Refuse (exit 2) anything that is not exactly hacf.lore-review/v1."""
+    _exact_keys(export, REVIEW_KEYS, "top level")
+    if export["kind"] != REVIEW_KIND or export["schema"] != REVIEW_SCHEMA:
+        raise _export_error(f"is not kind {REVIEW_KIND}, schema {REVIEW_SCHEMA}")
+    if not isinstance(export["batch_id"], str) or not BATCH_ID_RE.fullmatch(export["batch_id"]):
+        raise _export_error("batch_id is not letters, digits, _ and - (at most 64)")
+    _export_line(export["nonce"], "nonce")
+    for key in ("created_at", "expires_at"):
+        if _parse_aware(export[key]) is None:
+            raise _export_error(f"{key} is not a timestamp with an offset")
+    if not isinstance(export["projects"], list) or not export["projects"]:
+        raise _export_error("projects must be a non-empty list")
+    roots: set[str] = set()
+    for project in export["projects"]:
+        _exact_keys(project, REVIEW_PROJECT_KEYS, "a project")
+        _export_line(project["root"], "a project root")
+        if not os.path.isabs(project["root"]):
+            raise _export_error("has a project root that is not an absolute path")
+        if os.path.realpath(project["root"]) in roots:
+            raise _export_error("names one project twice")
+        roots.add(os.path.realpath(project["root"]))
+        if not isinstance(project["decisions"], list):
+            raise _export_error("decisions must be a list")
+        seen: set[str] = set()
+        for decision in project["decisions"]:
+            older = set(REVIEW_DECISION_KEYS) - {"warrant_source"}
+            if isinstance(decision, dict) and set(decision) == older:
+                raise _export_error(
+                    "has a decision without warrant_source: its review page is older than this "
+                    "command, so make a new page with review-page"
+                )
+            _exact_keys(decision, REVIEW_DECISION_KEYS, "a decision")
+            node_id = decision["id"]
+            if not isinstance(node_id, str) or not ID_RE.fullmatch(node_id):
+                raise _export_error(f"id {_printable(str(node_id))!r} is not one lore id")
+            if node_id in seen:
+                raise _export_error(f"decides {node_id} twice in one project")
+            seen.add(node_id)
+            if decision["decision"] not in DECISIONS:
+                raise _export_error(f"{node_id}: decision must be one of {', '.join(DECISIONS)}")
+            if not isinstance(decision["warrant"], str):
+                raise _export_error(f"{node_id}: warrant must be a string")
+            sha = decision["content_sha256"]
+            if not isinstance(sha, str) or not SHA_RE.fullmatch(sha):
+                raise _export_error(f"{node_id}: content_sha256 must be a lowercase sha256")
+            if decision["warrant_source"] not in WARRANT_SOURCES:
+                raise _export_error(
+                    f"{node_id}: warrant_source must be one of {', '.join(WARRANT_SOURCES)}"
+                )
+
+
+def load_review(path: str) -> tuple[dict, str]:
+    """Return (the checked export, its manifest)."""
+    try:
+        export = json.loads(Path(path).read_bytes().decode("utf-8"), object_pairs_hook=_unique_keys)
+        canonical = json.dumps(export, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        manifest = _sha_bytes(canonical.encode("utf-8"))
+    except (OSError, ValueError, RecursionError) as exc:
+        raise _export_error(f"cannot be read as JSON ({_printable(str(exc))})") from None
+    _check_export(export)
+    return export, manifest
+
+
+class _ReviewProject(NamedTuple):
+    """One project of a batch, after its batch record was checked."""
+
+    shown: str  # the export's root, as printed
+    top: Path
+    decisions: list[dict]
+    stored: dict  # the batch record's {id: sha}
+    data: dict
+    by: str
+
+
+def _batch_path(top: Path, batch_id: str) -> Path:
+    return top / REVIEW_BATCHES_REL / f"{batch_id}.json"
+
+
+class _BatchState(NamedTuple):
+    """What one project's batch record says about an export."""
+
+    top: Path | None  # None: the root is not the top of a git work tree
+    nodes: dict  # the batch record's {id: sha}; {} without a usable record
+    problem: str | None  # not-top, no-record, differs, used or expired; None when valid
+    detail: str  # the differing key, or the time it was used or expired
+
+
+def _batch_state(export: dict, project: dict) -> _BatchState:
+    """Read one project's batch record (writes nothing)."""
+    root = Path(project["root"])
+    top = hyper_ledger.repo_toplevel(root) if root.is_dir() else None
+    if top is None or top.resolve() != root.resolve():
+        return _BatchState(None, {}, "not-top", "")
+    top = top.resolve()
+    rel = f"{REVIEW_BATCHES_REL}/{export['batch_id']}.json"
+    record = None if _symlink_in(top, rel) else _load_json(top / rel)
+    if not isinstance(record, dict) or not isinstance(record.get("nodes"), dict):
+        return _BatchState(top, {}, "no-record", "")
+    nodes = record["nodes"]
+    for key in ("batch_id", "nonce", "created_at", "expires_at"):
+        if record.get(key) != export[key]:
+            return _BatchState(top, nodes, "differs", key)
+    if "used_at" in record:
+        return _BatchState(top, nodes, "used", str(record["used_at"]))
+    if _parse_aware(export["expires_at"]) <= _now():
+        return _BatchState(top, nodes, "expired", export["expires_at"])
+    return _BatchState(top, nodes, None, "")
+
+
+def _review_project(export: dict, project: dict) -> _ReviewProject:
+    """Refuse (exit 4) the whole batch unless this project issued it and it is still unused."""
+    shown = _printable(project["root"])
+    state = _batch_state(export, project)
+    batch_id = export["batch_id"]
+    if state.problem is not None:
+        raise Refused(
+            {
+                "not-top": f"apply-review: {shown} is not the top of a git work tree",
+                "no-record": f"apply-review: no batch record for batch {batch_id} in {shown}",
+                "differs": f"apply-review: {state.detail} differs from the batch record in {shown}",
+                "used": f"apply-review: batch {batch_id} was already used in {shown}",
+                "expired": f"apply-review: batch {batch_id} expired at {state.detail}",
+            }[state.problem]
+        )
+    top = state.top
+    _, data = read_graph(top)
+    if data is None:
+        raise Refused(f"apply-review: {shown}: {NO_GRAPH}")
+    return _ReviewProject(shown, top, project["decisions"], state.nodes, data, _git_identity(top))
+
+
+def _has_pending(top: Path, node_id: str) -> bool:
+    """True when an unexpired single-node approval request names node_id (deletes nothing)."""
+    record = _load_json(_pending_dir(top) / f"{node_id}.json")
+    return (
+        _pending_valid(record)
+        and record["id"] == node_id
+        and _parse_aware(record["expires_at"]) > _now()
+    )
+
+
+def _supersede_pairs(index: dict[str, dict], decided: set[str]) -> set[str]:
+    """Return the decided ids that supersede, or are superseded by, another decided id."""
+    paired: set[str] = set()
+    for node_id in decided:
+        for target in _id_list(index.get(node_id, {}).get("supersedes")):
+            if target in decided and target != node_id:
+                paired.update((node_id, target))
+    return paired
+
+
+def _example_warrant(node: dict) -> str:
+    """The page's fixed example for a node: built from its id and title, written by no agent."""
+    return f"Approved: {node.get('id')} {node.get('title') or ''}"
+
+
+def _source_problem(node: dict, decision: dict) -> str | None:
+    """Why warrant_source does not match the warrant and decision, or None."""
+    exact = decision["warrant"].strip() == _example_warrant(node)
+    approving = decision["decision"] == "approve"
+    if decision["warrant_source"] == "example" and not (exact and approving):
+        return "the example warrant does not match"
+    if decision["warrant_source"] == "typed" and exact:
+        return "marked typed but it is the example"
+    return None
+
+
+def _skip_reason(project: _ReviewProject, node: dict, decision: dict) -> tuple[str | None, str]:
+    """Return (why the decided node is skipped, or None; the sha of its current body)."""
+    node_id = decision["id"]
+    if node.get("status") != "PROPOSED":
+        return "not PROPOSED", ""
+    try:
+        _, body = _body_of(project.top, node)
+    except (Refused, UsageError):
+        return "its body file is missing or unusable", ""
+    sha = _sha_text(body)
+    if sha != decision["content_sha256"]:
+        return "changed since the export", sha
+    if node_id not in project.stored:
+        return "not in the batch record", sha
+    if project.stored[node_id] != sha:
+        return "changed since the review page was made", sha
+    if _has_pending(project.top, node_id):
+        return "a single-node approval request is pending", sha
+    warrant = " ".join(decision["warrant"].split()).casefold()
+    if not warrant or warrant == " ".join(str(node.get("title") or "").split()).casefold():
+        return "the warrant is empty or only repeats the title", sha
+    return _source_problem(node, decision), sha
+
+
+def _judge_project(project: _ReviewProject) -> Iterator[tuple[str, str, str | dict | None]]:
+    """Yield (apply|keep|skip, id, the item or the skip reason) per decision, in export order."""
+    index = node_map(project.data)
+    paired = _supersede_pairs(index, {decision["id"] for decision in project.decisions})
+    taken: set[str] = set()  # CANON ids an earlier approve of this project already supersedes
+    for decision in project.decisions:
+        node_id = decision["id"]
+        node = index.get(node_id)
+        sha = ""
+        if node is None:
+            reason = "not in the graph"
+        elif node_id in paired:
+            reason = "supersede pair inside this batch"
+        elif decision["decision"] == "keep":
+            reason = _source_problem(node, decision)
+            if reason is None:
+                yield "keep", node_id, None
+                continue
+        else:
+            reason, sha = _skip_reason(project, node, decision)
+        if reason is not None:
+            yield "skip", node_id, reason
+            continue
+        effects = {"supersedes": [], "retires": []}
+        if decision["decision"] == "approve":
+            found = affects(project.data, node)
+            effects["supersedes"] = [t for t in found["supersedes"] if t not in taken]
+            effects["retires"] = found["retires"]
+            taken.update(effects["supersedes"])
+        yield (
+            "apply",
+            node_id,
+            {
+                "id": node_id,
+                "decision": decision["decision"],
+                "warrant": decision["warrant"].strip(),
+                "warrant_source": decision["warrant_source"],
+                "sha": sha,
+                "title": _printable(str(node.get("title") or "")),
+                **effects,
+            },
+        )
+
+
+def _plan_project(project: _ReviewProject) -> list[dict]:
+    """Phase 1: check every decided id, print the skips, and return what will apply."""
+    items: list[dict] = []
+    for verdict, node_id, found in _judge_project(project):
+        if verdict == "keep":
+            print(f"kept {project.shown}:{node_id} (nothing is written)")
+        elif verdict == "skip":
+            print(f"skipped {project.shown}:{node_id}: {found}")
+        else:
+            items.append(found)
+    return items
+
+
+def _effects_text(item: dict) -> str:
+    return " ".join(
+        f"[{key}: {', '.join(item[key])}]" for key in ("supersedes", "retires") if item[key]
+    )
+
+
+def _show_line(item: dict) -> str:
+    line = f"  {item['id']}  {item['decision']}  {item['title']}"
+    effects = _effects_text(item)
+    return f"{line}  {effects}" if effects else line
+
+
+def _confirm_review(count: int, manifest: str) -> None:
+    """Read the count and the manifest prefix from /dev/tty; any mismatch writes nothing."""
+    try:
+        terminal = open_tty()
+    except OSError as exc:
+        raise Refused(f"apply-review: cannot open /dev/tty ({exc}); nothing was written") from None
+    with terminal:
+        for prompt, expected in (
+            ("type the number of decisions: ", str(count)),
+            ("type the manifest's first 8 characters: ", manifest[:8]),
+        ):
+            sys.stdout.write(prompt)
+            sys.stdout.flush()
+            if terminal.readline().strip() != expected:
+                raise Refused("apply-review: the answer does not match; nothing was written")
+
+
+def _apply_project(project: _ReviewProject, items: list[dict], export: dict, manifest: str) -> None:
+    """Phase 2: one locked graph write for one project, all or nothing, batch marked used."""
+    top, by, batch_id = project.top, project.by, export["batch_id"]
+    record_path = _batch_path(top, batch_id)
+
+    def mutate(data: dict, txn: _Txn) -> str:
+        original = _read_optional(record_path)
+        record = _load_json(record_path)
+        if (
+            not isinstance(record, dict)
+            or "used_at" in record
+            or record.get("nonce") != export["nonce"]
+        ):
+            raise Refused("the batch record changed or was used after it was checked")
+        at = _runtime.utc_now_iso()
+        index = node_map(data)
+        for item in items:
+            node_id, decision = item["id"], item["decision"]
+            node = index.get(node_id)
+            if node is None or node.get("status") != "PROPOSED" or _has_pending(top, node_id):
+                raise Refused(f"{node_id} changed after it was shown")
+            _, body = _body_of(top, node)
+            if _sha_text(body) != item["sha"]:
+                raise Refused(f"the body of {node_id} changed after it was shown")
+            if decision == "approve":
+                if affects(data, node)["supersedes"] != item["supersedes"]:
+                    raise Refused(f"what {node_id} supersedes changed after it was shown")
+                approval = {
+                    "approved_by": by,
+                    "approved_at": at,
+                    "warrant": item["warrant"],
+                    "warrant_sha256": _sha_text(item["warrant"]),
+                    "method": APPLY_METHOD,
+                    "content_sha256": item["sha"],
+                    "nonce": export["nonce"],
+                }
+                _promote(top, data, node, body, approval, item["supersedes"], txn)
+            node["status"] = REVIEW_STATUS[decision]
+            _append_history(
+                node,
+                at,
+                "PROPOSED",
+                node["status"],
+                by,
+                item["warrant"],
+                f"applied by apply-review batch {batch_id} ({PROCEDURAL})",
+                {
+                    "batch_id": batch_id,
+                    "decision": decision,
+                    "path": APPLY_METHOD,
+                    "export_sha256": manifest,
+                    "note": PROCEDURAL,
+                    "warrant_source": item["warrant_source"],
+                },
+            )
+        used = json.dumps({**record, "used_at": at}, indent=2) + "\n"
+        _cas_write(record_path, original, used)
+        txn.undo.append(lambda: _cas_write(record_path, used, original))
+        return f"apply-review batch {batch_id}"
+
+    if write_graph(top, mutate) is None:
+        raise Refused(NO_GRAPH)
+
+
+def _write_feedback(project: _ReviewProject, lines: list[str], batch_id: str) -> Path:
+    """Write the modify and clarify words of one project; return the file."""
+    rel = f"{REVIEW_FEEDBACK_REL}/{batch_id}.md"
+    if _symlink_in(project.top, rel):
+        raise Conflict(f"{rel} is or passes through a symlink")
+    target = project.top / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    text = "\n".join([f"# lore review feedback, batch {batch_id}", "", *lines]) + "\n"
+    _cas_write(target, _read_optional(target), text)
+    return target
+
+
+def _host_rigs() -> dict[str, str]:
+    """Return host.yml `projects` as {rig: real root}; {} when there is none to read."""
+    base = os.environ.get("XDG_CONFIG_HOME", "")
+    config = Path(base) if os.path.isabs(base) else Path.home() / ".config"
+    try:
+        data = yaml.safe_load((config / "hacf" / "host.yml").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        print(f"warning: host.yml cannot be read, so no feedback row is created ({exc})")
+        return {}
+    projects = data.get("projects") if isinstance(data, dict) else None
+    if not isinstance(projects, dict):
+        return {}
+    return {
+        str(rig): os.path.realpath(root)
+        for rig, root in projects.items()
+        if RIG_RE.fullmatch(str(rig)) and isinstance(root, str) and os.path.isabs(root)
+    }
+
+
+def _send_feedback(feedback: list[tuple[_ReviewProject, list[str], Path]]) -> None:
+    """Create one row per rig that host.yml maps to a project with feedback."""
+    for rig, root in sorted(_host_rigs().items()):
+        mine = [entry for entry in feedback if str(entry[0].top) == root]
+        if not mine:
+            continue
+        count = sum(len(lines) for _, lines, _ in mine)
+        body = "\n\n".join(
+            "\n".join([f"{project.shown} (feedback file: {path})", *lines])
+            for project, lines, path in mine
+        )
+        argv = ["rig", "queue", "create", "--destination", f"orch-lead@{rig}"]
+        argv += ["--source", "apply-review@external"]
+        argv += ["--summary", f"lore review feedback: {count} nodes", "--body", body]
+        try:
+            proc = subprocess.run(
+                argv, capture_output=True, text=True, timeout=RIG_TIMEOUT, check=False
+            )
+            failed = "" if proc.returncode == 0 else f"rig exited {proc.returncode}"
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            failed = str(exc)
+        if failed:
+            files = ", ".join(str(path) for _, _, path in mine)
+            print(f"warning: no feedback row for orch-lead@{rig} ({failed}); see {files}")
+        else:
+            print(f"feedback row created for orch-lead@{rig}")
+
+
+def do_apply_review(path: str) -> int:
+    """Check an export, show what will change, confirm at the terminal and apply it."""
+    _refuse_modes("apply-review")
+    if not LORE_GATE_V2:
+        raise Refused(GATE_OFF)
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise Refused("apply-review needs a terminal on stdin and stdout: run it yourself")
+    export, manifest = load_review(path)
+    projects = [_review_project(export, project) for project in export["projects"]]
+    plans = [(project, _plan_project(project)) for project in projects]
+    count = sum(len(items) for _, items in plans)
+    if not count:
+        print("apply-review: nothing to apply; nothing was written")
+        return EXIT_OK
+    print(f"\napply-review is {PROCEDURAL}.")
+    for project, items in plans:
+        if items:
+            print(project.shown)
+            for item in items:
+                print(_show_line(item))
+    shown = sum(1 for _, items in plans if items)
+    print(f"apply {count} decisions in {shown} projects (manifest {manifest[:8]})")
+    _confirm_review(count, manifest)
+    batch_id = export["batch_id"]
+    failed = False
+    feedback: list[tuple[_ReviewProject, list[str], Path]] = []
+    for project, items in plans:
+        try:
+            _apply_project(project, items, export, manifest)
+        except (LoreError, OSError) as exc:
+            failed = True
+            details = "".join(f"; {line}" for line in getattr(exc, "details", []))
+            print(f"not applied {project.shown}: {_printable(str(exc) + details)}")
+            continue
+        print(f"applied {project.shown}: {len(items)}")
+        lines = [
+            f"- {item['id']}: {item['decision']}: {_printable(' '.join(item['warrant'].split()))}"
+            for item in items
+            if item["decision"] in FEEDBACK_DECISIONS
+        ]
+        if lines:
+            try:
+                feedback.append((project, lines, _write_feedback(project, lines, batch_id)))
+            except (LoreError, OSError) as exc:
+                print(f"warning: {project.shown}: no feedback file ({exc}):")
+                print("\n".join(lines))
+    if feedback:
+        _send_feedback(feedback)
+    return EXIT_VALIDATION if failed else EXIT_OK
+
+
+def _check_status(state: _BatchState) -> str:
+    """The batch status review-check prints."""
+    return {
+        None: "nonce valid",
+        "not-top": "not a git work-tree top here",
+        "no-record": "no batch record",
+        "differs": f"differs from the batch record ({state.detail})",
+        "used": f"used at {_printable(state.detail)}",
+        "expired": f"expired at {_printable(state.detail)}",
+    }[state.problem]
+
+
+def _check_project(export: dict, project: dict) -> tuple[str, bool, list[tuple]]:
+    """Return (batch status, would apply-review accept the batch, a verdict per decision)."""
+    state = _batch_state(export, project)
+    status, valid = _check_status(state), state.problem is None
+    data = read_graph(state.top)[1] if state.top is not None else None
+    if data is None:
+        if state.top is not None:
+            status, valid = f"{status}; {NO_GRAPH}", False
+        why = status if state.top is None else NO_GRAPH
+        return status, False, [("skip", d["id"], why) for d in project["decisions"]]
+    by = ""
+    try:
+        by = _git_identity(state.top)
+    except Refused as exc:
+        status, valid = f"{status}; {exc}", False
+    shown = _printable(project["root"])
+    planned = _ReviewProject(shown, state.top, project["decisions"], state.nodes, data, by)
+    return status, valid, list(_judge_project(planned))
+
+
+def _check_apply_line(item: dict) -> str:
+    effects = _effects_text(item)
+    warrant = _printable(" ".join(item["warrant"].split()))[:80]
+    head = f"would apply {item['id']} {item['decision']}"
+    if effects:
+        head = f"{head} {effects}"
+    return f"{head} warrant ({item['warrant_source']}): {warrant}"
+
+
+def _not_ignored(path: str) -> bool:
+    """True when path is inside a git work tree and git does not ignore it."""
+    target = Path(os.path.abspath(path))
+    folder = Path(os.path.realpath(target.parent))
+    if hyper_ledger.repo_toplevel(folder) is None:
+        return False
+    return _git(["check-ignore", "-q", "--", target.name], folder).returncode == 1
+
+
+def do_review_check(path: str) -> int:
+    """Say what apply-review would do with an export, writing nothing and taking no lock."""
+    export, manifest = load_review(path)
+    print(f"export: {_printable(path)}")
+    print(f"sha256: {manifest}")
+    print(f"manifest prefix: {manifest[:8]}")
+    if _not_ignored(path):
+        print(f"warning: {_printable(path)} is not git-ignored")
+    count, projects, accepted = 0, 0, True
+    for project in export["projects"]:
+        status, valid, verdicts = _check_project(export, project)
+        accepted = accepted and valid
+        print(f"project {_printable(project['root'])}: {status}")
+        for verdict, node_id, found in verdicts:
+            if verdict == "keep":
+                print(f"  would keep {node_id}")
+            elif verdict == "skip":
+                print(f"  would skip {node_id}: {found}")
+            else:
+                print(f"  {_check_apply_line(found)}")
+        applying = sum(1 for verdict, _, _ in verdicts if verdict == "apply")
+        count += applying
+        projects += bool(applying)
+    print(f"would apply {count} decisions in {projects} projects")
+    ready = accepted and count > 0
+    if ready:
+        command = APPLY_HINT.replace("<file>", shlex.quote(path))
+        print(f"run in your own terminal: {command}")
+    elif not accepted:
+        print("apply-review would refuse the whole batch, so there is no line to run")
+    if not LORE_GATE_V2:
+        print(f"note: apply-review refuses for now: {GATE_OFF}")
+    return EXIT_OK if ready else EXIT_VALIDATION
+
+
+def applied_batches(data: dict) -> list[dict]:
+    """Return one {batch_id, nodes, date, by} per apply-review batch in the graph's history."""
+    batches: dict[str, dict] = {}
+    for node in nodes_of(data):
+        history = node.get("history")
+        for entry in history if isinstance(history, list) else []:
+            review = entry.get("review") if isinstance(entry, dict) else None
+            if not isinstance(review, dict):
+                continue
+            batch = batches.setdefault(
+                str(review.get("batch_id")),
+                {"at": str(entry.get("at")), "by": str(entry.get("by")), "ids": set()},
+            )
+            batch["at"] = min(batch["at"], str(entry.get("at")))
+            batch["ids"].add(str(node.get("id")))
+    return [
+        {"batch_id": key, "nodes": len(b["ids"]), "date": b["at"][:10], "by": b["by"]}
+        for key, b in sorted(batches.items(), key=lambda item: (item[1]["at"], item[0]))
+    ]
+
+
+def _node_batch(node: dict) -> str | None:
+    """Return the batch id of the node's latest apply-review history entry, or None."""
+    history = node.get("history")
+    for entry in reversed(history if isinstance(history, list) else []):
+        review = entry.get("review") if isinstance(entry, dict) else None
+        if isinstance(review, dict):
+            return str(review.get("batch_id"))
+    return None
+
+
+# ---------------------------------------------------------------------------
 # Importers: lore drafts and docs/adr directories
 # ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# review-page: the offline page that builds apply-review's export (writes no node)
+# ---------------------------------------------------------------------------
+
+NOT_OPTED_IN = "no projects opted in: add lore_review: [<rig>, …] to host.yml"
+APPLY_HINT = "python3 .agents/scripts/hyper_lore.py apply-review <file>"
+PAGE_CHOICES = ("approve", "reject", "keep", "modify", "clarify")
+
+PAGE_STYLE = """
+body { font-family: system-ui, sans-serif; margin: 0 auto; max-width: 60rem; padding: 1rem; }
+header { position: sticky; top: 0; background: Canvas; border-bottom: 1px solid; }
+article { border: 1px solid; border-radius: 6px; margin: 1rem 0; padding: 0 1rem 1rem; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; border-left: 3px solid; padding-left: .8rem; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1rem; }
+dd { margin: 0; overflow-wrap: anywhere; }
+fieldset label { margin-right: 1.2rem; }
+textarea { box-sizing: border-box; width: 100%; }
+:root { color-scheme: light dark; }
+"""
+
+# The copy button (and Save file, shown only after a failed copy) builds exactly this object
+# (apply-review's hacf.lore-review/v1):
+#   {kind: "tj-lore-review", schema: "hacf.lore-review/v1", batch_id, nonce, created_at,
+#    expires_at, projects: [{root, decisions: [{id, decision, warrant, content_sha256,
+#    warrant_source}]}]}
+# Only nodes with a chosen radio are in decisions, and a project with none is left out.
+PAGE_SCRIPT = """
+"use strict";
+(function () {
+  var batch = JSON.parse(document.getElementById("batch").textContent);
+  var nodes = Array.prototype.slice.call(document.querySelectorAll("article[data-id]"));
+  var counter = document.getElementById("counter");
+  var message = document.getElementById("message");
+  var save = document.getElementById("save");
+
+  function chosen(node) {
+    return node.querySelector("input[type=radio]:checked");
+  }
+  function words(text) {
+    return text.trim().split(/\\s+/).join(" ").toLowerCase();
+  }
+  function count() {
+    counter.textContent = nodes.filter(chosen).length + " chosen of " + nodes.length;
+  }
+  function source(node, warrant) {
+    if (!warrant) {
+      return "none";
+    }
+    return warrant === node.dataset.example ? "example" : "typed";
+  }
+  function offer(node) {
+    node.querySelector("button.example").addEventListener("click", function () {
+      var radio = chosen(node);
+      if (!radio || radio.value !== "approve") {
+        message.textContent = "the example is for approve; write your own warrant";
+        return;
+      }
+      node.querySelector("textarea").value = node.dataset.example;
+      message.textContent = "";
+    });
+  }
+  function build() {
+    var projects = [];
+    var problems = [];
+    batch.projects.forEach(function (project, index) {
+      var decisions = [];
+      nodes.forEach(function (node) {
+        var radio = chosen(node);
+        if (!radio || node.dataset.project !== String(index)) {
+          return;
+        }
+        var id = node.dataset.id;
+        var warrant = node.querySelector("textarea").value.trim();
+        var title = node.querySelector(".title").textContent;
+        if (radio.value !== "keep" && (!warrant || words(warrant) === words(title))) {
+          problems.push(id + " needs a warrant (your words, not the title)");
+        }
+        decisions.push({
+          id: id,
+          decision: radio.value,
+          warrant: warrant,
+          content_sha256: project.nodes[id],
+          warrant_source: source(node, warrant)
+        });
+      });
+      if (decisions.length) {
+        projects.push({ root: project.root, decisions: decisions });
+      }
+    });
+    if (!projects.length) {
+      problems.push("nothing is chosen");
+    }
+    if (problems.length) {
+      message.textContent = "Not exported: " + problems.join("; ");
+      return null;
+    }
+    return {
+      kind: "tj-lore-review",
+      schema: "hacf.lore-review/v1",
+      batch_id: batch.batch_id,
+      nonce: batch.nonce,
+      created_at: batch.created_at,
+      expires_at: batch.expires_at,
+      projects: projects
+    };
+  }
+  document.addEventListener("change", count);
+  document.getElementById("copy").addEventListener("click", function () {
+    var data = build();
+    if (!data) {
+      return;
+    }
+    var total = data.projects.reduce(function (sum, project) {
+      return sum + project.decisions.length;
+    }, 0);
+    function copied() {
+      message.textContent = "Copied " + total + " decisions for batch " + batch.batch_id +
+        ". Paste them into your agent session.";
+    }
+    function failed(error) {
+      var reason = (error && (error.message || error.name)) || "the browser refused";
+      message.textContent = "Could not copy (" + reason + "). Use Save file.";
+      save.hidden = false;
+    }
+    try {
+      if (!navigator.clipboard) {
+        throw new Error("no clipboard access");
+      }
+      navigator.clipboard.writeText(JSON.stringify(data, null, 2)).then(copied, failed);
+    } catch (error) {
+      failed(error);
+    }
+  });
+  save.addEventListener("click", function () {
+    var data = build();
+    if (!data) {
+      return;
+    }
+    var blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    var link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "lore-review-" + batch.batch_id + ".json";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    message.textContent = "Exported " + link.download;
+  });
+  nodes.forEach(offer);
+  count();
+})();
+"""
+
+
+class _PageProject(NamedTuple):
+    """One project of a review page: its nodes as listed, and the shas the batch record keeps."""
+
+    top: Path
+    entries: list[tuple[dict, str | None, dict]]  # (node, body or None when unusable, effects)
+    shas: dict[str, str]
+
+
+def _config_home() -> Path:
+    base = os.environ.get("XDG_CONFIG_HOME", "")
+    return Path(base) if os.path.isabs(base) else Path.home() / ".config"
+
+
+def _never_read_lines() -> list[tuple[int, str]]:
+    """Return (line number, absolute pattern) of the never-read file; refuse one it cannot use.
+
+    The format is seat-rules.py's: one absolute path or glob per line, `~/` for HOME, blank and
+    `#` lines ignored. An absent file has no lines; anything else unreadable refuses the page.
+    """
+    path = _config_home() / "hacf" / "never-read.txt"
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        if path.is_symlink():
+            raise Refused(f"refused: the never-read file {path} cannot be read") from None
+        return []
+    except (OSError, UnicodeDecodeError):
+        raise Refused(f"refused: the never-read file {path} cannot be read") from None
+    lines = []
+    for number, raw in enumerate(text.split("\n"), start=1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("~/"):
+            line = f"{str(Path.home()).rstrip('/')}/{line[2:]}"
+        if not line.startswith("/"):
+            raise Refused(f"refused: never-read line {number} is not an absolute path")
+        lines.append((number, "/" + line.lstrip("/")))
+    return lines
+
+
+def _refuse_never_read(root: str, lines: list[tuple[int, str]]) -> None:
+    """Refuse a root that a never-read line matches, itself or through a folder above it."""
+    path = Path(os.path.normpath(root))
+    for number, line in lines:
+        pattern = line.rstrip("/")
+        while pattern.endswith(("/*", "/**")):  # everything inside a folder closes the folder
+            pattern = pattern.rsplit("/", 1)[0]
+        for candidate in (path, *path.parents):
+            if fnmatch.fnmatchcase(str(candidate), pattern or "/"):
+                raise Refused(
+                    f"refused: {_printable(root)} matches the never-read list "
+                    f"(line {number}: {_printable(line)})"
+                )
+
+
+def _opted_in_roots() -> list[str]:
+    """Return the roots of host.yml's `lore_review` rigs, resolved through `projects`."""
+    path = _config_home() / "hacf" / "host.yml"
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        data = None
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        raise Refused(f"refused: host.yml cannot be read ({_printable(str(exc))})") from None
+    data = data if isinstance(data, dict) else {}
+    rigs, projects = data.get("lore_review"), data.get("projects")
+    if rigs is None or rigs == []:
+        raise Refused(NOT_OPTED_IN)
+    if not isinstance(rigs, list) or not all(isinstance(rig, str) for rig in rigs):
+        raise Refused("refused: host.yml lore_review is not a list of rig names")
+    roots = []
+    for rig in rigs:
+        root = projects.get(rig) if isinstance(projects, dict) else None
+        if not isinstance(root, str) or not os.path.isabs(root):
+            raise Refused(
+                f"refused: host.yml lore_review names {_printable(rig)}, which has no absolute "
+                "root in projects"
+            )
+        roots.append(root)
+    return roots
+
+
+def _review_tops(all_projects: bool) -> list[Path]:
+    """Return the git tops to list. Every root passes the never-read list before it is read."""
+    never = _never_read_lines()
+    if not all_projects:
+        _refuse_never_read(os.getcwd(), never)
+        top = repo_top()
+        _refuse_never_read(str(top), never)
+        return [top]
+    roots = _opted_in_roots()
+    for root in roots:  # by name first: a refused root is not even resolved
+        _refuse_never_read(root, never)
+    tops: list[Path] = []
+    for root in roots:
+        real = os.path.realpath(root)
+        _refuse_never_read(real, never)
+        top = hyper_ledger.repo_toplevel(Path(real)) if os.path.isdir(real) else None
+        if top is None or str(top.resolve()) != real:
+            raise Refused(f"refused: {_printable(root)} is not the top of a git work tree")
+        if Path(real) not in tops:
+            tops.append(Path(real))
+    return tops
+
+
+def _page_project(top: Path, data: dict) -> _PageProject:
+    """List every PROPOSED node, and every CANON node that is stale or sync would mark stale."""
+    ledger, tree = read_ledger_view(top), TreeView(top)
+    entries: list[tuple[dict, str | None, dict]] = []
+    shas: dict[str, str] = {}
+    for node in _by_id(list(node_map(data).values())):
+        status = node.get("status")
+        stale = status == "CANON" and (
+            node.get("stale") is True or bool(stale_causes(node, top, ledger, tree))
+        )
+        if not (status == "PROPOSED" or stale) or not ID_RE.fullmatch(node["id"]):
+            continue
+        try:
+            _, body = _body_of(top, node)
+            shas[node["id"]] = _sha_text(body)
+        except (LoreError, OSError, UnicodeDecodeError):
+            body = None
+        entries.append((node, body, affects(data, node)))
+    return _PageProject(top, entries, shas)
+
+
+def _page_text(value: Any) -> str:
+    """Escape node text for HTML: controls become visible, and no URL survives in the bytes."""
+    shown = "".join(
+        f"[U+{ord(char):04X}]"
+        if char not in "\n\t" and unicodedata.category(char) in ("Cc", "Cf", "Cs")
+        else char
+        for char in str(value)
+    )
+    return html.escape(shown, quote=True).replace("/", "&#47;").replace(":", "&#58;")
+
+
+def _page_list(value: Any) -> str:
+    items = _id_list(value)
+    return _page_text(", ".join(items) if items else "none")
+
+
+def _page_node(index: int, node: dict, body: str | None, effects: dict, sha: str | None) -> str:
+    node_id, status = node["id"], node.get("status")
+    provenance = node.get("provenance")
+    provenance = provenance if isinstance(provenance, dict) else {}
+    rows = [
+        ("status", _page_text(status)),
+        *[
+            (f"anchors {key}", _page_list(_anchor_list(node, "anchors", key)))
+            for key in ANCHOR_KEYS
+        ],
+        ("relates to", _page_list(node.get("relates_to"))),
+        ("supersedes", _page_list(node.get("supersedes"))),
+        ("origin", _page_text(node.get("origin"))),
+        (
+            "provenance",
+            _page_text("; ".join(f"{key} {provenance.get(key)}" for key in PROVENANCE_KEYS)),
+        ),
+        ("content sha256", _page_text(sha or "unknown")),
+        *[
+            (f"approval would {label}", _page_list(effects[key]))
+            for key, label in (
+                ("supersedes", "supersede"),
+                ("retires", "retire"),
+                ("reanchors", "re-anchor"),
+            )
+        ],
+    ]
+    if node.get("stale") is True or status == "CANON":
+        rows.append(("stale", _page_text(node.get("stale_reason") or "sync would mark it stale")))
+    head = (
+        f"<h3>{_page_text(node_id)} ({_page_text(node.get('type'))}) "
+        f'<span class="title">{_page_text(node.get("title"))}</span></h3>\n'
+        "<dl>" + "".join(f"<dt>{name}</dt><dd>{value}</dd>" for name, value in rows) + "</dl>\n"
+    )
+    if body is None:
+        return (
+            f"<article>{head}<p>Its body file is missing or unusable, so it cannot be decided "
+            "here.</p></article>\n"
+        )
+    note = (
+        "<p><strong>apply-review applies decisions to PROPOSED nodes only: it will report this "
+        "CANON node as skipped. To retire it or confirm it, use the single-node retire or "
+        "review --still-valid verbs.</strong></p>\n"
+        if status == "CANON"
+        else ""
+    )
+    name = f"d{index}-{node_id}"
+    radios = "".join(
+        f'<label><input type="radio" name="{name}" value="{choice}" autocomplete="off"> '
+        f"{choice}</label>"
+        for choice in PAGE_CHOICES
+    )
+    example = _page_text(_example_warrant(node))
+    return (
+        f'<article data-project="{index}" data-id="{node_id}" data-example="{example}">{head}'
+        f"<pre>\n{_page_text(body)}</pre>\n{note}"
+        f"<fieldset><legend>Decision for {node_id}</legend>{radios}</fieldset>\n"
+        "<label>Warrant (required unless keep)"
+        '<textarea rows="3" autocomplete="off"></textarea></label>\n'
+        '<button type="button" class="example">Use example</button></article>\n'
+    )
+
+
+def render_review_page(projects: list[_PageProject], meta: dict) -> str:
+    """Return the self-contained page: inline style and script, no external reference."""
+    batch = {
+        **meta,
+        "projects": [{"root": str(p.top), "nodes": p.shas} for p in projects],
+    }
+    embedded = json.dumps(batch).replace("<", "\\u003c").replace("/", "\\u002f")
+    script_sha = base64.b64encode(hashlib.sha256(PAGE_SCRIPT.encode("utf-8")).digest()).decode()
+    policy = f"default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-{script_sha}'"
+    sections = []
+    for index, project in enumerate(projects):
+        listed = "".join(
+            _page_node(index, node, body, effects, project.shas.get(node["id"]))
+            for node, body, effects in project.entries
+        )
+        sections.append(
+            f"<section><h2>{_page_text(project.top)}</h2>\n"
+            f"{listed or '<p>Nothing to review.</p>'}</section>\n"
+        )
+    total = sum(len(project.shas) for project in projects)
+    return (
+        '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+        f'<meta http-equiv="Content-Security-Policy" content="{policy}">\n'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        f"<title>Lore review {meta['batch_id']}</title>\n"
+        f"<style>{PAGE_STYLE}</style>\n</head>\n<body>\n<header>\n<h1>Lore review</h1>\n"
+        f"<p>Batch {meta['batch_id']}, made {_page_text(meta['created_at'])}, expires "
+        f"{_page_text(meta['expires_at'])}.</p>\n"
+        f'<p><output id="counter">0 chosen of {total}</output> '
+        '<button type="button" id="copy">Copy chosen decisions</button> '
+        '<button type="button" id="save" hidden>Save file</button></p>\n'
+        '<p id="message" role="status"></p>\n</header>\n'
+        "<p>Choose each node on its own. Nodes you leave unchosen stay as they are. A warrant is "
+        "required for every decision except keep: write it, or for an approve use that node's "
+        "example if you choose it.</p>\n"
+        "<p>Then press Copy chosen decisions and paste into your agent session (the agent checks "
+        "the export, saves it and prints one line), and run that line in your own terminal.</p>\n"
+        f"<p>apply-review is {_page_text(PROCEDURAL)}.</p>\n"
+        f"{''.join(sections)}"
+        f'<script type="application/json" id="batch">{embedded}</script>\n'
+        f"<script>{PAGE_SCRIPT}</script>\n</body>\n</html>\n"
+    )
+
+
+def _default_page_path(tops: list[Path], all_projects: bool, batch_id: str) -> Path:
+    """An ignored place: the project's state dir, or the user's state dir for several projects."""
+    if not all_projects:
+        return tops[0] / STATE_REL / "lore" / "review-pages" / f"{batch_id}.html"
+    base = os.environ.get("XDG_STATE_HOME", "")
+    state = Path(base) if os.path.isabs(base) else Path.home() / ".local" / "state"
+    return state / "hacf" / "lore-review" / f"{batch_id}.html"
+
+
+def do_review_page(all_projects: bool, out: str | None, ttl_hours: int) -> tuple[Path, int, int]:
+    """Write the page and one batch record per project; return (page, nodes, projects)."""
+    _refuse_outbox("review-page")
+    now = _now().replace(microsecond=0)
+    try:
+        expires = now + timedelta(hours=ttl_hours)
+    except OverflowError:
+        raise UsageError("--ttl-hours is too large") from None
+    if ttl_hours < 1:
+        raise UsageError("--ttl-hours must be at least 1")
+    tops = _review_tops(all_projects)
+    projects = []
+    for top in tops:
+        _, data = read_graph(top)
+        if data is None:
+            print(f"notice: {_printable(str(top))}: {NO_GRAPH}; it is not on the page")
+            continue
+        projects.append(_page_project(top, data))
+    if not projects:
+        raise Refused(NO_GRAPH)
+    batch_id = f"review-{now:%Y%m%dT%H%M%SZ}-{secrets.token_hex(4)}"
+    meta = {
+        "batch_id": batch_id,
+        "nonce": secrets.token_hex(16),
+        "created_at": now.isoformat(),
+        "expires_at": expires.isoformat(),
+    }
+    rel = f"{REVIEW_BATCHES_REL}/{batch_id}.json"
+    for project in projects:
+        if _symlink_in(project.top, rel):
+            raise Conflict(f"{rel} is or passes through a symlink in {project.top}")
+    page = Path(out) if out else _default_page_path(tops, all_projects, batch_id)
+    text = render_review_page(projects, meta)
+    try:  # exclusive and private: it never replaces a file, and it holds the projects' lore
+        page.parent.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(page, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        raise Conflict(f"{page} already exists; name a new file") from None
+    except OSError as exc:
+        raise UsageError(f"cannot write {page} ({exc})") from None
+    written = [page]
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        for project in projects:
+            target = project.top / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            _cas_write(target, None, json.dumps({**meta, "nodes": project.shas}, indent=2) + "\n")
+            written.append(target)
+    except (LoreError, OSError):
+        for path in written:  # no page without its records, and no record without its page
+            _unlink_quietly(path)
+        raise
+    return page.resolve(), sum(len(p.shas) for p in projects), len(projects)
 
 
 def _repo_rel(top: Path, value: str, what: str) -> str:
@@ -2548,6 +3874,11 @@ def draft_node(top: Path, rel: str, at: str) -> dict:
     origin = front.get("origin", "import")
     if origin not in ORIGINS:
         problems.append(f"origin must be one of {', '.join(ORIGINS)}")
+    elif origin == USER_DECISION:
+        problems.append(
+            "origin user-decision cannot be imported; "
+            "a person makes a decision binding with the approval verbs"
+        )
     context = front.get("context")
     if context is not None and not isinstance(context, str):
         problems.append("context must be a string")
@@ -2619,10 +3950,29 @@ def _raise_counter(data: dict, node_id: str) -> None:
     counters[match.group(1)] = max(current if isinstance(current, int) else 0, int(match.group(2)))
 
 
+def _draft_nodes(top: Path, rels: list[str], at: str) -> list[dict]:
+    """Return one node per draft; refuse them all, naming every draft that is not importable."""
+    nodes: list[dict] = []
+    refused: list[tuple[str, ValidationFailed]] = []
+    for rel in rels:
+        try:
+            nodes.append(draft_node(top, rel, at))
+        except ValidationFailed as exc:
+            refused.append((rel, exc))
+    if len(refused) == 1:
+        raise refused[0][1]
+    if refused:
+        raise ValidationFailed(
+            f"refused: {len(refused)} files are not importable drafts; nothing was written",
+            [f"{rel}: {line}" for rel, exc in refused for line in exc.details or [str(exc)]],
+        )
+    return nodes
+
+
 def do_import_drafts(top: Path, rels: list[str]) -> list[str]:
     """Import draft files as PROPOSED nodes, then resolve anchors; return the report lines."""
     at = _runtime.utc_now_iso()
-    nodes = [draft_node(top, rel, at) for rel in dict.fromkeys(rels)]
+    nodes = _draft_nodes(top, list(dict.fromkeys(rels)), at)
     ids = [node["id"] for node in nodes]
     repeated = sorted({nid for nid in ids if ids.count(nid) > 1})
     if repeated:
@@ -3482,10 +4832,27 @@ def cmd_validate(ns: argparse.Namespace) -> int:
     lines between this script's scope-base copy and the working tree. The index findings
     (MAP.md, CANON.md, needs-index) are checked here, not in validate_graph, so a graph write
     is never refused for a MAP.md that only the write itself makes stale.
+
+    --origin-gate adds the gate's errors; when git cannot tell, it exits 3.
     """
-    top = repo_top()
+    if not ns.origin_gate and (ns.against is not None or ns.graph is not None):
+        raise UsageError("--against and --graph go with --origin-gate")
     try:
-        _, data = read_graph(top)
+        top = repo_top()
+    except UsageError as exc:
+        if not ns.origin_gate:
+            raise
+        print(f"origin gate: unknown ({_printable(str(exc))})")
+        return EXIT_UNKNOWN
+    try:
+        if ns.graph is None:
+            _, data = read_graph(top)
+        else:
+            try:
+                text = _read_text(Path(ns.graph))
+            except OSError as exc:
+                raise UsageError(f"--graph {ns.graph} is not readable ({exc})") from None
+            data = parse_graph(text, ns.graph)
     except ValidationFailed as exc:
         if ns.json:
             print(json.dumps({"ok": False, "parse_error": str(exc)}, indent=2))
@@ -3500,28 +4867,50 @@ def cmd_validate(ns: argparse.Namespace) -> int:
             print(NO_GRAPH)
         return EXIT_OK
     report = validate_graph(data, top)
-    report = Report(_sorted_findings(report.findings + index_findings(top, data)), report.review)
+    found = report.findings + index_findings(top, data)
+    unknown = None
+    if ns.origin_gate:
+        try:
+            found += origin_gate_findings(top, data, "HEAD" if ns.against is None else ns.against)
+        except _GateUnknown as exc:
+            unknown = f"origin gate: unknown ({_printable(str(exc))})"
+    report = Report(_sorted_findings(found), report.review)
+    batches = applied_batches(data)
     errors = _errors(report)
     warnings = [f for f in report.findings if f.severity == "warning"]
     failed = bool(errors) or (ns.strict and bool(warnings))
+    if unknown is not None:
+        print(unknown, file=sys.stderr if ns.json else sys.stdout)
     if ns.json:
         print(
             json.dumps(
                 {
-                    "ok": not failed,
+                    "ok": not failed and unknown is None,
                     "strict": ns.strict,
                     "errors": [f.as_json() for f in errors],
                     "warnings": [f.as_json() for f in warnings],
                     "stale_review": [{"id": i, "reasons": r} for i, r in report.review],
+                    **({"apply_review_batches": batches} if batches else {}),
                 },
                 indent=2,
             )
         )
+        if unknown is not None:
+            return EXIT_UNKNOWN
         return EXIT_VALIDATION if failed else EXIT_OK
     for finding in report.findings:
         print(finding.line())
     for nid, reasons in report.review:
         print(f"stale review (gated): {nid}: {'; '.join(reasons)}")
+    for batch in batches:  # info: the person's after-the-fact review of every bulk apply
+        print(
+            _printable(
+                f"apply-review batch {batch['batch_id']}: {batch['nodes']} nodes on "
+                f"{batch['date']} by {batch['by']}"
+            )
+        )
+    if unknown is not None:
+        return EXIT_UNKNOWN
     print(f"validate{' --strict' if ns.strict else ''}: {'failed' if failed else 'ok'}")
     return EXIT_VALIDATION if failed else EXIT_OK
 
@@ -3564,6 +4953,8 @@ def cmd_list(ns: argparse.Namespace) -> int:
         rows = []
         for node in nodes:
             row = _with_binding(node)
+            if (batch := _node_batch(node)) is not None:
+                row["apply_review_batch"] = batch
             if ns.with_commit:
                 row["canon_commit"] = commits.get(str(node.get("id")))
             rows.append(row)
@@ -3741,6 +5132,31 @@ def cmd_gated(ns: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_apply_review(ns: argparse.Namespace) -> int:
+    """Apply a lore review export at the person's own terminal."""
+    return do_apply_review(ns.export)
+
+
+def cmd_review_check(ns: argparse.Namespace) -> int:
+    """Check an export without writing anything, and print the apply-review line."""
+    return do_review_check(ns.export)
+
+
+def cmd_review_page(ns: argparse.Namespace) -> int:
+    """Write the offline review page and its batch records (no node changes)."""
+    page, nodes, projects = do_review_page(ns.all_projects, ns.out, ns.ttl_hours)
+    print(f"review page: {page}")
+    print(f"{nodes} nodes to decide in {projects} projects; open the file in a browser")
+    print("then press Copy chosen decisions and paste into your agent session")
+    print(
+        "your agent saves it under .agents/state/lore/review-exports/ and runs review-check; "
+        "then run the line it prints in your own terminal"
+    )
+    if not LORE_GATE_V2:
+        print(f"note: apply-review refuses for now: {GATE_OFF}")
+    return EXIT_OK
+
+
 def cmd_apply_outbox(ns: argparse.Namespace) -> int:
     """Replay an outbox's propose, note and stale entries; refuse any other hyper_lore entry."""
     if outbox_dir() is not None:
@@ -3818,6 +5234,19 @@ def cmd_import(ns: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _arriving_user_decisions(ours: dict, merged: dict) -> list[str]:
+    """Return the merged user-decision ids that ours lacks or holds with another origin or body."""
+    mine = node_map(ours)
+    found = []
+    for node in nodes_of(merged):
+        if node.get("origin") != USER_DECISION:
+            continue
+        old = mine.get(str(node.get("id")))
+        if old is None or any(old.get(k) != node.get(k) for k in ("origin", "content_sha256")):
+            found.append(str(node.get("id")))
+    return found
+
+
 def cmd_merge_driver(ns: argparse.Namespace) -> int:
     """Run git's hacf-lore driver: merge lore_hypergraph.yml by id into <ours> (1: conflict)."""
     try:
@@ -3838,6 +5267,12 @@ def cmd_merge_driver(ns: argparse.Namespace) -> int:
             print(f"  {line}", file=sys.stderr)
         print(f"  {MERGE_HINT}", file=sys.stderr)
         return EXIT_VALIDATION
+    for nid in _arriving_user_decisions(ours or empty_graph(), merged):
+        print(
+            f"user-decision node {_printable(nid)} arrives from the other side; "
+            "validate --origin-gate will refuse it",
+            file=sys.stderr,
+        )
     _write_plain(Path(ns.ours), dump_graph(merged))
     return EXIT_OK
 
@@ -3915,6 +5350,14 @@ def build_parser() -> argparse.ArgumentParser:
     p = command("validate", cmd_validate, "validate the lore graph (read-only)")
     p.add_argument("--strict", action="store_true", help="fail on warnings too")
     p.add_argument("--json", action="store_true", help="print the report as JSON")
+    p.add_argument(
+        "--origin-gate",
+        action="store_true",
+        help="also refuse a user-decision node that is new or changed since --against "
+        "(exit 3: git cannot tell)",
+    )
+    p.add_argument("--against", metavar="REV", help="the rev the origin gate compares (HEAD)")
+    p.add_argument("--graph", metavar="FILE", help="the graph the origin gate run checks")
 
     p = command("show", cmd_show, "print one node")
     p.add_argument("id", help="node id")
@@ -3983,6 +5426,29 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--still-valid", required=True, action="store_true", help="required")
         p.add_argument("--nonce", required=True, help="nonce printed by approval-request")
         p.add_argument("--warrant-file", required=True, metavar="F", help="the user's warrant")
+
+    p = command(
+        "apply-review",
+        cmd_apply_review,
+        f"apply a lore review export in your own terminal ({PROCEDURAL})",
+    )
+    p.add_argument("export", help="the hacf.lore-review/v1 file the review page exported")
+
+    p = command(
+        "review-page",
+        cmd_review_page,
+        "write the offline lore review page for apply-review (changes no node)",
+    )
+    p.add_argument(
+        "--all-projects", action="store_true", help="every rig in host.yml's lore_review list"
+    )
+    p.add_argument("--out", metavar="F", help="the page file to create (never overwritten)")
+    p.add_argument(
+        "--ttl-hours", type=int, default=24, metavar="N", help="hours until the batch expires (24)"
+    )
+
+    p = command("review-check", cmd_review_check, "check a lore review export (writes nothing)")
+    p.add_argument("export", help="the pasted export, saved as a file")
 
     p = command("apply-outbox", cmd_apply_outbox, "replay an outbox's propose/note/stale entries")
     p.add_argument("dir", help="outbox directory")

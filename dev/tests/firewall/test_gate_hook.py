@@ -934,6 +934,82 @@ def test_gate14_c_lore_verbs_match_the_parser():
 
 
 # ---------------------------------------------------------------------------
+# apply-review is the person's own command (OPR.99.0.19.2, lead ruling P141)
+# ---------------------------------------------------------------------------
+
+APPLY = "python3 .agents/scripts/hyper_lore.py apply-review export.json"
+APPLY_DENIED = {
+    "plain": APPLY,
+    "help": "python3 .agents/scripts/hyper_lore.py apply-review --help",
+    "python": "python .agents/scripts/hyper_lore.py apply-review export.json",
+    "module": "python3 -m hyper_lore apply-review export.json",
+    "env": f"FOO=1 env BAR=2 {APPLY}",
+    "uv": "uv run --locked python .agents/scripts/hyper_lore.py apply-review export.json",
+    "chain": f"git status && {APPLY} 2>&1 | tail -3",
+    "piped-answers": f"printf '1\\n' | {APPLY}",
+    "heredoc": f"bash <<'EOF'\n{APPLY}\nEOF",
+}
+APPLY_UNRESOLVED = {
+    "xargs": "echo export.json | xargs python3 .agents/scripts/hyper_lore.py apply-review",
+    "glob": "python3 .agents/scripts/hyper_l*.py apply-review export.json",
+    "dash-c": f"bash -c '{APPLY}'",
+    "script-wrapper": f'script -qc "{APPLY}" /dev/null',
+}
+
+
+@pytest.mark.parametrize("mode", ASK_MODES + DENY_MODES)
+@pytest.mark.parametrize("case", sorted(APPLY_DENIED))
+def test_apply_review_is_denied_in_every_mode(project, case, mode):
+    """No ask, no ticket: exit 2 in the ask modes too."""
+    proc = run_hook(project, APPLY_DENIED[case], mode)
+    assert proc.returncode == 2 and proc.stdout == "", (case, proc.stdout)
+    assert "in their own terminal" in proc.stderr, (case, proc.stderr)
+    assert tickets(project) == []
+
+
+@pytest.mark.parametrize("mode", ASK_MODES + DENY_MODES)
+@pytest.mark.parametrize("case", sorted(APPLY_UNRESOLVED))
+def test_unresolved_apply_review_is_handled_like_the_other_gated_verbs(project, case, mode):
+    """An unresolved form asks with no ticket where a prompt can show, else exits 2."""
+    proc = run_hook(project, APPLY_UNRESOLVED[case], mode)
+    if mode in ASK_MODES:
+        assert "cannot be resolved" in asked(proc)
+    else:
+        assert proc.returncode == 2 and proc.stdout == ""
+    assert tickets(project) == []
+
+
+def test_apply_review_is_not_a_ticketed_verb():
+    """It is a subcommand the hook knows, and never one it asks about or binds a ticket to."""
+    assert "apply-review" in hyper_gate_hook.LORE_VERBS
+    assert hyper_gate_hook.PERSON_ONLY == ("apply-review",)
+    assert "apply-review" not in hyper_gate_hook.GATED
+    assert "apply-review" not in hyper_gate_hook.HEREDOC_ALLOWED
+
+
+# ---------------------------------------------------------------------------
+# review-check is read-only: no decision, while apply-review stays denied (OPR.99.0.19.10)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("mode", ASK_MODES + DENY_MODES)
+def test_review_check_gets_no_decision_in_any_mode(project, mode):
+    """An agent may run it: exit 0, no output, no ticket."""
+    proc = run_hook(project, "python3 .agents/scripts/hyper_lore.py review-check x.json", mode)
+    assert (proc.returncode, proc.stdout, proc.stderr) == (0, "", ""), proc.stderr
+    assert tickets(project) == []
+    proc = run_hook(project, "python3 .agents/scripts/hyper_lore.py apply-review x.json", mode)
+    assert proc.returncode == 2 and proc.stdout == ""
+
+
+def test_review_check_is_a_known_ungated_verb():
+    """It is in LORE_VERBS and in neither gated list."""
+    assert "review-check" in hyper_gate_hook.LORE_VERBS
+    assert "review-check" not in hyper_gate_hook.GATED
+    assert "review-check" not in hyper_gate_hook.PERSON_ONLY
+
+
+# ---------------------------------------------------------------------------
 # Live test: markers live and claude, HACF_LIVE_CLAUDE=1, consent, $0.25 in total (R7, R27)
 # ---------------------------------------------------------------------------
 

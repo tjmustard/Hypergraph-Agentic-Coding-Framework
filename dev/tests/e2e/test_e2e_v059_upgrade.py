@@ -286,7 +286,6 @@ def test_e2e_step01_upgrade_install(tmp_path: Path, upstream) -> None:
         extras={".agents/local/hacf.yml": LOCAL_SELECTIONS},
     )  # fmt: skip
     agents_before = (project / "AGENTS.md").read_bytes()
-    local_sha = sha256(project / ".agents/local/hacf.yml")
     user_shas = {rel: sha256(project / rel) for rel in USER_FILES}
     run = install(tmp_path / "a", upstream, project, "-y", "--ides=claude,cursor")
     assert run.returncode == 0, run.output
@@ -298,7 +297,10 @@ def test_e2e_step01_upgrade_install(tmp_path: Path, upstream) -> None:
     assert settings["model"] == "sonnet"
     assert "Bash(make lint)" in settings["permissions"]["allow"]
     assert "Read(./secrets/**)" in settings["permissions"]["deny"]
-    assert sha256(project / ".agents/local/hacf.yml") == local_sha  # selections kept
+    # Selections kept: the upgrade only appends the absent readme key.
+    appended = "readme:\n  roadmap_path: docs/ROADMAP.md\n"
+    local = (project / ".agents/local/hacf.yml").read_bytes()
+    assert local == (LOCAL_SELECTIONS + appended).encode()
     for rel, sha in user_shas.items():
         assert sha256(project / rel) == sha, rel
     for rel in (".mcp.json", ".cursor/mcp.json"):

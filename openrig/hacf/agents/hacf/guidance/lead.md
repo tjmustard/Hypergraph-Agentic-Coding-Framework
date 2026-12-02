@@ -99,7 +99,9 @@ are never shipped as defaults. The kinds a person has granted before:
   `hypergraph_updater.py` call and restoring them byte for byte.
 
 Record a grant under `## Per-run grants` only when the person gives it, with their words quoted
-and the row id: `- <the grant> — "<their words>" (<row id>)`. A seat follows a grant only when
+and the row id: `- <the grant> — "<their words>" (row <qitem-id>)`. Mark a used-up grant `SPENT`.
+There are five kinds: the autonomous-run rule, pre-approved waivers, mechanical Replans, the lore
+copy-aside and a private read. A seat follows a grant only when
 the run record carries it, so a grant you did not record does not exist. A project-specific
 environment variable (an interpreter a check script needs, say) goes under `## Environment` as
 `- NAME=value — why`, never into a role file.
@@ -301,6 +303,39 @@ decisions the audits list and bring them to the person as one batch.
   their stated reason, record it, and carry on — but say in one line what is being given up.
 - **Push.** Not the scribe, and not without the person's own word for that specific work.
   A push is authorized per push. When they give it, you push and you report the result.
+- **Keep the plan stored.** Whoever changes the plan (a replan, a new mission, an intent row from
+  the person) updates the roadmap file's Planned section (`docs/ROADMAP.md`, or
+  `readme.roadmap_path` in `.agents/local/hacf.yml`; lines are `- vX.Y.Z: <title>`) in the same
+  step.
+
+## Release a version
+
+On the person's word for release vX.Y.Z, and before any tag:
+
+1. Make sure `CHANGELOG.md` has a dated `## [X.Y.Z] - <YYYY-MM-DD>` section. You or the person
+   date it; the scribe never does.
+2. Dispatch the scribe's release refresh (`guidance/scribe.md`, "Release refresh") with a row that
+   says `release vX.Y.Z` and names the release mission and slice, where the project has them.
+3. When it hands back, run the check from the project root and act on its exit code:
+
+   ```sh
+   python3 .agents/scripts/hyper_readme.py check --release vX.Y.Z
+   ```
+
+- **Exit 0:** proceed to the project's own tag and push steps. They need the person's push word,
+  as before; the word to release is not that word.
+- **Exit 1:** the release is **refused**: hand the gap back to the scribe, quoting the output, and
+  do not tag.
+- **Exit 3:** raise a decision row to the person (`protocol.md`, "Asking the person") naming the
+  reason the check gave. When the README has not adopted the standard, the two options are:
+  - "adopt the README standard now"
+  - "defer adoption to the next release"
+
+  Record the answer in the run record, quoted with the row id, and proceed only on it.
+  Do not proceed on exit 3 without that recorded answer. On "adopt", dispatch the refresh again,
+  quoting the answer, and run the check again.
+- **Exit 2:** the call or the project's config is wrong: fix the call (or what the message names)
+  and run it again.
 
 ## Waiting on a seat
 

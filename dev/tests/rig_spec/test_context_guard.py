@@ -21,7 +21,10 @@ import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-GUARD = REPO_ROOT / "openrig" / "hacf" / "bin" / "context-guard.sh"
+GUARD = Path(
+    os.environ.get("HACF_GUARD_UNDER_TEST")
+    or REPO_ROOT / "openrig" / "hacf" / "bin" / "context-guard.sh"
+)
 README = REPO_ROOT / "openrig" / "hacf" / "README.md"
 ROLES = REPO_ROOT / "openrig" / "hacf" / "roles.yml"
 RIG = "hacf"
@@ -357,18 +360,25 @@ def test_custom_cap_and_log(world: World) -> None:
         ([lead(), seat(state="unknown")], "unknown: agentActivity.state=unknown"),
         ([lead(), seat(stale=True)], "unknown: agentActivity is stale"),
         # OPR.99.0.8.1 MR 5: a sample that is not fresh now needs its transcript; none -> unknown
-        ([lead(), seat(fresh=False)], "transcript unknown (no transcriptPath)"),
+        # OPR.99.0.19.4 MR 2: ... and with no resumeToken it is unattributable first
+        ([lead(), seat(fresh=False)], "unknown: no resumeToken (cannot attribute the sample)"),
+        (
+            [lead(), seat(fresh=False, resumeToken="s")],
+            "unknown: sample session differs from the seat's (resumeToken)",
+        ),
         ([lead(), seat(tokens=150000)], "under the cap (150000 <= 150000)"),
         ([lead(), seat(pendingWorkCount=1)], "holds queue rows (pendingWorkCount=1)"),
         ([lead(), seat(blockedWorkCount=1)], "holds queue rows (blockedWorkCount=1)"),
         ([lead(), seat(lifecycleState="stopped")], "not running (lifecycleState=stopped)"),
-        ([lead(), seat(contextUsage={"fresh": True})], "unknown: contextUsage not known"),
+        # OPR.99.0.19.4 MR 3: no known sample and nothing to search by is no attributable sample
+        ([lead(), seat(contextUsage={"fresh": True})], "unknown (no attributable sample)"),
     ],
     ids=[
         "running",
         "unknown",
         "stale",
         "not-fresh",
+        "not-fresh-token-differs",
         "at-cap",
         "pending",
         "blocked",
@@ -671,9 +681,14 @@ def stale_node(
     name: str | None = None,
     create: bool = True,
     sampled_at: str | None = SAMPLED_AT,
+    token: str | None = "same",
     **kw,
 ) -> dict:
-    """An idle seat whose sample is not fresh; its transcript's mtime is sampledAt + offset."""
+    """An idle seat whose sample is not fresh; its transcript's mtime is sampledAt + offset.
+
+    The seat's resumeToken equals the sample's session id (token="same"); pass a string to
+    differ, or None for no resumeToken (OPR.99.0.19.4).
+    """
     tdir = w.tmp / "transcripts" / session
     tdir.mkdir(parents=True, exist_ok=True)
     path = tdir / (name or sid + ".jsonl")
@@ -689,6 +704,10 @@ def stale_node(
     }
     if sampled_at is not None:
         usage["sampledAt"] = sampled_at
+    if token == "same":
+        token = sid
+    if token is not None:
+        kw["resumeToken"] = token
     return node(logical, session, tokens, fresh=False, contextUsage=usage, **kw)
 
 
@@ -808,9 +827,8 @@ def test_transcript_within_slack(world: World) -> None:
         {"create": False},
         {"sampled_at": None},
         {"sampled_at": "2026-11-24 03:00:00"},
-        {"sid": ""},
     ],
-    ids=["basename", "missing-file", "no-sampledAt", "bad-sampledAt", "no-sessionId"],
+    ids=["basename", "missing-file", "no-sampledAt", "bad-sampledAt"],
 )
 def test_transcript_unknown(world: World, kw: dict) -> None:
     """An unidentifiable transcript or sample time blocks the seat."""
@@ -1297,3 +1315,242 @@ def test_g_a_different_refusal_alerts_again(world: World) -> None:
     world.put("ps.json", json.dumps([lead(), seat()]))
     world.run(apply=True)
     assert len(alert_creates(world)) == 4 and len(markers(world)) == 2
+
+
+# --- v0.6.9: attribution by resumeToken, sidecar fallback, unknown alert (OPR.99.0.19.4) ---
+
+import datetime as _dt  # noqa: E402
+
+
+def usage_dir(w: World) -> Path:
+    """The synthetic OpenRig context-usage directory, handed to the guard by env."""
+    d = w.tmp / "context-usage"
+    d.mkdir(exist_ok=True)
+    w.env["HACF_CONTEXT_USAGE_DIR"] = str(d)
+    return d
+
+
+def sidecar(
+    w: World,
+    filename: str,
+    sid: str,
+    tokens: int,
+    *,
+    offset: float = -10.0,
+    sampled_at: str = SAMPLED_AT,
+) -> Path:
+    """One sidecar sample (the keys OpenRig's collector writes) with its transcript beside it."""
+    tpath = w.tmp / "sidecar-transcripts" / (sid + ".jsonl")
+    tpath.parent.mkdir(exist_ok=True)
+    tpath.write_text('{"type": "user"}\n')
+    os.utime(tpath, (SAMPLED_EPOCH + offset, SAMPLED_EPOCH + offset))
+    path = usage_dir(w) / filename
+    path.write_text(
+        json.dumps(
+            {
+                "session_id": sid,
+                "session_name": "someone-else@hacf",
+                "sampled_at": sampled_at,
+                "transcript_path": str(tpath),
+                "context_window": {"total_input_tokens": tokens},
+            }
+        )
+    )
+    return path
+
+
+def lost_sample_node(w: World, token: str | None, tokens: int = 300000, **kw) -> dict:
+    """An idle audit seat whose own contextUsage is not known (availability != known)."""
+    n = node(
+        "build.audit",
+        OTHER,
+        tokens,
+        contextUsage={"availability": "unknown", "fresh": False},
+        lastActivityAt="2026-11-24T03:00:01.000Z",
+        **kw,
+    )
+    if token is not None:
+        n["resumeToken"] = token
+    return n
+
+
+def test_attribution_matching_stale_sample_is_capped_as_today(world: World) -> None:
+    """MR 5 case 1: resumeToken equals the sample's session id and the transcript is unchanged."""
+    world.ps([lead(), audit_stale(world)])
+    world.caps = write_caps(world.tmp / "caps-a", caps_doc(audit=250000))
+    world.run()
+    line = world.line_for(OTHER)
+    assert "action=would-restart" in line
+    assert f"stale sample, transcript unchanged since {SAMPLED_AT}" in line
+
+
+def test_attribution_mismatched_sample_is_unknown_and_never_capped(world: World) -> None:
+    """MR 5 case 2: a sample of another session is unknown, even over the cap, even with --apply."""
+    world.ps([lead(), audit_stale(world, token="99999999-0000-0000-0000-000000000000")])
+    result = world.run(apply=True)
+    assert_no_restart(
+        world, result, "unknown: sample session differs from the seat's (resumeToken)", OTHER
+    )
+
+
+def test_attribution_no_resume_token_is_unknown(world: World) -> None:
+    """MR 5 case 3: no resumeToken, no attribution."""
+    world.ps([lead(), audit_stale(world, token=None)])
+    result = world.run(apply=True)
+    assert_no_restart(world, result, "unknown: no resumeToken (cannot attribute the sample)", OTHER)
+
+
+def test_attribution_empty_sample_session_differs(world: World) -> None:
+    """A sample with no session id cannot equal the token."""
+    world.ps([lead(), audit_stale(world, sid="", token="abc")])
+    assert_no_restart(world, world.run(apply=True), "unknown: sample session differs", OTHER)
+
+
+def test_fresh_samples_are_unaffected(world: World) -> None:
+    """MR 5 case 8: a fresh sample needs no resumeToken and restarts as before."""
+    world.ps([lead(), seat(300000)])
+    world.run()
+    assert "action=would-restart" in world.line_for(SEAT)
+
+
+def test_fallback_finds_a_sample_by_id_and_ignores_a_shared_file(world: World) -> None:
+    """MR 5 case 4: match by session id; a shared folder-named sidecar of another id is ignored."""
+    sid = "aaaaaaaa-1111-2222-3333-444444444444"
+    sidecar(world, "shared-folder.json", "bbbbbbbb-1111-2222-3333-444444444444", 900000)
+    sidecar(world, "audit-sample.json", sid, 300000)
+    world.caps = write_caps(world.tmp / "caps-f", caps_doc(audit=250000))
+    world.ps([lead(), lost_sample_node(world, sid)])
+    world.run()
+    line = world.line_for(OTHER)
+    assert "action=would-restart" in line and "tokens=300000" in line
+    assert "fallback sample audit-sample.json" in line
+
+
+def test_fallback_without_a_match_is_unknown(world: World) -> None:
+    """MR 5 case 5: only a file of another id, or no directory: unknown, never capped."""
+    sidecar(world, "shared-folder.json", "bbbbbbbb-1111-2222-3333-444444444444", 900000)
+    world.ps([lead(), lost_sample_node(world, "aaaaaaaa-1111-2222-3333-444444444444")])
+    result = world.run(apply=True)
+    assert_no_restart(world, result, "unknown (no attributable sample)", OTHER)
+
+
+def test_fallback_needs_an_unchanged_transcript(world: World) -> None:
+    """A matching sample whose transcript grew since it was taken is not used."""
+    sid = "aaaaaaaa-1111-2222-3333-444444444444"
+    sidecar(world, "x.json", sid, 300000, offset=30.0)
+    world.ps([lead(), lost_sample_node(world, sid)])
+    assert_no_restart(world, world.run(apply=True), "unknown (no attributable sample)", OTHER)
+
+
+def test_fallback_needs_a_sample_not_older_than_the_last_activity(world: World) -> None:
+    """A sample taken more than the slack before lastActivityAt is not current."""
+    sid = "aaaaaaaa-1111-2222-3333-444444444444"
+    sidecar(world, "x.json", sid, 300000, sampled_at="2026-11-24T02:00:00.000Z", offset=-10.0)
+    world.ps([lead(), lost_sample_node(world, sid)])
+    assert_no_restart(world, world.run(apply=True), "unknown (no attributable sample)", OTHER)
+
+
+def unknown_node(w: World) -> dict:
+    """An idle audit seat that cannot be attributed (no resumeToken)."""
+    return audit_stale(w, token=None)
+
+
+def write_unknown_since(w: World, minutes_ago: float, seat: str = OTHER) -> Path:
+    """Seed the guard's state: this seat was first seen unknown minutes_ago."""
+    when = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(minutes=minutes_ago)
+    path = w.home / ".hacf" / RIG / "unknown-since.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps({seat: {"since": when.strftime("%Y-%m-%dT%H:%M:%SZ"), "reason": "x"}})
+    )
+    return path
+
+
+def today_marker(w: World) -> Path:
+    """The marker of today's unknown alert for the world's rig."""
+    day = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d")
+    return w.home / ".hacf" / RIG / "guard-alerts" / f"unknown-{RIG}-{day}"
+
+
+def test_unknown_alert_not_before_the_threshold(world: World) -> None:
+    """MR 5 case 6a: 59 minutes unknown is quiet; the first sight is recorded."""
+    world.ps([lead(), unknown_node(world)])
+    world.run(apply=True)
+    state = json.loads((world.home / ".hacf" / RIG / "unknown-since.json").read_text())
+    assert list(state) == [OTHER]
+    write_unknown_since(world, 59)
+    world.run(apply=True)
+    assert alert_creates(world) == [] and not today_marker(world).exists()
+
+
+def test_unknown_alert_fires_once_per_rig_per_day(world: World) -> None:
+    """MR 5 case 6b: past the threshold, two rows and one marker; a second run is quiet."""
+    world.ps([lead(), unknown_node(world)])
+    write_unknown_since(world, 61)
+    result = world.run(apply=True)
+    assert result.returncode == 0, result.stderr
+    creates = alert_creates(world)
+    assert [c[c.index("--destination") + 1] for c in creates] == [
+        f"orch-lead@{RIG}",
+        "operator-agent@kernel",
+    ]
+    assert today_marker(world).exists()
+    body_note = " ".join(creates[0])
+    assert "300000" not in body_note
+    world.run(apply=True)
+    assert len(alert_creates(world)) == 2
+
+
+def test_unknown_alert_body_names_seats_and_reasons_only(world: World) -> None:
+    """The body (a temp file the fake never reads) is checked through the guard's own log note."""
+    world.ps([lead(), unknown_node(world)])
+    write_unknown_since(world, 61)
+    world.run(apply=True)
+    joined = "\n".join(world.log_lines)
+    assert "note=alert raised for unknown" in joined
+    assert "300000" not in joined.split("note=alert raised")[1]
+
+
+def test_unknown_alert_dry_run_says_would_alert(world: World) -> None:
+    """--dry-run logs `would alert unknown <rig>` and writes no marker and no row."""
+    world.ps([lead(), unknown_node(world)])
+    write_unknown_since(world, 61)
+    world.run()
+    assert any(f"would alert unknown {RIG}" in ln for ln in world.log_lines), world.log_lines
+    assert alert_creates(world) == [] and not today_marker(world).exists()
+
+
+def test_unknown_alert_threshold_is_configurable(world: World) -> None:
+    """unknown_alert_minutes in the caps file moves the threshold."""
+    doc = caps_doc()
+    doc["unknown_alert_minutes"] = 5
+    world.caps = write_caps(world.tmp / "caps-u", doc)
+    world.ps([lead(), unknown_node(world)])
+    write_unknown_since(world, 6)
+    world.run(apply=True)
+    assert len(alert_creates(world)) == 2
+
+
+def test_unknown_state_survives_and_clears_a_known_seat(world: World) -> None:
+    """MR 5 case 7: first-seen time persists across runs; a seat that becomes known is dropped."""
+    world.ps([lead(), unknown_node(world)])
+    world.run()
+    path = world.home / ".hacf" / RIG / "unknown-since.json"
+    first = json.loads(path.read_text())[OTHER]["since"]
+    world.run()
+    assert json.loads(path.read_text())[OTHER]["since"] == first
+    world.ps([lead(), audit_stale(world)])
+    world.run()
+    assert json.loads(path.read_text()) == {}
+
+
+def test_unknown_alert_failed_row_keeps_no_marker(world: World) -> None:
+    """A failing `rig queue create` writes no marker; the next tick tries again."""
+    world.ps([lead(), unknown_node(world)])
+    write_unknown_since(world, 61)
+    world.put("queue-create.exit", "1")
+    world.run(apply=True)
+    assert not today_marker(world).exists()
+    (world.fake / "queue-create.exit").unlink()
+    world.run(apply=True)
+    assert today_marker(world).exists()

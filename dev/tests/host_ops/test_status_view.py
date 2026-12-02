@@ -100,11 +100,30 @@ def test_a_stopped_unlisted_rig_is_not_listed(host) -> None:
     assert rows == {}
 
 
-def test_a_mapped_stopped_rig_says_so(host, three) -> None:
-    """The HACF mark and what `rig ps` shows are both there."""
+def test_a_mapped_stopped_rig_with_no_record_says_so(host, three) -> None:
+    """R15: a stopped rig HACF has no record of is `stopped (no record)`, never `running`."""
     host.rig.reply("ps --json", [{"name": "m-rig", "status": "stopped"}])
     _, rows = report_of(cli("status", "--json"))
-    assert (rows["m-rig"]["state"], rows["m-rig"]["ps_status"]) == ("running", "stopped")
+    assert (rows["m-rig"]["state"], rows["m-rig"]["ps_status"]) == (
+        "stopped (no record)",
+        "stopped",
+    )
+    assert cli("status", "--md").returncode == 0
+    assert "stopped (no record)" in (host.state / "status.md").read_text()
+
+
+def test_a_stopped_rig_with_a_record_keeps_its_mark(host, three) -> None:
+    """R15 reaches only a rig with no record: a recorded mark is shown as it is."""
+    host.rig.reply("ps --json", [{"name": "m-rig", "status": "stopped"}])
+    record(host, "m-rig", "parked-waiting")
+    _, rows = report_of(cli("status", "--json"))
+    assert rows["m-rig"]["state"] == "parked-waiting"
+
+
+def test_a_running_rig_with_no_record_is_still_running(host, three) -> None:
+    """R15 does not touch a rig that runs."""
+    _, rows = report_of(cli("status", "--json"))
+    assert rows["m-rig"]["state"] == "running"
 
 
 def test_failed_rig_ps_is_named_never_empty(host, three) -> None:

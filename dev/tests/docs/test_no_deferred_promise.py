@@ -1,9 +1,11 @@
-"""No document promises a version for an item v0.6.6 to v0.6.8 deferred (OPR.0.6.6.1, .7.1, .8.1).
+"""No document promises a version for an item v0.6.6 to v0.6.9 deferred (OPR.0.6.6.1 to .9.2).
 
-The README and the CHANGELOG's `[Unreleased]` and `[0.6.8]` to `[0.6.6]` sections may name a
+The README and the CHANGELOG's `[Unreleased]` and `[0.6.9]` to `[0.6.6]` sections may name a
 deferred item but never pair one with a `v0.6.` or `v0.7.` version as a target.
 A "line" here is one bullet (a bullet and its wrapped continuation lines). Released sections
-(`[0.6.5]` and older) are history and are not scanned. Stdlib only; reads files, writes nothing.
+(`[0.6.5]` and older) are history and are not scanned. `docs/ROADMAP.md` is deliberately not
+scanned either: it is the one file where a planned item is listed under a version, which the
+README standard requires. Stdlib only; reads files, writes nothing.
 """
 
 from __future__ import annotations
@@ -38,6 +40,18 @@ DEFERRED = (
     re.compile(r"straight to the `job run` process"),  # P89 (OPR.99.0.16.9)
     re.compile(r"host scripts outside HACF"),  # R192 (OPR.99.0.16.11)
     re.compile(r"advisor experiment's run"),  # R224 (OPR.99.0.16.13)
+    # v0.6.9's deferrals (OPR.0.6.9.2); each matches the deferral's own words.
+    re.compile(r"[Rr]emoving a recorded `ask` rule"),  # P140
+    re.compile(r"pinned copy (in|of)\b"),
+    re.compile(r"`(seat-rules\.py )?--check --merge-from`"),
+    re.compile(r"(another project )?marked (it )?used"),  # P141
+    re.compile(r"five single-node gated verbs"),
+    re.compile(r"mapping for retire or review"),  # P141 D
+    re.compile(r"`warrant_source` (is|of) `none`"),  # P152
+    re.compile(r"`hyper_firewall\.py check`"),  # P149
+    re.compile(r"language `none` is sticky"),
+    re.compile(r"`--files=python-rules`"),
+    re.compile(r"README's `--files` table"),
 )
 TARGET = re.compile(r"\bv0\.[67]\.\d+")
 
@@ -61,12 +75,12 @@ def _bullets(text: str) -> list[str]:
 
 
 def _changelog_sections() -> str:
-    """The `[Unreleased]` and `[0.6.8]` to `[0.6.6]` sections of the CHANGELOG."""
+    """The `[Unreleased]` and `[0.6.9]` to `[0.6.6]` sections of the CHANGELOG."""
     text = CHANGELOG.read_text(encoding="utf-8")
     start = text.index("## [Unreleased]")
     end = text.index("## [0.6.5]")
     section = text[start:end]
-    assert all(f"## [0.6.{n}]" in section for n in (8, 7, 6))
+    assert all(f"## [0.6.{n}]" in section for n in (9, 8, 7, 6))
     return section
 
 

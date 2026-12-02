@@ -1,0 +1,12 @@
+{
+  "argv": [
+    "npm",
+    "view",
+    "@openrig/cli@<V>",
+    "dist.integrity"
+  ],
+  "exit_code": 0,
+  "stderr": "",
+  "stdout": "sha512-qiTq6Ofv0ZzKN5hWkb9aSFwpsSIYsVU+1GcUC90GwZA2CNQPhlRIYDavVM/driFjc+RCd08wwN3uq6TR094nBQ==\n",
+  "step": "npm-view-integrity"
+}

@@ -1598,3 +1598,132 @@ def test_status_shows_the_last_ticks_queued_lines(two, capsys) -> None:
     two.set_queue(question(), question("q-2", rig=LOW))
     two.hold(capsys)
     assert f"park queued: {RIG} (next tick)" in supervisor(two.tool, capsys, "status")[1]
+
+
+# ---------------------------------------------------------------- the park re-check (OPR.99.0.19.6)
+
+
+def _activity_changes(fleet, at: str | None) -> None:
+    """After the snapshot check (between the decision and the re-check), the seats' output moves."""
+    key = f"ps --nodes --rig {RIG} --full --json"
+    nodes = fleet.nodes(RIG)
+    for node in nodes:
+        node["lastActivityAt"] = at
+    fleet.rig.reply(
+        f"snapshot list {RIG}",
+        snapshot_table(f"snap-m-{RIG}"),
+        then={key: as_reply(nodes)},
+    )
+
+
+def test_a_seat_that_wakes_between_the_decision_and_the_stop_aborts_the_park(fleet, capsys) -> None:
+    """R3: a later lastActivityAt at the re-check aborts the park, with its log line."""
+    fleet.set_queue(question())
+    _activity_changes(fleet, stamp(START + timedelta(minutes=10)))
+    fleet.hold(capsys)
+    assert fleet.calls("down ") == [] and fleet.creates() == []
+    assert fleet.record()["state"] == "running"
+    assert fleet.logged(f"abort-park {RIG}: ") and fleet.logged("active since decision")
+
+
+def test_a_seat_whose_activity_is_unchanged_still_parks(fleet, capsys) -> None:
+    """An unchanged lastActivityAt at the re-check parks."""
+    fleet.set_queue(question())
+    fleet.hold(capsys)
+    assert fleet.calls("down ") == [f"down {RIG} --json"]
+    assert fleet.record()["state"] == "parked-waiting"
+    assert fleet.logged(f"abort-park {RIG}") == []
+
+
+@pytest.mark.parametrize("at", [None, "not a time"])
+def test_a_seat_with_no_readable_activity_at_the_recheck_aborts_the_park(fleet, capsys, at) -> None:
+    """A missing or unreadable time at the re-check aborts the park."""
+    fleet.set_queue(question())
+    _activity_changes(fleet, at)
+    fleet.hold(capsys)
+    assert fleet.calls("down ") == [] and fleet.record()["state"] == "running"
+    assert fleet.logged(f"abort-park {RIG}: ") and fleet.logged("unknown")
+
+
+def test_a_failed_activity_reread_aborts_the_park(fleet, capsys) -> None:
+    """The boundary re-read fails first here; either way no `rig down` runs."""
+    fleet.set_queue(question())
+    key = f"ps --nodes --rig {RIG} --full --json"
+    fleet.rig.reply(
+        f"snapshot list {RIG}",
+        snapshot_table(f"snap-m-{RIG}"),
+        then={key: {"stdout": "", "stderr": "boom", "rc": 1}},
+    )
+    fleet.hold(capsys)
+    assert fleet.calls("down ") == [] and fleet.record()["state"] == "running"
+    assert fleet.logged(f"park {RIG} aborted")
+
+
+def test_the_seat_check_itself_aborts_on_a_failed_read_and_on_a_missing_decision(
+    fleet, capsys
+) -> None:
+    """R3 at the check: a failed `rig ps` or no decision times is `unknown`; a quiet seat is not."""
+    seen = {"orch-lead@demo-hacf": START, "build-execute@demo-hacf": START}
+    older = START - timedelta(hours=1)
+    fleet.rig.reply(
+        f"ps --nodes --rig {RIG} --full --json", fleet.nodes(RIG)
+    )  # both seats at START - 1h
+    assert fleet.tool._seat_moved(RIG, {k: older for k in seen}) == ""
+    assert "active since decision" in fleet.tool._seat_moved(RIG, {"orch-lead@demo-hacf": older})
+    fleet.rig.reply(f"ps --nodes --rig {RIG} --full --json", "", rc=1, stderr="boom")
+    assert "unknown" in fleet.tool._seat_moved(RIG, seen)
+    assert "unknown" in fleet.tool._seat_moved(RIG, None)
+    assert fleet.logged(f"abort-park {RIG}: ") and fleet.logged("unknown")
+
+
+def test_one_pass_line_per_mapped_rig_names_all_five_checks(two, capsys) -> None:
+    """Each mapped rig gets one pass line with P1-P5 and a verdict."""
+    two.set_queue(question())
+    assert two.tick(capsys) == 0
+    for name in (RIG, LOW):
+        lines = two.logged(f"pass {name} ")
+        assert len(lines) == 1, two.log()
+        assert re.fullmatch(
+            rf"pass {name} P1=.+ P2=.+ P3=.+ P4=.+ P5=.+ -> (park|restore|hold|skip)", lines[0]
+        ), lines[0]
+    assert two.logged(f"pass {RIG} ")[0].endswith("-> hold")  # inside the grace
+
+
+def test_the_pass_line_says_park_when_the_grace_has_run_out(fleet, capsys) -> None:
+    """A rig past its grace logs P1-P5 ok and `-> park`."""
+    fleet.set_queue(question())
+    fleet.hold(capsys)
+    assert fleet.logged(f"pass {RIG} P1=ok P2=ok P3=ok P4=ok P5=ok -> park")
+
+
+def test_the_pass_line_pins_p4_as_the_drain_and_p5_as_the_grace(fleet, capsys) -> None:
+    """P4 is the idle-point drain (a park is allowed in one); P5 is P1-P3 held for the grace."""
+    fleet.set_queue(question())
+    assert fleet.tick(capsys) == 0
+    assert fleet.log().count(f"pass {RIG} P1=ok P2=ok P3=ok P4=ok P5=no:grace -> hold") == 1
+    fleet.set_queue()
+    fleet.tick(capsys, after=120)
+    assert fleet.logged(f"pass {RIG} P1=ok P2=ok P3=no:no human-question row P4=ok P5=na -> hold")
+
+
+def test_a_seat_that_wakes_after_the_decision_read_is_not_the_baseline(
+    fleet, capsys, monkeypatch
+) -> None:
+    """MR 1: the baseline is the read the decision used, not a later one."""
+    fleet.set_queue(question())
+    real = fleet.tool._decision_read
+    key = f"ps --nodes --rig {RIG} --full --json"
+
+    def decide_then_wake(rig_name: str):
+        found = real(rig_name)  # the decision's own read: output an hour old
+        if found[1] and fleet.now >= START + timedelta(minutes=15):  # the deciding tick
+            woke = fleet.nodes(RIG)
+            for node in woke:
+                node["lastActivityAt"] = stamp(fleet.now)
+            fleet.rig.reply(key, woke)
+        return found
+
+    monkeypatch.setattr(fleet.tool, "_decision_read", decide_then_wake)
+    fleet.hold(capsys)
+    assert fleet.calls("down ") == [] and fleet.record()["state"] == "running"
+    assert fleet.logged(f"abort-park {RIG}: ") and fleet.logged("active since decision")

@@ -24,7 +24,9 @@ ledger flagged.
 3. The lore: `python3 .agents/scripts/hyper_lore.py list --json`. CANON nodes, stale CANON nodes
    and PROPOSED nodes with `origin: user-decision` are **binding constraints** (`binding: true`);
    so are the ids in the slice's `lore_refs`. If the slice asks for something a binding node
-   forbids, stop and hand back to the lead with both quotes.
+   forbids, stop and hand back to the lead with both quotes. No verb creates a new `user-decision`
+   node (the existing ones stay binding); a person makes a decision binding by approving it to
+   CANON.
 4. The code of the nodes you touch, and their ledger entries (`hyper_ledger.py show`).
 
 ## Build the slice, not your idea of the feature

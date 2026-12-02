@@ -34,6 +34,14 @@
 # --apply, raises one durable alert per distinct refusal (queue rows to orch-lead@<rig> and
 # operator-agent@kernel, then a marker under ~/.hacf/<rig>/guard-alerts/).
 #
+# Attribution (v0.6.9, R249): a sample that is not fresh is used only when the seat's resumeToken
+# (independent of the sample) equals the sample's session id and its transcript has not grown;
+# otherwise the seat is `unknown` and never capped. When the seat's own sample is not known, the
+# guard searches OpenRig's context-usage directory ($HACF_CONTEXT_USAGE_DIR, else
+# $OPENRIG_HOME/state/context-usage) for a sidecar whose session_id equals the resumeToken.
+# A seat unknown for more than `unknown_alert_minutes` (optional key of --caps, default 60) raises
+# one durable alert per rig per UTC day (state: ~/.hacf/<rig>/unknown-since.json).
+#
 # Exit 0 when it ran (restart or not), 1 when a launch or the note to orch-lead failed, 2 on usage
 # or a caps file it refuses.
 set -euo pipefail
@@ -78,6 +86,7 @@ CHECKPOINT_MESSAGES = {
         "next durable point, plan your handover (openrig-core retiring-and-inheriting-a-seat). "
         "The guard never restarts you."),
 }
+UNKNOWN_ALERT_MINUTES = 60
 SAMPLE_SLACK = 2.0   # seconds: the transcript's mtime and sampledAt come from two writers
 SAMPLED_AT_RE = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})")
 ACTIVE_STATES = ("pending", "in-progress", "blocked")
@@ -208,6 +217,31 @@ def parse_sampled_at(text):
     return when.timestamp() + (float(m.group(2)) if m.group(2) else 0.0)
 
 
+def alert_minutes(caps_path):
+    """unknown_alert_minutes from the --caps file when it is a positive int, else the default."""
+    try:
+        import yaml
+        with open(caps_path, encoding="utf-8") as f:
+            v = (yaml.safe_load(f) or {}).get("unknown_alert_minutes")
+    except Exception:
+        return UNKNOWN_ALERT_MINUTES
+    return v if _is_int(v) and v > 0 else UNKNOWN_ALERT_MINUTES
+
+
+def usage_dir():
+    """OpenRig's context-usage directory: the env override, else $OPENRIG_HOME/state/context-usage."""
+    d = os.environ.get("HACF_CONTEXT_USAGE_DIR")
+    if d:
+        return d
+    home = os.environ.get("OPENRIG_HOME") or os.path.join(os.path.expanduser("~"), ".openrig")
+    return os.path.join(home, "state", "context-usage")
+
+
+def short_reason(reason):
+    """A reason without its parenthesised detail (which can carry ids)."""
+    return reason.split(" (")[0]
+
+
 def parse_args(argv):
     p = argparse.ArgumentParser(
         prog="context-guard.sh",
@@ -237,6 +271,8 @@ class Guard:
         self.roots = args.roots
         self.arm = args.arm
         self.notes = {}   # canonicalSessionName -> extra decision text (the stale-sample rule)
+        self.fallback_tokens = {}   # canonicalSessionName -> tokens of a fallback sample
+        self.unknown_minutes = alert_minutes(args.caps)
         self.state_dir = os.path.join(os.path.expanduser("~"), ".hacf", self.rig)
         self.log_path = args.log or os.path.join(self.state_dir, "context-guard.log")
         self.lock_path = os.path.join(self.state_dir, "context-guard.lock")
@@ -282,8 +318,10 @@ class Guard:
         return nodes
 
     # --- one seat ---------------------------------------------------------------------------
-    @staticmethod
-    def tokens_of(node):
+    def tokens_of(self, node):
+        session = node.get("canonicalSessionName")
+        if isinstance(session, str) and session in self.fallback_tokens:
+            return self.fallback_tokens[session]
         usage = node.get("contextUsage")
         t = usage.get("totalInputTokens") if isinstance(usage, dict) else None
         return t if isinstance(t, int) and not isinstance(t, bool) else None
@@ -314,6 +352,49 @@ class Guard:
             return "transcript grew since sample"
         return None
 
+    def fallback_sample(self, node):
+        """(tokens, file name) of the newest sidecar sample attributable to the seat, else None.
+
+        Attributable: its session_id equals the seat's resumeToken (equality only; the file name
+        is never trusted, so a shared folder-named sidecar counts only through its own id), it
+        was sampled no earlier than lastActivityAt - SAMPLE_SLACK, and its transcript has not
+        grown since (transcript_check, which stats and never reads the transcript).
+        """
+        token = node.get("resumeToken")
+        if not isinstance(token, str) or not token:
+            return None
+        last = parse_sampled_at(node.get("lastActivityAt"))
+        if last is None:
+            return None
+        directory = usage_dir()
+        try:
+            names = sorted(os.listdir(directory))
+        except OSError:
+            return None
+        best = None
+        for name in names:
+            if not name.endswith(".json"):
+                continue
+            try:
+                with open(os.path.join(directory, name), encoding="utf-8") as f:
+                    sample = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if not isinstance(sample, dict) or sample.get("session_id") != token:
+                continue
+            sampled = parse_sampled_at(sample.get("sampled_at"))
+            window = sample.get("context_window")
+            tokens = window.get("total_input_tokens") if isinstance(window, dict) else None
+            if sampled is None or sampled < last - SAMPLE_SLACK or not _is_int(tokens):
+                continue
+            if self.transcript_check({"transcriptPath": sample.get("transcript_path"),
+                                      "sessionId": token,
+                                      "sampledAt": sample.get("sampled_at")}) is not None:
+                continue
+            if best is None or sampled > best[0]:
+                best = (sampled, tokens, name)
+        return None if best is None else (best[1], best[2])
+
     def why_not(self, node):
         """None when the seat is a candidate, else the reason it is not."""
         if node.get("logicalId") == LEAD_ID:
@@ -328,6 +409,7 @@ class Guard:
         if not isinstance(session, str) or not session:
             return "unknown: no canonicalSessionName"
         self.notes.pop(session, None)
+        self.fallback_tokens.pop(session, None)
         if node.get("lifecycleState") != "running":
             return "not running (lifecycleState=%s)" % node.get("lifecycleState")
         activity = node.get("agentActivity")
@@ -342,15 +424,26 @@ class Guard:
             return "unknown: agentActivity is stale"
         usage = node.get("contextUsage")
         if not isinstance(usage, dict) or usage.get("availability") != "known":
-            return "unknown: contextUsage not known"
-        tokens = self.tokens_of(node)
-        if tokens is None:
-            return "unknown: no totalInputTokens"
-        if usage.get("fresh") is not True:
-            problem = self.transcript_check(usage)
-            if problem is not None:
-                return problem
-            self.notes[session] = ", stale sample, transcript unchanged since %s" % usage["sampledAt"]
+            found = self.fallback_sample(node)
+            if found is None:
+                return "unknown (no attributable sample)"
+            tokens, base = found
+            self.fallback_tokens[session] = tokens
+            self.notes[session] = ", fallback sample %s" % base
+        else:
+            tokens = self.tokens_of(node)
+            if tokens is None:
+                return "unknown: no totalInputTokens"
+            if usage.get("fresh") is not True:
+                token = node.get("resumeToken")
+                if not isinstance(token, str) or not token:
+                    return "unknown: no resumeToken (cannot attribute the sample)"
+                if token != usage.get("sessionId"):
+                    return "unknown: sample session differs from the seat's (resumeToken)"
+                problem = self.transcript_check(usage)
+                if problem is not None:
+                    return problem
+                self.notes[session] = ", stale sample, transcript unchanged since %s" % usage["sampledAt"]
         cap = entry["cap_tokens"]
         if tokens <= cap:
             return "under the cap (%d <= %d)" % (tokens, cap)
@@ -502,23 +595,9 @@ class Guard:
                 self.log(session, tokens, "arm", "registered at %d" % cap, cap)
         return rc
 
-    def alert_refusal(self):
-        """Raise the durable alert for a refused seat config, once per distinct refusal text."""
-        first = self.refusal.splitlines()[0]
-        digest = hashlib.sha256(self.refusal.encode("utf-8")).hexdigest()
-        marker_dir = os.path.join(self.state_dir, "guard-alerts")
-        marker = os.path.join(marker_dir, digest)
-        if os.path.exists(marker):
-            return
-        parts = first.split(": ", 2)
-        where = "%s: %s" % (parts[0], parts[1]) if len(parts) == 3 else first
-        summary = "context-guard: overrides.yml invalid (%s); running on HACF defaults" % where
-        if not self.apply:
-            self.write("note=would alert: %s" % summary)
-            return
-        body = ("The context guard refused the seat config and is running on HACF's defaults:\n\n"
-                "%s\n\nFix: correct or remove the line; the guard keeps running on defaults "
-                "until then.\n" % self.refusal)
+    def send_alert(self, summary, body, marker, label):
+        """Create the durable alert (rows to orch-lead and operator-agent), then the marker."""
+        marker_dir = os.path.dirname(marker)
         os.makedirs(marker_dir, mode=0o700, exist_ok=True)
         fd, body_path = tempfile.mkstemp(prefix="alert-", suffix=".md", dir=self.state_dir)
         with os.fdopen(fd, "w") as f:
@@ -536,9 +615,73 @@ class Guard:
             if ok:
                 fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
                 os.close(fd)
-                self.write("note=alert raised for %s" % digest[:12])
+                self.write("note=alert raised for %s" % label)
         finally:
             os.unlink(body_path)
+
+    def alert_refusal(self):
+        """Raise the durable alert for a refused seat config, once per distinct refusal text."""
+        first = self.refusal.splitlines()[0]
+        digest = hashlib.sha256(self.refusal.encode("utf-8")).hexdigest()
+        marker = os.path.join(self.state_dir, "guard-alerts", digest)
+        if os.path.exists(marker):
+            return
+        parts = first.split(": ", 2)
+        where = "%s: %s" % (parts[0], parts[1]) if len(parts) == 3 else first
+        summary = "context-guard: overrides.yml invalid (%s); running on HACF defaults" % where
+        if not self.apply:
+            self.write("note=would alert: %s" % summary)
+            return
+        body = ("The context guard refused the seat config and is running on HACF's defaults:\n\n"
+                "%s\n\nFix: correct or remove the line; the guard keeps running on defaults "
+                "until then.\n" % self.refusal)
+        self.send_alert(summary, body, marker, digest[:12])
+
+    def track_unknown(self, unknown):
+        """Record the first sight of each unknown seat; alert once per rig per UTC day when one has
+        been unknown past unknown_alert_minutes. `unknown` maps a seat to why it is unknown."""
+        path = os.path.join(self.state_dir, "unknown-since.json")
+        try:
+            with open(path, encoding="utf-8") as f:
+                old = json.load(f)
+        except (OSError, ValueError):
+            old = {}
+        if not isinstance(old, dict):
+            old = {}
+        now = datetime.datetime.now(datetime.timezone.utc)
+        stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+        state = {}
+        for seat, reason in sorted(unknown.items()):
+            prev = old.get(seat)
+            since = prev.get("since") if isinstance(prev, dict) else None
+            if parse_sampled_at(since) is None:
+                since = stamp
+            state[seat] = {"since": since, "reason": short_reason(reason)}
+        fd, tmp = tempfile.mkstemp(prefix="unknown-since-", suffix=".tmp", dir=self.state_dir)
+        with os.fdopen(fd, "w") as f:
+            json.dump(state, f, indent=1, sort_keys=True)
+        os.replace(tmp, path)
+        limit = self.unknown_minutes * 60
+        late = [(seat, rec) for seat, rec in state.items()
+                if now.timestamp() - parse_sampled_at(rec["since"]) > limit]
+        if not late:
+            return
+        day = now.strftime("%Y-%m-%d")
+        marker = os.path.join(self.state_dir, "guard-alerts", "unknown-%s-%s" % (self.rig, day))
+        if os.path.exists(marker):
+            return
+        if not self.apply:
+            self.write("note=would alert unknown %s (%d seat(s) unknown for over %d min)"
+                       % (self.rig, len(late), self.unknown_minutes))
+            return
+        summary = "context-guard: %d seat(s) of %s unknown for over %d min (cannot attribute a context sample)" % (
+            len(late), self.rig, self.unknown_minutes)
+        lines = ["- %s: %s (unknown since %s)" % (seat, rec["reason"], rec["since"]) for seat, rec in late]
+        body = ("The context guard cannot attribute a context sample to these seats, so it does not "
+                "cap them:\n\n%s\n\nCheck each seat's status line collector and `rig ps --nodes "
+                "--full` (resumeToken vs contextUsage.sessionId). One alert per rig per UTC day.\n"
+                % "\n".join(lines))
+        self.send_alert(summary, body, marker, "unknown-%s-%s" % (self.rig, day))
 
     def tick(self):
         if "HACF_CTX_MAX" in os.environ:
@@ -564,6 +707,7 @@ class Guard:
 
     def restart_tick(self, nodes, lead_session):
         candidates = []
+        unknown = {}
         for node in nodes:
             reason = self.why_not(node)
             seat = node.get("canonicalSessionName") or node.get("logicalId")
@@ -572,6 +716,13 @@ class Guard:
             else:
                 self.log(seat if isinstance(seat, str) else None, self.tokens_of(node), "skip", reason,
                          self.cap_of(node))
+                if isinstance(seat, str) and (reason.startswith("unknown") or
+                                              reason.startswith("transcript unknown")):
+                    unknown[seat] = reason
+        try:
+            self.track_unknown(unknown)
+        except Exception as e:  # the alert is best effort; it never decides a restart
+            self.write("note=unknown tracking failed (%s: %s)" % (type(e).__name__, e))
         if not candidates:
             return 0
 

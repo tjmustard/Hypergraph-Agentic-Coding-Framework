@@ -158,7 +158,11 @@ What running the pipeline taught is in `startup/protocol.md`, split two ways:
 - **Per-run grants** ("Per-run grants") hold only when the person gives one for a run: the
   autonomous-run rule, pre-approved spec-required waivers, lead-approved mechanical Replans, and
   the lore copy-aside around `hypergraph_updater.py`. The lead records each one in the run record
-  with the person's words and the row id; nothing in this spec grants one.
+  with the person's words and the row id; nothing in this spec grants one. A grant is one line,
+  `- <the grant> — "<their words>" (row <qitem-id>)`, and a used-up one is marked `SPENT`. The five
+  kinds are the autonomous-run rule, pre-approved waivers, mechanical Replans, the lore copy-aside
+  and a private read. `bin/grant-lint.py` checks each grant against its row; it is a consistency
+  check, not proof that a person answered.
 
 ## The brief
 
@@ -306,7 +310,7 @@ the standing policy; this spec turns nothing on by itself.
 ## Seat config
 
 These files hold the per-seat settings (schema v2): each role's `model`, `effort`, `tools`,
-`skills`, `instructions`, `harness` and context limits, and the top-level `routing`.
+`bash_deny`, `skills`, `instructions`, `harness` and context limits, and the top-level `routing`.
 
 - `seat-config.yml` (`hacf.seat-config/v2`) is HACF's defaults: the model and effort of the seven
   roles (`claude-opus-5-5`, except `execute` on `claude-sonnet-5-5` at `medium` and `scribe` on
@@ -329,19 +333,25 @@ These files hold the per-seat settings (schema v2): each role's `model`, `effort
 |---|---|---|
 | `model`, `effort` | a model name; `low`, `medium`, `high`, `xhigh` or `max` | `seat-config.yml` |
 | `tools` | `{add_deny: [tool], remove_deny: [tool]}` | the role's `tools_deny` in `roles.yml` |
+| `bash_deny` | `{add_deny: [rule], remove_deny: [rule]}`, git Bash rules only: defense in depth only; not a boundary (TJ accepted). Seats commit with `git commit -F <file>`: a command-line message holding ` -n` is denied | the role's `bash_deny` in `roles.yml` |
 | `skills` | `{add: [skill], remove: [skill]}` | `uses.skills` in `agents/hacf/agent.yaml` |
 | `instructions` | `[local/<file>]`, your files under `agents/hacf/local/`, 64 KiB each at most | none |
 | `harness` | a runtime; one other than `claude-code`, `codex` or `pi` is reported, not applied | `agents/hacf/agent.yaml` |
 | `cap_tokens`, `behaviour`, `reset_scope` | the context limits | `caps.yml` |
 
 Precedence is default < preset < override, per role and per key. A later layer replaces a key's
-value and never merges inside it, except `tools` and `skills`: each layer's removes, then its
-adds, edit the default list. `bin/seat-config.py validate` refuses an unknown or reserved key, an
+value and never merges inside it, except `tools`, `bash_deny` and `skills`: each layer's removes,
+then its adds, edit the default list. A `bash_deny` rule is `Bash(git …)`, `Bash(env * git …)` or
+`Bash(/usr/bin/git …)`. `remove_deny` may remove a role's commit or push ban, never a universal ban
+(amend, `--no-verify`, `-n`, `-c core.hooksPath`, force push, rebase, `reset --hard`,
+`push --mirror` or `--all`). A refused `bash_deny` value exits 2. Architect and red-team seats cannot
+commit, even in a scratch repository, unless you remove that role's commit ban on your machine. `bin/seat-config.py validate` refuses an unknown or reserved key, an
 unknown role, a bad value, a missing preset, a wrong schema and a breach of the floor
 (`AskUserQuestion` is always denied and `codebase-memory-mcp` is never denied), one line each
 (`<file>: <key path>: <reason>`). A v1 `seat-config.yml` or `overrides.yml` is still read, with
 v1's keys. `bin/seat-config.py resolve --json` prints every value with its source (`default`,
-`preset:<name>` or `override`; `tools` and `skills` join the layers that changed the list).
+`preset:<name>` or `override`; `tools`, `bash_deny` and `skills` join the layers that changed the
+list).
 
 The context guard takes its caps through `resolve` whenever `seat-config.yml` sits beside the
 `--caps` file; its command line and its decisions are unchanged, and without `seat-config.yml` it

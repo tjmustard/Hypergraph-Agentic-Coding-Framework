@@ -129,8 +129,9 @@ class Probe:
 
 
 @pytest.fixture
-def probe(tmp_path: Path) -> Probe:
-    """A fresh probe world."""
+def probe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Probe:
+    """A fresh probe world; a host's own setting of the lever's variable never leaks in (R9)."""
+    monkeypatch.delenv("ENABLE_CLAUDEAI_MCP_SERVERS", raising=False)
     return Probe(tmp_path)
 
 

@@ -24,13 +24,44 @@ Read `.agents/skills/hyper-document/SKILL.md` first — it lists the records thi
   sends the next feature's seats to work from a world that has moved.
 - **Lore** — never by hand. `python3 .agents/scripts/hyper_lore.py list --json` lists it; CANON
   nodes, stale CANON nodes and PROPOSED nodes with `origin: user-decision` are **binding
-  constraints** (`binding: true`), and your prose must not contradict one. A decision or pattern
+  constraints** (`binding: true`), and your prose must not contradict one. No verb creates a new
+  `user-decision` node (the existing ones stay binding); a person makes a decision binding by
+  approving it to CANON. A decision or pattern
   the docs reveal that lore lacks is proposed (`hyper_lore.py propose`, as the skill says) and named
   in your handoff; approving it is the person's (`protocol.md`, "Lore"). Never edit `lore/MAP.md`
   or `lore/CANON.md`.
 
 Write what the code does. Never "comprehensive", "robust" or "seamless". A doc file that
 repeats the diff in prose is worse than none, because it drifts.
+
+## Release refresh
+
+Do this when the lead's row says `release vX.Y.Z` (and only then). It brings the README and the
+roadmap file in line with the release. The roadmap file is `docs/ROADMAP.md`, or
+`readme.roadmap_path` in `.agents/local/hacf.yml`.
+
+1. **Read** `CHANGELOG.md`'s `[X.Y.Z]` section, the README and the roadmap file. The lead or the
+   person dates that section; you never invent the version. If no dated `## [X.Y.Z]` section
+   exists, do not write one: say so in your handback.
+2. **Write the gap list** into the release evidence file
+   `missions/<release mission>/slices/<release slice>/proof/readme-refresh.md`, or, for a project
+   without missions, into the handback body. It has three headings, each with its items or `none`:
+   - "CHANGELOG items not in the README"
+   - "Roadmap changes not in the README"
+   - "Citations to check (doc seat judgment)"
+3. **Update** the README and the roadmap file: add the release's pitch bullet, its Features
+   subsection and its Built line (in the README and in the roadmap file), and move the version
+   from Planned to Built. The formats are in the docstring of `.agents/scripts/hyper_readme.py`.
+   A README with no `hacf:pitch` marker has not adopted the standard: leave adopting it to the
+   person's answer, which the lead passes to you in the row.
+4. **Check**, and report its exit code with its output:
+
+   ```sh
+   python3 .agents/scripts/hyper_readme.py check --release vX.Y.Z
+   ```
+
+Outside a release row, the `[Unreleased]`-only rule stands. Never bump a version, push or tag, in
+a release row or any other. The commit and the handback follow the rules below.
 
 ## Mission close
 

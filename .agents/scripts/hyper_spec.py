@@ -166,10 +166,10 @@ SLICE_H1_PREFIX = "# MiniPRD: "
 TITLE_PREFIXES = ("# MiniPRD: ", "# SuperPRD: ", "# Project - ", "# ")
 MINI_REQUIREMENTS = "## Mini-requirements"
 PROOF_CONTRACT = "## Proof contract"
-# Rig's content rules (scope-audit.ts and scaffold-placeholder.ts @v0.6.13; unchanged at 0.7.16 per
-# release-0.6.1 slice 9 proof/contract-compare.md (f)): an authored numbered item (`1.` or `1)`)
-# and an authored checkbox item (`- [ ]`, `- [x]`); a fully bracket-wrapped text is a scaffold
-# placeholder, not authored content.
+# What the code checks (the content rules rig applies, per scope-audit.ts and
+# scaffold-placeholder.ts @v0.6.13): an authored numbered item (`1.` or `1)`) and an authored
+# checkbox item (`- [ ]`, `- [x]`); a fully bracket-wrapped text is a scaffold placeholder, not
+# authored content. It pins no OpenRig version.
 NUMBERED_ITEM_RE = re.compile(r"^\s*\d+[.)]\s+(.+)$")
 CHECKBOX_ITEM_RE = re.compile(r"^\s*-\s*\[[ xX]\]\s*(.*)$")
 PLACEHOLDER_RE = re.compile(r"^\[.*\]$")

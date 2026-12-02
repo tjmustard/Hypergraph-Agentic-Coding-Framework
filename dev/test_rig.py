@@ -749,7 +749,13 @@ def execute(plan: Plan, received: list[int]) -> int:
         if plan.approval is not None:
             note(f"full-size test rig approved by queue row {plan.approval}")
         try:
-            shutil.copytree(plan.project, copy, symlinks=True, dirs_exist_ok=True)
+            shutil.copytree(
+                plan.project,
+                copy,
+                symlinks=True,
+                dirs_exist_ok=True,
+                ignore=shutil.ignore_patterns(".venv", "__pycache__"),
+            )
         except (OSError, shutil.Error) as error:
             raise Refused(f"cannot copy {plan.project}: {str(error)[:500]}") from None
         try:

@@ -239,7 +239,7 @@ def test_role_and_section_filters_and_usage(conf: Path) -> None:
     """--role and --section narrow the output; a bad role or section is a usage error (2)."""
     seats = resolved(conf, "--role", "audit", "--section", "seats")
     assert list(seats) == ["audit"]
-    assert list(seats["audit"]) == ["model", "tools", "instructions"]
+    assert list(seats["audit"]) == ["model", "tools", "bash_deny", "instructions"]
     assert tool(conf, "resolve", "--json", "--role", "nobody").returncode == 2
     assert tool(conf, "resolve", "--json", "--section", "x").returncode == 2
     assert tool(conf, "bogus").returncode == 2
@@ -1036,7 +1036,7 @@ def test_the_sections_print_their_own_keys(full: Path) -> None:
         assert proc.returncode == 0, proc.stderr
         return json.loads(proc.stdout)
 
-    seat_keys = ["model", "tools", "skills", "instructions", "harness"]
+    seat_keys = ["model", "tools", "bash_deny", "skills", "instructions", "harness"]
     context = ["cap_tokens", "behaviour", "reset_scope"]
     both = doc()
     assert list(both) == ["seats", "routing"]
@@ -1104,3 +1104,142 @@ def test_no_command_writes_overrides_or_local(full: Path) -> None:
         proc = subprocess.run(argv, capture_output=True, text=True, timeout=60, check=False)
         assert proc.returncode == 0, proc.stdout + proc.stderr
     assert snapshot(full) == before
+
+
+# --- seats.<role>.bash_deny (OPR.99.0.17.7, P118) ----------------------------------------------
+
+RULES = HACF / "bin" / "seat-rules.py"
+BASH = {
+    role: entry.get("bash_deny", [])
+    for role, entry in yaml.safe_load((HACF / "roles.yml").read_text())["roles"].items()
+}
+ADDED = "Bash(git stash*)"
+
+
+def rules_run(directory: Path, role: str) -> subprocess.CompletedProcess:
+    """seat-rules.py for one role against the directory's roles.yml."""
+    return subprocess.run(
+        [sys.executable, "-B", str(RULES), "--roles", str(directory / "roles.yml"), "--role", role],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def test_an_added_git_ban_is_resolved_and_emitted(full: Path) -> None:
+    """add_deny of each git shape is accepted, reported with its source, and emitted last."""
+    added = [ADDED, "Bash(env * git stash*)", "Bash(/usr/bin/git stash*)"]
+    over(full, seat("execute", f"bash_deny: {{add_deny: {json.dumps(added)}}}"))
+    row = resolved(full)["execute"]["bash_deny"]
+    assert row == {"value": {"deny": [*BASH["execute"], *added]}, "source": "default+override"}
+    result = rules_run(full, "execute")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["deny"][-3:] == added
+
+
+@pytest.mark.parametrize(
+    ("role", "rule"),
+    [
+        ("architect", "Bash(git commit*)"),
+        ("red-team", "Bash(git -C * commit*)"),
+        ("execute", "Bash(git push*)"),
+    ],
+)
+def test_a_role_specific_ban_can_be_removed(full: Path, role: str, rule: str) -> None:
+    """remove_deny of a commit or push ban is accepted and reported as the override's."""
+    over(full, seat(role, f"bash_deny: {{remove_deny: ['{rule}']}}"))
+    row = resolved(full)[role]["bash_deny"]
+    assert row["source"] == "default+override"
+    assert row["value"]["deny"] == [r for r in BASH[role] if r != rule]
+    assert rule not in json.loads(rules_run(full, role).stdout)["deny"]
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "Bash(git commit --amend*)",
+        "Bash(git commit -n*)",
+        "Bash(git -C * commit * --no-verify*)",
+        "Bash(git -c core.hooksPath*)",
+        "Bash(/usr/bin/git push --force*)",
+        "Bash(git push * -f*)",
+        "Bash(env * git rebase*)",
+        "Bash(git reset --hard*)",
+        "Bash(git push --mirror*)",
+        "Bash(git --no-optional-locks push --all*)",
+        "Bash(git -C * reset --hard*)",
+        "Bash(git reset * --hard*)",
+        "Bash(env * git reset * --hard*)",
+        "Bash(git push * --mirror*)",
+        "Bash(git push --all*)",
+        "Bash(env * git push * --all*)",
+    ],
+)
+@pytest.mark.parametrize("where", ["override", "preset"])
+def test_a_universal_ban_cannot_be_removed(full: Path, rule: str, where: str) -> None:
+    """remove_deny of a universal ban exits 2, from overrides.yml or a preset."""
+    body = seat("lead", f"bash_deny: {{remove_deny: ['{rule}']}}")
+    if where == "override":
+        over(full, body)
+    else:
+        use_preset(full, body)
+    refusal = f"{rule} is a universal HACF ban; it cannot be removed per machine"
+    for result in (
+        tool(full, "validate"),
+        tool(full, "resolve", "--json"),
+        rules_run(full, "lead"),
+    ):
+        assert result.returncode == 2, result.stderr
+        assert refusal in result.stderr and "seats.lead.bash_deny.remove_deny" in result.stderr
+        assert result.stdout == ""
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "{add_deny: ['Bash(rm *)']}",
+        "{add_deny: [Bash]}",
+        "{add_deny: ['Bash(gitk)']}",
+        "{remove_deny: [AskUserQuestion]}",
+        "{add: ['Bash(git x)']}",
+        "['Bash(git x)']",
+        "{add_deny: ['Bash(git x)'], remove_deny: ['Bash(git x)']}",
+    ],
+)
+def test_anything_but_git_shapes_exits_2(full: Path, value: str) -> None:
+    """A non-git rule, a wrong key or a wrong type exits 2."""
+    over(full, seat("lead", f"bash_deny: {value}"))
+    for result in (tool(full, "validate"), rules_run(full, "lead")):
+        assert result.returncode == 2, result.stderr
+        assert "seats.lead.bash_deny" in result.stderr
+
+
+def test_other_refusals_still_exit_1(full: Path) -> None:
+    """Only a bash_deny refusal raises the exit code."""
+    over(full, seat("lead", "tools: {add_deny: ['Bash(git x)']}"))
+    result = tool(full, "validate")
+    assert result.returncode == 1
+    assert "is a parenthesized rule" in result.stderr
+
+
+def test_a_bad_table_bash_deny_exits_2(full: Path) -> None:
+    """roles.yml itself may hold only git rules in bash_deny."""
+    table = yaml.safe_load((full / "roles.yml").read_text())
+    table["roles"]["lead"]["bash_deny"].append("Bash(rm *)")
+    (full / "roles.yml").write_text(yaml.safe_dump(table))
+    result = tool(full, "validate")
+    assert result.returncode == 2
+    assert "roles.lead.bash_deny: 'Bash(rm *)' is not a git Bash deny" in result.stderr
+
+
+def test_a_table_without_bash_deny_has_no_cell_until_a_layer_adds_one(full: Path) -> None:
+    """An older roles.yml resolves as before; an override's add starts from an empty list."""
+    table = yaml.safe_load((full / "roles.yml").read_text())
+    for entry in table["roles"].values():
+        del entry["bash_deny"]
+    (full / "roles.yml").write_text(yaml.safe_dump(table))
+    assert all("bash_deny" not in row for row in resolved(full).values())
+    over(full, seat("lead", f"bash_deny: {{add_deny: ['{ADDED}']}}"))
+    seats = resolved(full)
+    assert seats["lead"]["bash_deny"]["value"] == {"deny": [ADDED]}
+    assert "bash_deny" not in seats["execute"]

@@ -158,7 +158,6 @@ class MergeEngine:
         """
         approved = {}
         local_by_heading = {s.heading: s.content for s in local_sections}
-        upstream_by_heading = {s.heading: s.content for s in upstream_sections}
 
         # Process each upstream section
         total_sections = len(upstream_sections)

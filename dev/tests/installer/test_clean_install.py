@@ -81,6 +81,8 @@ ALLOWED_FILES = {
     "tests/candidate_outputs/.gitkeep",
     "tests/fixtures/.gitkeep",
     "tests/integration/.gitkeep",
+    # The README kit's create-if-absent roadmap file (readme_scaffold; never in the manifest).
+    "docs/ROADMAP.md",
 }
 # R65 (known issue K1, removed by KI-6): a fresh install used to back up the settings.json it had
 # just written. It no longer does, so Test 1 allows no such file; Tests 2 and 3 still scan

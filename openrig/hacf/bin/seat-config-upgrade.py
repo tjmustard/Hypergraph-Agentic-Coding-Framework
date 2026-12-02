@@ -52,9 +52,10 @@ launch at a durable point, one seat at a time, never by a mass restart.
 Seat config v2 (v0.6.7):
 - An edited roles.yml (R158). Keeping it would hide HACF's new defaults and replacing it would
   re-deny a tool at the next fresh launch, so plan prints only its unified diff, the overrides.yml
-  `seats.<role>.tools` lines that carry the tools_deny difference and every other difference as
-  not expressible, and exits 1; apply refuses before the backup. `--take-hacf roles.yml` takes
-  HACF's file.
+  `seats.<role>.tools` and `seats.<role>.bash_deny` lines that carry the tools_deny and bash_deny
+  differences and every other difference as not expressible (a removed universal ban among them),
+  and exits 1; apply refuses before the backup. `--take-hacf roles.yml` takes HACF's file. A live
+  role without bash_deny takes HEAD's.
 - One resolution dir. The seat rules and the model, key and hidden-default sections read a temp dir
   of the source defaults, presets and agent.yaml, plus read-only copies of the live overrides.yml
   and agents/hacf/local/. `--project-root` and, when a layer sets skills, each seat's `rig skill
@@ -118,6 +119,7 @@ ALWAYS = (
     "bin/seat-config.py",
     "bin/progress-report.py",
     "bin/hacf-host.py",
+    "bin/grant-lint.py",
     "host.example.yml",
 )
 DEFAULTS = ("caps.yml", "seat-config.yml", "roles.yml")  # kept when locally edited (R87)
@@ -133,8 +135,15 @@ REASON = "hacf seat-config v0.6.5"
 MODEL_REASON = "hacf seat-config v0.6.6"
 RUNTIME_REASON = "hacf seat-config v0.6.7"
 NEXT_LAUNCH = "takes effect at the next fresh launch"
-NEW_KEYS = ("tools", "skills", "instructions", "harness")  # hidden-default lines (US-004)
-EDITS = {"tools": ("remove_deny", "add_deny"), "skills": ("remove", "add")}
+# The keys with hidden-default lines (US-004).
+NEW_KEYS = ("tools", "bash_deny", "skills", "instructions", "harness")
+EDITS = {
+    "tools": ("remove_deny", "add_deny"),
+    "bash_deny": ("remove_deny", "add_deny"),
+    "skills": ("remove", "add"),
+}
+# The roles.yml list keys overrides.yml can edit, each with the overrides key and its check.
+CARRIED = {"tools_deny": ("tools", "check_tools"), "bash_deny": ("bash_deny", "check_bash_deny")}
 OPUS = "claude-opus-5-5"
 SANDBOX = "HACF_SEAT_CONFIG_SANDBOX"
 MANIFEST = "added.json"
@@ -383,16 +392,24 @@ def flow(value) -> str:
 
 
 def roles_difference(src: Path, live: Path) -> tuple[dict, list[str]] | None:
-    """({role: tools edit}, [what overrides.yml cannot say]); None when the files parse equal."""
+    """({role: {key: edit}}, [what overrides.yml cannot say]); None when no setting differs.
+
+    A live role without bash_deny takes HEAD's, so its absence is no difference.
+    """
     new = yaml.safe_load((src / "roles.yml").read_text())
     try:
         old = yaml.safe_load((live / "roles.yml").read_text())
     except (UnicodeDecodeError, yaml.YAMLError):
         return {}, ["roles.yml (not readable as YAML)"]
-    if old == new:
-        return None
     theirs = new["roles"]
     mine = old.get("roles") if isinstance(old, dict) else None
+    if isinstance(mine, dict):
+        for role, entry in mine.items():
+            head = theirs.get(role)
+            if isinstance(entry, dict) and isinstance(head, dict) and "bash_deny" in head:
+                entry.setdefault("bash_deny", head["bash_deny"])
+    if old == new:
+        return None
     if not isinstance(mine, dict):
         return {}, ["roles.yml (no roles table)"]
     config = seat_config_module(src)
@@ -412,9 +429,10 @@ def roles_difference(src: Path, live: Path) -> tuple[dict, list[str]] | None:
             if key in a and key in b and a[key] == b[key]:
                 continue
             deny = b.get(key)
-            if key != "tools_deny" or not isinstance(deny, list) or key not in a:
+            if key not in CARRIED or not isinstance(deny, list) or key not in a:
                 rest.append(f"{role}.{key}")
                 continue
+            edit_key, check_name = CARRIED[key]
             carried: dict = {}
             for name, tools in (
                 ("remove_deny", [t for t in a[key] if t not in deny]),
@@ -423,7 +441,7 @@ def roles_difference(src: Path, live: Path) -> tuple[dict, list[str]] | None:
                 for tool in tools:
                     problems = config.Problems()  # the resolver's own floor and rule shapes
                     if isinstance(tool, str) and tool:
-                        config.check_tools("-", "-", {name: [tool]}, problems)
+                        getattr(config, check_name)("-", "-", {name: [tool]}, problems)
                     else:
                         problems.add("-", "-", "not a tool name")
                     if problems.lines:
@@ -431,20 +449,21 @@ def roles_difference(src: Path, live: Path) -> tuple[dict, list[str]] | None:
                     else:
                         carried.setdefault(name, []).append(tool)
             if carried:
-                edits[role] = carried
+                edits.setdefault(role, {})[edit_key] = carried
             elif set(map(str, deny)) == set(a[key]):
                 rest.append(f"{role}.{key} (order or repeats only)")
     return edits, rest
 
 
 def carried_by_overrides(live: Path, edits: dict) -> bool:
-    """Whether the live overrides.yml holds exactly these tools edits, as sets, per role."""
+    """Whether the live overrides.yml holds exactly these list edits, as sets, per role."""
     try:
         seats_ = yaml.safe_load((live / OVERRIDES).read_text())["seats"]
         return bool(edits) and all(
-            {k: set(v) for k, v in seats_[role]["tools"].items() if v}
+            {k: set(v) for k, v in seats_[role][key].items() if v}
             == {k: set(v) for k, v in edit.items()}
-            for role, edit in edits.items()
+            for role, keys in edits.items()
+            for key, edit in keys.items()
         )
     except (OSError, UnicodeDecodeError, yaml.YAMLError, KeyError, TypeError, AttributeError):
         return False
@@ -469,7 +488,7 @@ def refusal_lines(src: Path, live: Path) -> list[str]:
     edits, rest = roles_difference(src, live)  # a refused file never parses equal
     if edits:
         out += ["  the overrides.yml lines that carry it:", "    seats:"]
-        out += [f"      {role}: {flow({'tools': edit})}" for role, edit in edits.items()]
+        out += [f"      {role}: {flow(keys)}" for role, keys in edits.items()]
     if rest:
         out.append(
             "  not expressible in overrides.yml (move them by hand, then use --take-hacf "
@@ -567,18 +586,40 @@ def rig_json(*args: str):
         return None
 
 
-def rollback_rules(record: dict) -> dict:
-    """OPS.md's rollback rule: the allow/deny the record listed under permissions, or empty."""
-    perms = record.get("permissions") if isinstance(record, dict) else None
-    for holder in (
-        perms,
-        (perms or {}).get("desired") if isinstance(perms, dict) else None,
-        ((perms or {}).get("desired") or {}).get("rules") if isinstance(perms, dict) else None,
-    ):
-        if isinstance(holder, dict) and ("allow" in holder or "deny" in holder):
-            allow, deny = holder.get("allow") or [], holder.get("deny") or []
-            return {"allow": list(allow), "deny": list(deny)}
-    return {"allow": [], "deny": []}
+def seat_rules_module(src: Path):
+    """The source's bin/seat-rules.py as a module; no bytecode is written beside it."""
+    spec = importlib.util.spec_from_file_location("seat_rules", src / "bin" / "seat-rules.py")
+    module = importlib.util.module_from_spec(spec)
+    before, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = before
+    return module
+
+
+def rollback_rules(record, rules) -> dict | None:
+    """OPS.md's rollback rule: the allow, ask and deny a seat's status record lists, or None.
+
+    It reads through seat-rules.py's reader (`rules` is that module): the same paths in the same
+    order, and the same subtraction of OpenRig's own launch asks. `allow` is [] when the record is
+    0.7.24's (its claudeAllow holds what OpenRig adds per launch). A planned claude-code account
+    with no claudeDeny holds no recorded rules (P115), so its rollback is empty; any other record
+    with no deny list gives None, and apply refuses on it.
+    """
+    if not isinstance(record, dict):
+        return None
+    try:
+        found = rules.before_from(record, "status record", False)
+    except rules.Refusal:
+        try:
+            found = rules.before_from(record, "status record", True)
+        except rules.Refusal:
+            return None
+        return {"allow": [], "ask": found.ask, "deny": []}
+    adds = ".".join(rules.RECORD_PATHS[0][0])
+    allow = [] if found.source == adds else found.allow
+    return {"allow": list(allow), "ask": found.ask, "deny": found.deny}
 
 
 def node_role(node: dict) -> str | None:
@@ -651,9 +692,17 @@ def seats(rig: str, src: Path, live: Path | None = None) -> list[dict]:
                 continue
             record = rig_json("seat", "status", session, "--json")
             seat["runtime"] = node.get("runtime")
+            if not isinstance(record, dict):  # nothing to merge: never the role's rules alone
+                why = f"rig seat status {session} --json unreadable"
+                seat.update(record=record, rules=None, rules_why=why, rules_merge=True)
+                seat["rollback"] = None
+                out.append(seat)
+                continue
+            before = work / f"status-{len(out)}.json"  # the record, for --merge-from
+            before.write_text(json.dumps(record))
             rules = subprocess.run(
                 [sys.executable, str(src / "bin" / "seat-rules.py"), "--roles",
-                 str(work / "roles.yml"), "--role", role, "--json"],
+                 str(work / "roles.yml"), "--role", role, "--merge-from", str(before), "--json"],
                 capture_output=True, text=True, timeout=60,
             )  # fmt: skip
             refused = [
@@ -662,11 +711,16 @@ def seats(rig: str, src: Path, live: Path | None = None) -> list[dict]:
             if rules.returncode == 2 and refused:  # never the unedited denies in their place
                 why = refused[0].split("seat-config: ", 1)[-1]
                 seat.update(record=record, rules=None, rules_why=why)
+            elif rules.returncode == 2:  # the merge was refused: never the role's rules alone
+                lines = [x for x in rules.stderr.splitlines() if x.startswith("seat-rules.py: ")]
+                head = lines[0] if lines else "seat-rules.py: refused"
+                why = head.split("seat-rules.py: ", 1)[1]
+                seat.update(record=record, rules=None, rules_why=why, rules_merge=True)
             elif rules.returncode != 0:
                 raise Refusal(f"seat-rules.py --role {role}: exit {rules.returncode}")
             else:
                 seat.update(record=record, rules=json.loads(rules.stdout))
-            seat["rollback"] = rollback_rules(record) if isinstance(record, dict) else None
+            seat["rollback"] = rollback_rules(record, seat_rules_module(src))
             out.append(seat)
     return lead_last(out, lambda s: s.get("role") == "lead" or is_lead(s["session"]))
 
@@ -691,7 +745,8 @@ def seat_lines(rig_seats: list[dict], where: str) -> list[str]:
             continue
         lines.append(f"  {name} ({s['role']}):")
         if s["rules"] is None:
-            lines.append(f"    rules: manual (seat-config refused: {s['rules_why']})")
+            by = "" if s.get("rules_merge") else "seat-config refused: "
+            lines.append(f"    rules: manual ({by}{s['rules_why']})")
         else:
             lines.append(f"    rules: {json.dumps(s['rules'], separators=(',', ':'))}")
             rules = f"{where}/seats/{name}.json"
@@ -703,6 +758,9 @@ def seat_lines(rig_seats: list[dict], where: str) -> list[str]:
             lines.append(
                 f"    rollback: rig seat set-permissions {name} --rules "
                 f'{where}/seats/{name}.rollback.json --reason "{REASON} rollback"'
+            )
+            lines.append(
+                f"      rollback rules: {json.dumps(s['rollback'], separators=(',', ':'))}"
             )
     return lines
 
@@ -1241,7 +1299,7 @@ def override_lines(src: Path, live: Path, resolved: dict) -> list[str]:
 
     def show(key: str, value) -> str:
         """A value of a key as printed."""
-        if key == "tools":
+        if key in ("tools", "bash_deny"):
             return f"{len(value)} denies"
         if key in ("skills", "instructions"):
             return bracketed(value)
@@ -1256,9 +1314,12 @@ def override_lines(src: Path, live: Path, resolved: dict) -> list[str]:
             edit, cell = seats_[role][key], resolved["seats"][role].get(key)
             if cell is None:
                 continue
-            value = cell["value"]["deny"] if key == "tools" else cell["value"]
+            denies = key in ("tools", "bash_deny")
+            value = cell["value"]["deny"] if denies else cell["value"]
             if key == "tools":
                 default = roles[role]["tools_deny"]
+            elif key == "bash_deny":
+                default = roles[role].get("bash_deny", [])
             elif key == "skills":
                 default = listed(agent, role, "skills") or []
             elif key == "harness":

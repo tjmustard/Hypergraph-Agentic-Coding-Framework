@@ -7,6 +7,270 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.9] - 2026-12-02
+
+### Added
+- OpenRig 0.7.26 is accepted by the person, with its compat baseline (no watched change against
+  0.7.24; its help gains `scope slice set`, which HACF does not call).
+- `hyper_lore.py review-page [--all-projects] [--out <file>] [--ttl-hours 24]` writes one
+  self-contained offline page of every PROPOSED lore node (and stale CANON nodes) with its effects,
+  records the batch nonce in each project, and exports only the nodes you choose as the
+  `hacf.lore-review/v1` file `apply-review` takes. Nothing is pre-selected and no control sets more
+  than one node. It changes no node. A project on the never-read list is refused.
+- The `lore_review` host.yml key: the rigs `review-page --all-projects` covers, each mapped in
+  `projects`. It is empty unless you list rigs; `hacf-host.py config check` validates it.
+- `hyper_lore.py apply-review <export.json>`, the person's own bulk lore apply for a
+  `hacf.lore-review/v1` export. It is on in this release (`LORE_GATE_V2 = True`): the person
+  approved the gate decision (ADR-0069, CANON). It checks the issued nonce and batch record, expiry,
+  each node's body sha, pending single-node requests and supersede pairs, shows every node that will
+  apply and its effects, and reads the count and the manifest prefix from `/dev/tty`. It writes each
+  project all or nothing; `validate` lists every applied batch and `list --json` shows the batch id.
+  Each applied node's history entry reads `applied by apply-review batch <id> (procedural: a
+  human-run path; it cannot prove a human chose)`. The gate hook refuses `apply-review` to an
+  agent's shell in every permission mode, and the firewall renders two `ask` rules for it (run
+  `hyper_firewall.py render` to add them).
+- The README kit at install and upgrade (the README standard, ADR-0067). A new install, and an
+  upgrade in `full` or `system` mode, create these only when absent: `docs/ROADMAP.md`, seeded
+  from the checkboxes of the README's Roadmap section (done items as free text under a
+  `vUNKNOWN` line to review, open items under Planned), else from the template; the `readme:` key
+  (`roadmap_path: docs/ROADMAP.md`) in `.agents/local/hacf.yml`; and, for a project with a root
+  `pyproject.toml` or `setup.py`, `tests/test_hacf_readme.py`, which fails only when
+  `hyper_readme.py check` exits 1. They are the project's own: the manifest does not record
+  them, and uninstall leaves them. The README is only read, never written or backed up. A
+  `--dry-run` writes nothing. The `/hyper-readme-kit` command and its row in `AGENTS.md` ship
+  with the kit.
+- The readme kit skill, `/hyper-readme-kit`, with a step-by-step walkthrough, and the project
+  owner's icon and banner prompter skills, shipped unchanged. It writes the README and roadmap file
+  from the templates when absent, makes `assets/brand/` and `prompts/`, has the icon prompter write
+  ten square prompts, stops for the person to make and pick the icon, then has the banner prompter
+  write ten 16:9 prompts with that icon attached and stops again. `hyper_media.py` makes the sizes
+  (banners at 1280x720 and 2560x1440) and `hyper_readme.py check` ends the run. The README template
+  now embeds `banner-1280x720.webp`. The kit generates no image and calls no image service.
+- `hyper_media.py icon|banner <master>`, which writes `icon-<px>.webp` (16 to 512) or
+  `banner-<w>x<h>.webp` (640x160, 1280x320, 2560x640) size sets into `assets/brand/` from one
+  master image, center-cropped to each aspect and then resized. `--sizes`, or `readme.media.icon`
+  and `readme.media.banner` in `.agents/local/hacf.yml`, replace a default set. It adds no
+  dependency: it uses Pillow when installed, else the ImageMagick `magick` command, and with
+  neither prints an install hint and exits 3. It keeps existing files unless `--force`, and exits
+  1 on a backend error and 2 on usage. It uses no network and makes no images of its own. The
+  README template now says which size to embed.
+- The References check in `hyper_readme.py check`, in plain mode and under `--release`: when
+  `README.md` or `docs/**/*.md` (not the roadmap file) cites a DOI or a numbered reference `[n]`,
+  the README needs a `## References` heading, and every DOI cited must be listed under it, else
+  exit 1 naming the citing file and line. A DOI also ends before `<` or a backtick, and DOIs
+  compare lower-cased without trailing `. : * _ |` (parentheses are not balanced);
+  `[n]` in a code fence or code span does not count. Nothing is fetched, and whether a method needs
+  a citation is not judged. A README that has not adopted the standard still only warns.
+- `hyper_readme.py check [--release vX.Y.Z] [--json] [--root <dir>]`, one README standard check for
+  a project in any language (stdlib and PyYAML): the pitch block's bullets, the Features
+  subsections, the README's Roadmap Built lines and `docs/ROADMAP.md`'s Built lines (or
+  `readme.roadmap_path` in `.agents/local/hacf.yml`) must be the same entries, oldest first,
+  covering the CHANGELOG's dated versions as single versions or ranges. It exits 0 pass, 1 fail,
+  2 usage and 3 unknown; a README without the `hacf:pitch` marker is not adopted and only warns.
+  Plain mode prints a version source (the highest `v*` tag, else the manifest) that decides nothing.
+  `--release` requires a dated section and the version as the last entry of every list; a release
+  marked `(no user-facing change)` in both Built lists may be left out of the pitch and Features.
+  Nothing runs it automatically yet.
+- A per-release README refresh and a release step in the rig's role guidance. On a row saying
+  `release vX.Y.Z` the doc seat writes a gap list (CHANGELOG items and roadmap changes not in the
+  README, and citations to check), adds the release's pitch bullet, Features subsection and Built
+  lines, and runs `hyper_readme.py check --release`; it never bumps a version, pushes or tags. On
+  the person's word to release, the lead runs the same check: exit 0 goes on to the project's tag
+  and push steps (still on the person's push word), exit 1 refuses the release, exit 3 asks the
+  person (for a README that has not adopted the standard: adopt now or defer) and exit 2 means fix
+  the call. The lead and architect guidance also say that whoever changes the plan updates the
+  roadmap file's Planned section in the same step. These are role instructions; no hook or script
+  enforces them.
+- Per-role git ban lists, `bash_deny` in `roles.yml`, emitted into seat rules, checked, and carried
+  by an upgrade through `overrides.yml` (`seats.<role>.bash_deny`, which cannot remove a ban every
+  role carries): **defense in depth only; not a boundary**. Every role denies amend, rebase,
+  `reset --hard`, force push (with `--mirror` and `--all`) and hook skips; architect and red-team also deny commit and push, and resolve, execute, audit and
+  scribe deny push. Measured under `bypassPermissions` on Claude Code 2.1.332: a `Bash(git commit
+  -n*)` deny blocked `git commit -n` but not `git -C <repo> commit -n`, which the listed
+  `Bash(git -C * commit -n*)` rule blocked. `OPS.md` adds a probe of each spelling and of the
+  never-read file for the host step.
+- `seat-rules.py --never-read [<file>]` turns each line of a per-machine never-read file into
+  `Read(//<path>)` and `Edit(//<path>)` seat denies plus Bash denies that are defense in depth only,
+  with `--role`, `--merge-from` and `--check --merge-from`. Probed on Claude Code 2.1.332: a file
+  line denied a Read (`Read(/<path>)` denied nothing), and the directory, `dir/` and last-segment
+  `*` lines are a control measured under `bypassPermissions` (`Edit` was not probed); every other
+  line kind is rendered and reported as not a
+  control.
+- `seat-rules.py --role <role> --merge-from <before>` keeps every deny a seat's before record holds
+  beside the role's, because `rig seat set-permissions --rules` replaces a seat's recorded rules. It
+  never emits an allow, reports each one it drops, and `--check --merge-from <before> --rules-file
+  <out>` proves the superset. A record whose deny list cannot be read is refused, never read as
+  empty; `--assume-no-recorded-rules` says explicitly that a seat has never had rules. `OPS.md`'s
+  apply recipe uses both, and its rollback names where OpenRig 0.7.24 records the denies. The
+  output is `{"allow", "ask", "deny"}`: a seat's recorded `ask` rules are carried, minus OpenRig's
+  own 30 launch asks (each left out is named on stderr), and the check reports `missing ask`.
+- `seat-rules.py --drop <rule>` removes one before-record deny from a merge, repeatably, and reports
+  it. A floor or role deny cannot be dropped.
+- `openrig/hacf/bin/grant-lint.py <run-record>`, a consistency check: each line under
+  `## Per-run grants` must name a queue row (`row <qitem-id>`) whose recorded answer, or whose
+  closed routing relay's tagged body, holds the line's double-quoted words byte for byte. It
+  cannot prove that a person answered and is not a security boundary. `brief.sh` now copies grants
+  only when it passes, so a run record whose grants lack the row id or double quotes gets
+  `Per-run grants: NOT COPIED`. `protocol.md` documents the line format and a fifth grant kind,
+  "private read", and `seat-config-upgrade.py` carries the new script into a live rig spec.
+- `hyper_lore.py validate --origin-gate [--against <rev>] [--graph <file>]` errors on every
+  `origin: user-decision` node that is new, or whose origin or body sha changed, since `<rev>`
+  (default `HEAD`), and exits 3 when git cannot tell. The lore merge driver names such a node
+  arriving from the other side and merges as before. Both are accident guards, not a security
+  boundary: whoever can commit can skip them.
+- `pre-commit` refuses staged paths under each `git config --get-all hacf.forbiddenPath` prefix, as
+  well as `spec/process/`. A prefix is literal text, never a glob.
+- `pre-commit` runs the origin gate on a staged `lore_hypergraph.yml` when
+  `.agents/scripts/hyper_lore.py` exists. A gate error, or a gate that cannot run, blocks the commit;
+  when git cannot tell, it warns. An unborn branch counts as having no graph, so a new project's first
+  commit cannot carry a `user-decision` node, and a `user-decision` node revived from `REJECTED`,
+  `RETIRED` or `SUPERSEDED` is an error.
+
+### Fixed
+- `pre-commit` no longer lets a staged `spec/process/` file through when its name holds a space, a
+  newline, a quote or a non-ASCII character. It checks added, copied, modified and renamed-to paths;
+  deleting a forbidden file, or renaming it out, passes.
+- The auto-park supervisor's re-check before `rig down` now reads each running seat's
+  `lastActivityAt` again from a fresh `rig ps --nodes --rig <rig> --full --json`, so a seat that
+  woke between the decision and the stop is no longer parked mid-turn. A later time, a missing
+  one, or a failed read aborts the park and logs `abort-park <rig>: <seat> active since decision`
+  (or `unknown`). `supervisor.log` also gets one line per mapped rig per pass,
+  `pass <rig> P1=… P5=… -> <park|restore|hold|skip>`, so a park can be explained afterwards.
+- The advisor experiment's install runs HEAD's `HACF-install.sh`, so an uncommitted version bump in
+  the work tree no longer fails it (R1).
+- The upgrade copy test (dev only, not installed) takes the roles it expects from the copied rig
+  spec's members, so a rig with fewer than seven seats passes (R2).
+- `hacf-host.py pause`, `resume`, `park` and `restore` each write one `manual <verb> <rig> by <who>
+  -> <result>` line to `supervisor.log`; the tick and park readers ignore it (R10).
+- `hacf-host.py status` shows a stopped rig it has no record of as `stopped (no record)`, not
+  `running` (R15).
+- A seat's recorded `ask` rules survive a rule merge and a rollback: `seat-config-upgrade.py` now
+  renders each seat's rules by merging its status record (it printed the role's rules alone, which
+  replaced the seat's extra denies and asks), and its rollback reads a 0.7.24+ record instead of
+  writing empty `allow` and `deny` lists (P137).
+- Every role denies `git reset * --hard*` as well as `git reset --hard*`, so `git reset -q --hard`
+  is refused (P120). A per-clone `hacf.allowTag` is the only one `pre-push` reads, and its closing
+  line about `research/` and `swimlane/` prints only for those refusals (P123). The grant template
+  in the lead's guidance now writes `(row <qitem-id>)`, which `grant-lint.py` accepts. A DOI ends at
+  `?`, at an `&gt;` or `&lt;` entity, and before a zenodo badge's `.svg` (P131).
+
+### Changed
+- The README adopts the README standard: a pitch block, Features per version, a Roadmap split
+  into Built and Planned from the new `docs/ROADMAP.md`, and References. Support and
+  Acknowledgements now sit above the Roadmap.
+- The lore review page copies its export to the clipboard ("Copy chosen decisions"), with "Save
+  file" only when the copy fails. Each node offers an example approval warrant ("Use example",
+  `Approved: <id> <title>`, for approve only), and the export records each warrant as `example`,
+  `typed` or `none` (`warrant_source`, which `apply-review` now requires, checks and keeps in the
+  node's history; a page made before this needs remaking). The new read-only
+  `hyper_lore.py review-check <export.json>` lets an agent check a pasted export and print the
+  `apply-review` line, which the person runs in their own terminal. `/hyper-lore-approve` and
+  `docs/Lore.md` describe that flow.
+- The lore docs for the procedural gate. `/hyper-lore-approve` keeps its single-node flow and gains
+  "Many nodes": the seat runs `review-page`, and the person chooses, exports and runs `apply-review`
+  in their own terminal. `docs/Lore.md` gains "The lore gate is procedural": what the gate stops and
+  what it cannot prove, and every check `apply-review` makes. `AGENTS.md` says `apply-review` is
+  denied to agents in every permission mode.
+- Installed rules follow the project's language. `security.md` and `git-workflow.md` go to every
+  project; a Python project also gets `python.md`, `testing.md` and `package-management.md`, and a
+  Node project gets the new `node.md`, `node-testing.md` and `node-package-management.md`. The
+  language (`python`, `node` or `none`) is recorded in the manifest and kept: `--lang` sets it, and
+  without a record a root `pyproject.toml`, `setup.py` or `package.json` decides. A project without
+  a language manifest is told to pass `--lang` once. An edited rule file (one that differs from the
+  manifest's record, or has none) is kept and reported, never replaced. A full or system upgrade of
+  a Python or Node project backs up and removes the other language's unedited rule files and lists
+  each one; `none` removes nothing. `--files=` takes `node-rules`, `node-testing-rules` and
+  `node-package-rules`, and refuses a rule target whose language is not the recorded one.
+  `/hyper-init` writes `pyproject.toml` only for a Python project.
+  The `AGENTS.md` block tells agents to apply every rule file in `.agents/rules/` instead of naming
+  them, and an IDE rule bridge is installed only for an installed rule; there are no Node bridges yet. An upgrade backs up and removes an unedited
+  bridge whose rule is not installed, never rewrites an edited bridge or `AGENTS.md` block, and
+  reports any that names a rule that is not there.
+- The new-project README template carries the README standard: a banner, the pitch block, badges
+  from `{{REPO_SLUG}}`, the introduction, Features per version, Roadmap Built and Planned,
+  References and License, with a new `ROADMAP.md` template. `/hyper-init` asks for the new values,
+  writes `docs/ROADMAP.md`, creates `assets/brand/` and `prompts/`, and names `/hyper-readme-kit`.
+  A new project's `hyper_readme.py check` reports unknown (exit 3) until `CHANGELOG.md` dates
+  0.1.0; until then its README lists v0.1.0 as Built while the roadmap file lists it as Planned.
+- `pre-push` now peels every pushed branch or tag to a commit and refuses it unless an ordinary
+  local branch (not `research/*` or `swimlane/*`) contains that commit, so a stash commit or a
+  commit only a remote-tracking ref holds no longer pushes. A tag whose name does not match `v*`
+  is refused unless a `git config --get-all hacf.allowTag` glob matches it
+  (`git config --add hacf.allowTag '<glob>'`). It is an accident guard: `--no-verify`,
+  `-c core.hooksPath`, or creating a branch at the commit all defeat it.
+- `hyper_lore.py import --drafts` refuses a draft with `origin: user-decision` and writes nothing,
+  naming every refused draft. This includes an already imported one, so a bare `import --drafts` in a
+  project that holds such drafts now exits 1 as a whole. Existing `user-decision` nodes stay binding;
+  a person makes a new decision binding by approving it to CANON.
+- The context guard attributes a context sample to a seat only by the seat's own `resumeToken`:
+  when a sample is not fresh, it is used only if its session id equals the `resumeToken` and its
+  transcript has not grown. Seats whose sample cannot be attributed are reported unknown and not
+  capped. When a seat's own sample is not known, the guard looks for a sample by that id in
+  OpenRig's context-usage directory and uses it only when it is current and its transcript is
+  unchanged. A seat that stays unknown for more than `unknown_alert_minutes` (an optional key of
+  the caps file, default 60) raises one durable alert per rig per UTC day. The host-wide
+  `job status` test no longer fails when another rig's pytest path contains "token" (test-only).
+- Bulk lore approval is on: review on the page, apply in your own terminal; the gate is procedural
+  (it stops accidents and rule-following agents, not a determined seat). `apply-review` is yours to
+  run; an agent may run the read-only `review-check`.
+
+### Upgrade note
+- The park re-check before `rig down` takes effect only after the operator refreshes the installed
+  supervisor copy (the host install step in `openrig/hacf/OPS.md`).
+
+### Known issues
+- Bulk lore approval is on, and the lore gate is procedural: a record of `apply-review` shows a
+  human-run path and cannot prove that a person chose.
+- The grant lint (`grant-lint.py`) is a consistency check: it cannot prove that a person answered.
+- Seat-rule merging, the never-read file and the git ban lists hold on a seat only after the
+  operator applies the rules and the probe in `openrig/hacf/OPS.md` passes.
+- Bash ban lists are defense in depth only, not a boundary.
+- The context guard reports some seats as unknown until OpenRig's upstream fix.
+- Removing a recorded `ask` rule is not supported by `seat-rules.py --merge-from`, because it would
+  loosen a seat.
+- OpenRig's own launch asks are a pinned copy in `seat-rules.py` (`OPENRIG_LAUNCH_ASK`) with no
+  compat capture, so a change upstream is not detected.
+- `seat-rules.py --check --merge-from` takes no `--role`, so it cannot refuse a `--drop` of a role
+  deny; the path that emits the rules does.
+- A bulk apply that fails in one project cannot be run again from the same export once another
+  project marked it used: a new review page is needed.
+- `apply-review` has no mapping for retire or review: a decision on a node that is not PROPOSED is
+  skipped.
+- Some documents still list only the five single-node gated verbs and not `apply-review`:
+  `docs/Whitepaper.md`, the rig's `startup/protocol.md`, `guidance/audit.md` and
+  `guidance/resolve.md`, `GEMINI.md` and its installed template, and
+  `.agents/schemas/autonomy_prompt.md`.
+- `review-check` accepts a hand-built export whose `warrant_source` is `none` while a warrant is
+  present, and records it as `none`.
+- `dev/scripts/check.sh` does not run `hyper_firewall.py check`, so a drift of the rendered
+  settings is caught only by the compat run.
+- A detected project language `none` is sticky, so its `--lang` notice prints once.
+- `--files=python-rules` on an install recorded before this release is refused until the next full
+  upgrade.
+- The README's `--files` table names the Python rule targets and not the Node ones.
+
+### Residue
+- R1 (dev experiments failed on an uncommitted version bump): fixed
+  (`dev/experiments/advisor/run_arm.py`).
+- R2 (the upgrade copy test assumed seven roles): fixed (`dev/scripts/upgrade_copy_test.py`).
+- R3 (the park re-check and the per-pass log line): fixed (`openrig/hacf/bin/hacf-host.py`).
+- R4 (a live park and restore trial): not a build item; TJ's call.
+- R5 (a seat rooted above the repository gets no lore ticket): fixed for bulk approval
+  (`apply-review` is the person's own command and needs no ticket); deferred (to v0.7.x, loading the
+  hooks for such a seat needs a seat-level hook).
+- R6 (a duplicate Known-issues bullet): fixed (this file, the 0.6.8 section).
+- R7 (a stale comment): fixed (`.agents/scripts/hyper_spec.py`).
+- R8 (an unused variable): fixed (`.agents/scripts/hyper_update_merge_engine.py`).
+- R9 (a test inherited an environment variable): fixed (`dev/tests/telemetry/test_startup_probe.py`).
+- R10 (manual host verbs logged no line): fixed (`openrig/hacf/bin/hacf-host.py`).
+- R11 (an unused function): fixed (`openrig/hacf/bin/hacf-host.py`).
+- R12 (an incomplete `fyi_tags` comment): fixed (`openrig/hacf/host.example.yml`).
+- R13 (OPS.md's wording for the routing destination): fixed (`openrig/hacf/OPS.md`).
+- R14 (the dev test rig copied `.venv`): fixed (`dev/test_rig.py`).
+- R15 (`status` showed a stopped rig with no record as running): fixed
+  (`openrig/hacf/bin/hacf-host.py`).
+- R16 (the lore cleanup pass): not a build item; TJ's call.
+
 ## [0.6.8] - 2026-11-27
 
 ### Added
@@ -122,8 +386,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pass: the 2, 4 and 8 minute retries of a refused restore, or a slow park before a restore, can
   reach it. systemd then stops the pass; the park or restore it cut is marked `restore-failed` and
   one question row is sent.
-- HACF trees older than v0.6.8 take the heavy-job lock directly and can run ahead of the priority
-  queue; only one heavy job still runs at a time.
 - Auto-park is off by default, and its supervisor runs only with a systemd user session (Linux).
 - OpenRig gaps found while building the host layer (no held rig state, no row-arrival hook,
   best-effort snapshots, no per-rig memory figure) are drafted for an upstream report, not filed.

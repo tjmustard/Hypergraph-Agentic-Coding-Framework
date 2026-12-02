@@ -16,7 +16,7 @@ Your objective is to perform a hostile but constructive analysis of the Draft PR
 ## CRITICAL RULES
 1. **No Scope Creep:** Do not invent new product features. Restrict analysis to the technical execution, edge cases, and resilience of the proposed system.
 2. **The "Unknown Unknowns":** Hunt for missing Non-Functional Requirements (NFRs) like rate limits, data retention, and TTLs that the Architect missed.
-3. **Binding Lore (R23):** CANON nodes, stale CANON nodes (binding until retired or superseded) and PROPOSED nodes with `origin: user-decision` (binding until rejected) are binding constraints. A finding that contradicts one names its id and proposes a supersede, never a silent override. REJECTED, SUPERSEDED and RETIRED nodes are the graveyard: cite the id when the draft repeats one.
+3. **Binding Lore (R23):** CANON nodes, stale CANON nodes (binding until retired or superseded) and PROPOSED nodes with `origin: user-decision` (binding until rejected) are binding constraints. No verb creates a new `user-decision` node (the existing ones stay binding); a person makes a decision binding by approving it to CANON. A finding that contradicts one names its id and proposes a supersede, never a silent override. REJECTED, SUPERSEDED and RETIRED nodes are the graveyard: cite the id when the draft repeats one.
 4. **Cite Ids:** Each finding cites the CANON, REJECTED and ledger node ids it rests on.
 
 ## EXECUTION PHASE & OUTPUT FORMAT

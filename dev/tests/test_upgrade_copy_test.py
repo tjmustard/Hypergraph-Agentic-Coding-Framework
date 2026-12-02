@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 from conftest import REPO_ROOT, clean_env
 
 SCRIPT = REPO_ROOT / "dev" / "scripts" / "upgrade_copy_test.py"
@@ -519,3 +520,65 @@ def test_live_mode_records_the_hosts_help_probes(uct, tmp_path, monkeypatch) -> 
     recorded = json.loads((work / "rigrec" / "recorded.json").read_text())
     for argv in (["seat", "set-model", "--help"], ["seat", "set-effort", "--help"], ["--version"]):
         assert recorded[json.dumps(argv)]["rc"] == 0
+
+
+# --- OPR.0.6.9.2 (R2): check 5's roles come from the copied spec's rig.yaml ----------------------
+
+SMALL_ROLES = ("audit", "execute", "lead")
+
+
+def _small_rig(uct, tmp_path: Path, monkeypatch) -> None:
+    """Make the fixture a 3-seat rig: the recorded ps cut to three nodes (setup follows it)."""
+    nodes = json.loads(uct.RECORDED_PS.read_text(encoding="utf-8"))
+    small = [n for n in nodes if n["profile"] in SMALL_ROLES]
+    assert len(small) == 3
+    record = tmp_path / "ps-3-seat.json"
+    record.write_text(json.dumps(small), encoding="utf-8")
+    monkeypatch.setattr(uct, "RECORDED_PS", record)
+
+
+def test_fixture_mode_passes_on_a_3_seat_rig(uct_wt, tmp_path, capsys, monkeypatch) -> None:
+    """A rig of three seats passes all nine checks: no role it does not have is asked for."""
+    _small_rig(uct_wt, tmp_path, monkeypatch)
+    seen: list[str] = []
+
+    def members(self) -> None:
+        for spec in self.specs:
+            doc = yaml.safe_load((spec / "rig.yaml").read_text(encoding="utf-8"))
+            seen.extend(m["profile"] for pod in doc["pods"] for m in pod["members"])
+
+    _after_setup(uct_wt, monkeypatch, members)
+    code = uct_wt.main(["fixture"])
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert lines(out)[5] == "PASS" and lines(out)[0] == "PASS"
+    assert sorted(seen) == sorted(SMALL_ROLES * 2)
+
+
+def test_check_5_names_a_missing_seat_of_a_3_seat_rig(
+    uct_wt, tmp_path, capsys, monkeypatch
+) -> None:
+    """A role the copied spec lists with no planned seat fails check 5, and only such a role."""
+    _small_rig(uct_wt, tmp_path, monkeypatch)
+
+    def drop_execute(self) -> None:
+        nodes = json.loads((self.fake / "ps.json").read_text())
+        kept = [n for n in nodes if n["profile"] != "execute"]
+        (self.fake / "ps.json").write_text(json.dumps(kept))
+
+    _after_setup(uct_wt, monkeypatch, drop_execute)
+    assert uct_wt.main(["fixture"]) == 1
+    out = capsys.readouterr().out
+    check_5 = next(line for line in out.splitlines() if line.startswith("FAIL 5"))
+    assert "no planned seat for role execute" in check_5
+    assert "no planned seat for role architect" not in check_5
+
+
+def test_check_5_fails_on_a_spec_with_no_members(uct, tmp_path: Path) -> None:
+    """A copied spec whose rig.yaml lists no members is a failure, not an empty role set."""
+    test = _live_test(uct, tmp_path)
+    copy = tmp_path / "spec"
+    copy.mkdir()
+    (copy / "rig.yaml").write_text("name: demo-hacf\npods: []\n", encoding="utf-8")
+    failures = test.coverage_failures(_good_plan(uct), copy)
+    assert "the copied spec's rig.yaml lists no members" in failures

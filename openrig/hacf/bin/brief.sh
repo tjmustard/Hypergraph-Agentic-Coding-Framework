@@ -10,6 +10,9 @@
 # <slice> is a slice directory or its SPEC.md, relative to the project root, or NN_Name for
 # the legacy flat layout's spec/compiled/MiniPRD_NN_Name.md. Exit 2 on any refusal, with one
 # line on stderr saying why.
+#
+# Grants are copied only when bin/grant-lint.py (the rig spec's, else the one beside this script)
+# exits 0 on the run record. That is a consistency check; it cannot prove that a person answered.
 set -euo pipefail
 
 die() { echo "brief.sh: $*" >&2; exit 2; }
@@ -61,6 +64,18 @@ recorded() {   # a section's body, or "none recorded" when it is absent or blank
     printf '%s\n' "$body" | sed -e '/./,$!d'
   else
     echo "none recorded"
+  fi
+}
+
+grants() {   # the grants section, only when grant-lint.py exits 0 on the run record
+  local lint="$SPEC_DIR/bin/grant-lint.py" out rc=0
+  # the lead runs a lone copy of this script, so the rig spec's lint comes first
+  [ -f "$lint" ] || lint="$(dirname "${BASH_SOURCE[0]}")/grant-lint.py"
+  out=$(python3 -B "$lint" "$REC" 2>&1) || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    recorded "Per-run grants"
+  else
+    printf 'Per-run grants: NOT COPIED (grant-lint exit %s):\n%s\n' "$rc" "$out"
   fi
 }
 
@@ -119,7 +134,7 @@ cat <<B
 
 4. Per-run grants, copied verbatim from the run record. Follow a grant only as it is worded
    there; nothing else is granted:
-$(recorded "Per-run grants")
+$(grants)
 
    Environment, copied verbatim from the run record:
 $(recorded "Environment")

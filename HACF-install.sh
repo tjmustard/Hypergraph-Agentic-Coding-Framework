@@ -56,6 +56,8 @@ export PYTHONDONTWRITEBYTECODE=1
 #    source: {kind: local, commit} | {kind: remote, url, branch, commit},
 #    ides: [id, ..],                                 the IDE selection (sorted; absent when none
 #                                                    was ever recorded); an upgrade keeps it
+#    language: python|node|none,                     the project's language (--lang, else
+#                                                    detected once); picks the toolchain rules
 #    rig_spec: [{path, commit} | {outside_project: true, commit}, ..]}
 #                                                    rig spec copies made by --rig (absent when
 #                                                    none); the copy is the user's, never refreshed
@@ -76,6 +78,8 @@ Selection:
   --mode=M                   upgrade mode: full | skills | system | ide | repair | dry-run
   --files=a,b                install named files only, skipping existing ones
   --preserve-custom          leave AGENTS.md, CLAUDE.md and GEMINI.md untouched
+  --lang=python|node|none    the project's language, recorded and kept; without it (and no
+                             record) a root pyproject.toml, setup.py or package.json decides
   --dry-run                  print every write, merge and download; write nothing
 
 Consent flags (each one is the consent for its action):
@@ -108,7 +112,7 @@ USAGE
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
-HACF_VERSION="0.6.8"
+HACF_VERSION="0.6.9"
 DEFAULT_REPO_URL="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework.git"
 DEFAULT_BRANCH="main"
 CBM_VERSION="0.12.1"
@@ -172,6 +176,18 @@ V05X_UNINSTALLER_SHAS=(
   "d200470dbcb32844a538aa003060c3c1a995ddfef1660c245d061c1ab95107f4"  # efb81aa..984ca46
 )
 
+# Rule sets (.agents/rules/): every project gets the universal set, plus its language's set.
+# Every shipped rule file is in exactly one of these lists.
+RULES_REL=".agents/rules"
+RULES_UNIVERSAL=("security.md" "git-workflow.md")
+RULES_PYTHON=("python.md" "testing.md" "package-management.md")
+RULES_NODE=("node.md" "node-testing.md" "node-package-management.md")
+# --files= targets that belong to one language; refused unless it is the recorded one.
+declare -A FILE_TARGET_LANGUAGE=(
+  ["python-rules"]="python" ["testing-rules"]="python" ["package-rules"]="python"
+  ["node-rules"]="node" ["node-testing-rules"]="node" ["node-package-rules"]="node"
+)
+
 # Named targets for --files= (repair semantics: an existing file is never overwritten).
 # Format: "src_in_clone|dst_in_project|chmod_x". A dst starting with "hooks/" goes to the git
 # common dir's hooks directory.
@@ -185,6 +201,9 @@ declare -A FILE_TARGETS=(
   ["security-rules"]=".agents/rules/security.md|.agents/rules/security.md|no"
   ["package-rules"]=".agents/rules/package-management.md|.agents/rules/package-management.md|no"
   ["git-workflow-rules"]=".agents/rules/git-workflow.md|.agents/rules/git-workflow.md|no"
+  ["node-rules"]=".agents/rules/node.md|.agents/rules/node.md|no"
+  ["node-testing-rules"]=".agents/rules/node-testing.md|.agents/rules/node-testing.md|no"
+  ["node-package-rules"]=".agents/rules/node-package-management.md|.agents/rules/node-package-management.md|no"
 )
 GIT_HOOKS=("pre-commit" "commit-msg" "pre-push")
 
@@ -197,6 +216,9 @@ PRESERVE_CUSTOM=false
 DRY_RUN=false
 MODE=""
 FILES_TARGET=""
+FLAG_LANG=""           # --lang=python|node|none
+LANG_GIVEN=false
+LANGUAGE=""            # this run's language; "" leaves the manifest's record as it is
 INSTALL_DEPS=false
 CODE_GRAPH=""
 INSTALL_CODE_GRAPH=false
@@ -246,6 +268,7 @@ RIG_ABS=""             # the resolved destination (check_rig_dest)
 RIG_REL=""             # its project-relative POSIX path; empty when outside the project
 RIG_SLUG=""            # the project slug; the copy's rig name is <slug>-hacf
 RIG_JSON="[]"          # this run's manifest rig_spec entry, as a JSON list
+RULE_BRIDGES=""        # "rel<TAB>rule file" lines: the upstream IDE files that point at a rule
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -345,6 +368,7 @@ hx() {
   HACF_NEVER_COPY="$(printf '%s\n' "${NEVER_COPY[@]}")" \
   HACF_ROOT_COPY="$(printf '%s\n' "${ROOT_COPY_FILES[@]}")" \
   HACF_IDE_IDS="$(all_ide_ids)" \
+  HACF_RULE_BRIDGES="$RULE_BRIDGES" \
   python3 - "$@" <<'PY'
 import fnmatch
 import hashlib
@@ -358,6 +382,16 @@ import tempfile
 NEVER = [p for p in os.environ.get("HACF_NEVER_COPY", "").split("\n") if p]
 ROOT_COPY = [p for p in os.environ.get("HACF_ROOT_COPY", "").split("\n") if p]
 MANIFEST = ".agents/hacf-manifest.json"
+RULES_PREFIX = ".agents/rules/"
+BRIDGES = dict(
+    line.split("\t", 1) for line in os.environ.get("HACF_RULE_BRIDGES", "").split("\n") if line
+)
+BRIDGE_DIRS = (".clinerules", ".cursor/rules", ".roo", ".windsurf/rules")
+
+
+def keeps_edits(rel):
+    """True for a rule file or a rule bridge: an edited one is never replaced or removed."""
+    return rel.startswith(RULES_PREFIX) or rel in BRIDGES
 
 
 def sha_file(path):
@@ -465,10 +499,16 @@ def cmd_sync(args):
                     if not dry:
                         append_record(records, {"path": rel, "sha256": new_sha, "owner": owner})
                     continue
+                entry = owned.get(rel) if isinstance(owned, dict) else None
+                if keeps_edits(rel):
+                    # An edited one is never replaced; one with no record counts as edited.
+                    if not isinstance(entry, dict) or current != entry.get("sha256"):
+                        print(f"    ✋  kept (edited): {rel}")
+                        counts["kept"] += 1
+                        continue
                 if mode == "repair":
                     counts["kept"] += 1
                     continue
-                entry = owned.get(rel) if isinstance(owned, dict) else None
                 reference = entry.get("sha256") if isinstance(entry, dict) else new_sha
                 basis = "manifest" if isinstance(entry, dict) else "upstream"
                 if current != reference:
@@ -496,6 +536,75 @@ def cmd_sync(args):
                 append_record(records, {"path": rel, "sha256": new_sha, "owner": owner})
     summary = ", ".join(f"{n} {k}" for k, n in counts.items() if n)
     print(f"    {'[DRY-RUN] ' if dry else ''}{', '.join(rels)}: {summary or 'nothing to copy'}")
+
+
+def cmd_bridges(args):
+    """bridges SRC: print "rel<TAB>rule file" for each upstream IDE file that points at a rule."""
+    src = args[0]
+    pointer = re.compile(r"`\.agents/rules/([A-Za-z0-9._-]+\.md)`")
+    for top in BRIDGE_DIRS:
+        if not os.path.isdir(os.path.join(src, top)):
+            continue
+        for rel in walk(src, top):
+            with open(os.path.join(src, rel), encoding="utf-8", errors="replace") as handle:
+                found = pointer.search(handle.read())
+            if found:
+                print(f"{rel}\t{found.group(1)}")
+
+
+def cmd_pointers(args):
+    """pointers RULE...: report an instruction file or bridge that names a rule not installed.
+
+    RULE is every rule file name HACF ships. Nothing is written: such a file is the person's.
+    """
+    missing = [name for name in args if not os.path.isfile(RULES_PREFIX + name)]
+    for rel in ["AGENTS.md", "CLAUDE.md", "GEMINI.md", *BRIDGES]:
+        if not os.path.isfile(rel):
+            continue
+        with open(rel, encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+        for name in missing:
+            if f"{RULES_PREFIX}{name}" in text or (
+                ".agents/rules" in text and f"`{name}`" in text
+            ):
+                print(f"{rel}: names the rule {name}, which is not installed; left unchanged.")
+
+
+def cmd_prune(args):
+    """prune DRY BACKUP WHY REMOVED REL...: remove HACF files that are still unedited.
+
+    WHY is printed in each line; REMOVED collects the paths removed (or, dry, to be removed).
+
+    Unedited means the file's sha equals the manifest's recorded sha. Each is copied under
+    BACKUP before it is removed; an edited or unrecorded one is kept. The manifest entry goes
+    with the file (cmd_manifest records only files that exist).
+    """
+    dry, backup, why, removed = args[0] == "1", args[1], args[2], args[3]
+    owned = old_manifest().get("files") or {}
+    root = os.path.realpath(".")
+    for rel in args[4:]:
+        if not os.path.lexists(rel):
+            continue
+        if os.path.islink(rel) or not os.path.isfile(rel):
+            print(f"    ⚠️   left (not a regular file): {rel}")
+            continue
+        if os.path.realpath(rel) != os.path.join(root, rel):
+            print(f"    ⚠️   left (reached through a symlink): {rel}")
+            continue
+        entry = owned.get(rel) if isinstance(owned, dict) else None
+        if not isinstance(entry, dict) or sha_file(rel) != entry.get("sha256"):
+            print(f"    ✋  kept (edited): {rel}")
+            continue
+        with open(removed, "a", encoding="utf-8") as handle:
+            handle.write(rel + "\n")
+        if dry:
+            print(f"    [DRY-RUN] would remove ({why}, unedited): {rel}")
+            continue
+        target = os.path.join(backup, rel)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.copy2(rel, target)
+        os.unlink(rel)
+        print(f"    🗑️   removed ({why}, unedited; backup {target}): {rel}")
 
 
 BARE_CBM_ENTRY = {"type": "stdio", "command": "codebase-memory-mcp", "args": []}
@@ -596,11 +705,56 @@ def _unique(pairs):
     return seen
 
 
+def add_readme_key(path, dry, key, value):
+    """Append `readme: {key: value}` when the file has no `readme` key; keep every earlier byte."""
+    import yaml
+
+    try:
+        try:
+            with open(path, encoding="utf-8", newline="") as handle:
+                text = handle.read()
+        except FileNotFoundError:
+            text = ""
+        data = yaml.safe_load(text)
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        print(f"    ❌  {path}: cannot be read as YAML ({type(exc).__name__}); left unchanged")
+        return 3
+    data = {} if data is None else data
+    if not isinstance(data, dict):
+        print(f"    ❌  {path}: not a YAML mapping; left unchanged")
+        return 3
+    if "readme" in data:
+        print(f"    ✓  {path}: readme already set")
+        return 0
+    eol = "\r\n" if "\r\n" in text else "\n"
+    gap = eol if text and not text.endswith(("\n", "\r")) else ""
+    new = f"{text}{gap}readme:{eol}  {key}: {value}{eol}"
+    try:
+        check = yaml.safe_load(new)
+    except yaml.YAMLError:
+        check = None
+    if check != {**data, "readme": {key: value}}:
+        print(f"    ❌  {path}: could not add readme without touching other keys; left unchanged")
+        return 3
+    if dry:
+        print(f"    [DRY-RUN] would set readme.{key}={value} in {path}")
+        return 0
+    atomic_write(path, new.encode())
+    print(f"    ✅  {path}: readme {key}={value}")
+    return 0
+
+
 def cmd_localcfg(args):
-    """localcfg FILE DRY KEY=VALUE[!] ...: set code_graph keys; `!` = given by flag (overwrite)."""
+    """localcfg FILE DRY KEY=VALUE[!] ...: set code_graph keys; `!` = given by flag (overwrite).
+
+    `readme.KEY=VALUE` instead adds the readme key, only when the file has none.
+    """
     import yaml
 
     path, dry = args[0], args[1] == "1"
+    if args[2].startswith("readme."):
+        key, _, value = args[2][len("readme."):].partition("=")
+        return add_readme_key(path, dry, key, value)
     wanted = []
     for item in args[2:]:
         force = item.endswith("!")
@@ -708,7 +862,11 @@ def relative_inside(rel):
 
 def cmd_manifest(args):
     """manifest VERSION COMMIT RECORDS OWNED MCP HOOKS TEMPLATES_DIR SOURCE_JSON IDES RIG_JSON
-    INSTALLER_SHA.
+    INSTALLER_SHA MCP_ENTRY LANGUAGE.
+
+    LANGUAGE is this run's language (`language`); blank carries the old manifest's forward.
+    A rule file or bridge that still exists keeps its old record even when edited since, so it stays
+    recognisably edited (and counts as unedited again if the person restores it).
 
     INSTALLER_SHA is the sha256 of the saved installer copy (C2); `installer_sha256` when set.
     MCP_ENTRY is "skipped" under --no-mcp-entry or its record (`mcp_entry: skipped`), else "".
@@ -725,7 +883,7 @@ def cmd_manifest(args):
     list is empty. The copies are the user's: nothing here refreshes or checks their content.
     """
     (version, commit, records, owned_path, mcp_path, hooks_path, templates, source_json, ides,
-     rig_json, installer_sha, mcp_entry) = args
+     rig_json, installer_sha, mcp_entry, language) = args
     source = json.loads(source_json)
     sys.path.insert(0, os.path.abspath(".agents/scripts"))
     import _runtime
@@ -734,7 +892,11 @@ def cmd_manifest(args):
     old = old_manifest()
     files = {}
     for rel, entry in (old.get("files") or {}).items():
-        if isinstance(entry, dict) and os.path.isfile(rel) and sha_file(rel) == entry.get("sha256"):
+        if not isinstance(entry, dict) or not os.path.isfile(rel):
+            continue
+        if sha_file(rel) == entry.get("sha256") or (
+            keeps_edits(rel) and isinstance(entry.get("sha256"), str)
+        ):
             files[rel] = {"sha256": entry["sha256"], "owner": entry.get("owner", "hacf")}
 
     def lines(path):
@@ -831,6 +993,9 @@ def cmd_manifest(args):
             manifest["ides"] = selected
     elif isinstance(old.get("ides"), list) and old["ides"]:
         manifest["ides"] = old["ides"]
+    language = language or old.get("language")
+    if language in ("python", "node", "none"):
+        manifest["language"] = language
     rig_spec = [
         entry
         for entry in recorded_rig_specs(old)
@@ -933,8 +1098,115 @@ def cmd_rigdest(args):
     return 0
 
 
+README_TEST = '''"""The HACF README check; the HACF installer wrote this file once, and it is yours to edit."""
+
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_hacf_readme() -> None:
+    """Fail only when the README check exits 1 (the README, roadmap and CHANGELOG disagree)."""
+    proc = subprocess.run(
+        ["python3", ".agents/scripts/hyper_readme.py", "check"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode != 1, proc.stdout + proc.stderr
+'''
+
+
+def roadmap_seed(src):
+    """Return (bytes, note) for a new roadmap file: the README Roadmap's checkboxes, else the
+    template. The README is only read."""
+    sys.path.insert(0, os.path.join(src, ".agents", "scripts"))
+    sys.dont_write_bytecode = True
+    import hyper_readme
+
+    text = ""
+    if os.path.isfile("README.md"):
+        try:
+            with open("README.md", encoding="utf-8-sig", errors="replace") as handle:
+                text = handle.read()
+        except OSError as exc:
+            print(f"    ⚠️   README.md cannot be read ({type(exc).__name__}); using the template")
+    # The checker's own reading: code fences and HTML comments are not part of the README.
+    lines = hyper_readme.visible_lines(text)[0]
+    start = next(
+        (
+            number
+            for number, level, title in hyper_readme._headings(lines)
+            if level == 2 and re.search(r"\bRoadmap$", title)
+        ),
+        None,
+    )
+    built, planned = [], []
+    for _, line in [] if start is None else hyper_readme._body(lines, start, 2):
+        item = re.fullmatch(r"\s*[-*+] \[([ xX])\]\s+(\S.*)", line)
+        if item:
+            (planned if item.group(1) == " " else built).append(item.group(2))
+    if not built and not planned:
+        template = os.path.join(src, ".agents", "schemas", "project-templates", "ROADMAP.md")
+        with open(template, "rb") as handle:
+            return handle.read(), "from template"
+    out = ["# Roadmap", "", "## Built", ""]
+    if built:
+        # Done items carry no version, so they are free text under one line to be reviewed.
+        out += ["- vUNKNOWN: existing roadmap (review)", *(f"  - {item}" for item in built), ""]
+    out += ["## Planned"]
+    if planned:
+        out += ["", *(f"- [ ] {item}" for item in planned)]
+    return ("\n".join(out) + "\n").encode(), "seeded from README Roadmap"
+
+
+def create_if_absent(rel, make, dry):
+    """Create the project's file `rel` from make() -> (bytes, note) unless anything is there."""
+    parent = os.path.dirname(rel)
+    if os.path.lexists(rel):
+        print(f"    ✓  kept {rel}")
+        return True
+    if os.path.islink(parent) or (os.path.lexists(parent) and not os.path.isdir(parent)):
+        print(f"    ⚠️   {rel}: {parent} is not a real directory; not written")
+        return False
+    try:
+        data, note = make()
+        suffix = f" ({note})" if note else ""
+        if dry:
+            print(f"    [DRY-RUN] would create {rel}{suffix}")
+            return True
+        os.makedirs(parent, exist_ok=True)
+        with open(rel, "xb") as handle:  # exclusive: never overwrites
+            handle.write(data)
+    except OSError as exc:
+        print(f"    ❌  {rel}: not written ({exc})")
+        return False
+    print(f"    ✅  created {rel}{suffix}")
+    return True
+
+
+def cmd_readmefiles(args):
+    """readmefiles SRC DRY: docs/ROADMAP.md and, for a Python project, the README test module.
+
+    Both are the project's own: nothing is recorded, so no upgrade or uninstall touches them.
+    """
+    src, dry = args[0], args[1] == "1"
+    ok = create_if_absent("docs/ROADMAP.md", lambda: roadmap_seed(src), dry)
+    if os.path.isfile("pyproject.toml") or os.path.isfile("setup.py"):
+        ok &= create_if_absent(
+            "tests/test_hacf_readme.py", lambda: (README_TEST.encode(), ""), dry
+        )
+    return 0 if ok else 3
+
+
 COMMANDS = {
     "sync": cmd_sync,
+    "prune": cmd_prune,
+    "bridges": cmd_bridges,
+    "pointers": cmd_pointers,
+    "readmefiles": cmd_readmefiles,
     "mcp": cmd_mcp,
     "localcfg": cmd_localcfg,
     "yamlget": cmd_yamlget,
@@ -958,6 +1230,9 @@ parse_args() {
       --preserve-custom)       PRESERVE_CUSTOM=true ;;
       --mode=*)                MODE="${1#--mode=}" ;;
       --files=*)               FILES_TARGET="${1#--files=}" ;;
+      --lang=*)                LANG_GIVEN=true; FLAG_LANG="${1#--lang=}" ;;
+      --lang)                  [ $# -ge 2 ] || usage_error "--lang needs a value. Nothing was written."
+                               LANG_GIVEN=true; FLAG_LANG="$2"; shift ;;
       --install-deps)          INSTALL_DEPS=true ;;
       --code-graph=*)          CODE_GRAPH="${1#--code-graph=}" ;;
       --install-code-graph)    INSTALL_CODE_GRAPH=true ;;
@@ -989,6 +1264,13 @@ parse_args() {
   if [ "$MODE" = "dry-run" ]; then DRY_RUN=true; fi
   if $RIG_REQUESTED && [ -n "$FILES_TARGET" ]; then
     usage_error "--rig cannot be combined with --files=. Nothing was written."
+  fi
+  if $LANG_GIVEN; then
+    case "$FLAG_LANG" in
+      python|node|none) ;;
+      *) usage_error "--lang must be python, node or none, not '$FLAG_LANG'. Nothing was written." ;;
+    esac
+    [ -z "$FILES_TARGET" ] || usage_error "--lang cannot be combined with --files=. Nothing was written."
   fi
   if $RIG_REQUESTED && [[ " skills system ide " == *" $MODE "* ]]; then
     usage_error "--rig cannot be combined with --mode=$MODE. Nothing was written."
@@ -1527,6 +1809,60 @@ select_ides() {
   echo ""
 }
 
+recorded_language() {
+  local value
+  value=$(hx jsonget "$MANIFEST_REL" language </dev/null || true)
+  case "$value" in python|node|none) echo "$value" ;; esac
+}
+
+# select_language: --lang, else the manifest's record, else detection from the root manifests
+# (which never guesses between two). Modes that copy no rules only pass --lang on.
+select_language() {
+  [ -z "$FILES_TARGET" ] || return 0
+  case "$MODE" in
+    install|full|repair|system) ;;
+    *) LANGUAGE="$FLAG_LANG"; return 0 ;;
+  esac
+  local how notice="" py=false node=false
+  if $LANG_GIVEN; then
+    LANGUAGE="$FLAG_LANG"; how="--lang"
+  else
+    LANGUAGE="$(recorded_language)"; how="recorded"
+  fi
+  if [ -z "$LANGUAGE" ]; then
+    how="detected"
+    if [ -f pyproject.toml ] || [ -f setup.py ]; then py=true; fi
+    if [ -f package.json ]; then node=true; fi
+    if $py && $node; then
+      LANGUAGE="none"
+      notice="both pyproject.toml and package.json found; rerun with --lang python|node"
+    elif $py; then LANGUAGE="python"
+    elif $node; then LANGUAGE="node"
+    else
+      LANGUAGE="none"
+      notice="no language manifest found; rerun with --lang"
+    fi
+  fi
+  echo "🗣️   language: $LANGUAGE ($how)"
+  if [ -n "$notice" ]; then
+    echo "    notice: $notice"
+    report "notice: $notice"
+  fi
+  echo ""
+}
+
+# check_file_targets: a language rule target needs that language recorded (before any write).
+check_file_targets() {
+  [ -n "$FILES_TARGET" ] || return 0
+  local name want have
+  have="$(recorded_language)"
+  for name in ${FILES_TARGET//,/ }; do
+    want="${FILE_TARGET_LANGUAGE[$name]:-}"
+    [ -z "$want" ] || [ "$want" = "$have" ] \
+      || die "refused: $name is a $want rule; this project's language is ${have:-not recorded}. Nothing was written."
+  done
+}
+
 select_code_graph() {
   local existing=""
   if [ -f .agents/local/hacf.yml ]; then
@@ -1754,6 +2090,79 @@ sync_paths() {
     ".agents/.backup/$BACKUP_TS" "$TMP_DIR/files.jsonl" "$owner" "$@" </dev/null
 }
 
+# install_rules: the universal set plus the language's set. On a full or system upgrade of a
+# python or node project, the other language's unedited rule files are backed up and removed;
+# `none` removes nothing, and repair only adds what is missing.
+install_rules() {
+  local name rels=() others=()
+  for name in "${RULES_UNIVERSAL[@]}"; do rels+=("$RULES_REL/$name"); done
+  case "$LANGUAGE" in
+    python) for name in "${RULES_PYTHON[@]}"; do rels+=("$RULES_REL/$name"); done
+            for name in "${RULES_NODE[@]}"; do others+=("$RULES_REL/$name"); done ;;
+    node)   for name in "${RULES_NODE[@]}"; do rels+=("$RULES_REL/$name"); done
+            for name in "${RULES_PYTHON[@]}"; do others+=("$RULES_REL/$name"); done ;;
+  esac
+  sync_paths hacf "${rels[@]}"
+  if $UPGRADE_MODE && [ "$MODE" != "repair" ] && [ ${#others[@]} -gt 0 ]; then
+    hx prune "$($DRY_RUN && echo 1 || echo 0)" ".agents/.backup/$BACKUP_TS" "other language" \
+      "$TMP_DIR/removed.txt" "${others[@]}" </dev/null
+  fi
+}
+
+# rule_installed <name>: the rule file is in the project (in a dry run: would be afterwards).
+rule_installed() {
+  local name="$1" rel="$RULES_REL/$1"
+  if $DRY_RUN; then
+    if [ -f "$TMP_DIR/removed.txt" ] && grep -qxF -- "$rel" "$TMP_DIR/removed.txt"; then return 1; fi
+    case "$MODE:$LANGUAGE" in
+      ide:*|skills:*) ;;
+      *) in_list "$name" "${RULES_UNIVERSAL[@]}" && return 0
+         [ "$LANGUAGE" = python ] && in_list "$name" "${RULES_PYTHON[@]}" && return 0
+         [ "$LANGUAGE" = node ] && in_list "$name" "${RULES_NODE[@]}" && return 0 ;;
+    esac
+  fi
+  [ -f "$rel" ]
+}
+
+# reconcile_bridges: an IDE bridge goes in only for an installed rule. The upstream copy of any
+# other is dropped from the temp checkout, and the project's unedited one is backed up and
+# removed (repair removes nothing).
+reconcile_bridges() {
+  local rel rule stale=()
+  while IFS=$'\t' read -r rel rule; do
+    [ -n "$rel" ] || continue
+    rule_installed "$rule" && continue
+    rm -f -- "${SRC:?}/$rel"
+    [ -e "$rel" ] && stale+=("$rel")
+  done <<<"$RULE_BRIDGES"
+  if $UPGRADE_MODE && [ "$MODE" != "repair" ] && [ ${#stale[@]} -gt 0 ]; then
+    hx prune "$($DRY_RUN && echo 1 || echo 0)" ".agents/.backup/$BACKUP_TS" "rule not installed" \
+      "$TMP_DIR/removed.txt" "${stale[@]}" </dev/null
+  fi
+}
+
+report_stale_pointers() {
+  $DRY_RUN && return 0
+  local line
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    echo "    ⚠️   $line"
+    report "$line"
+  done < <(hx pointers "${RULES_UNIVERSAL[@]}" "${RULES_PYTHON[@]}" "${RULES_NODE[@]}" </dev/null)
+}
+
+# system mode copies no instruction files, so when it removed rules it still drops their bridges
+# and refreshes an unedited AGENTS.md block.
+refresh_pointers() {
+  [ -s "$TMP_DIR/removed.txt" ] || return 0
+  echo "🔗  Pointers to the removed rules:"
+  reconcile_bridges
+  if [ -f AGENTS.md ] && [ -n "$(hx jsonget "$MANIFEST_REL" blocks AGENTS.md hacf </dev/null || true)" ]; then
+    apply_instruction_file AGENTS.md
+  fi
+  echo ""
+}
+
 install_system_dirs() {
   echo "⚙️   System files (.agents/ — excluding skills), manifest-aware:"
   local had_config=() f
@@ -1762,7 +2171,9 @@ install_system_dirs() {
     [ -f ".agents/config/$(basename "$f")" ] && had_config+=("$(basename "$f")")
   done
   local subdirs=() d
-  for d in "${AGENT_SYSTEM_SUBDIRS[@]}"; do subdirs+=(".agents/$d"); done
+  for d in "${AGENT_SYSTEM_SUBDIRS[@]}"; do
+    [ ".agents/$d" = "$RULES_REL" ] || subdirs+=(".agents/$d")   # install_rules, by language
+  done
   # R64: every root copy file, HACF-uninstall.sh included, so a project has its own uninstaller
   # (recorded in the manifest, refreshed by an upgrade). A saved v0.5.x copy is FLOW 15's.
   local roots=() r
@@ -1775,6 +2186,7 @@ install_system_dirs() {
     roots+=("$r")
   done
   sync_paths hacf "${subdirs[@]}" "${roots[@]}"
+  install_rules
   if $UPGRADE_MODE && ! $DRY_RUN; then
     local added=()
     for f in "$SRC"/.agents/config/*; do
@@ -1817,6 +2229,7 @@ install_skill_bridges() {
 
 install_ide_dirs() {
   local def id dirs=()
+  reconcile_bridges
   for def in "${IDE_DEFS[@]}"; do
     id=$(ide_id "$def")
     contains_id "$id" $SELECTED_IDE_IDS || continue
@@ -1859,9 +2272,28 @@ run_scaffold() {
   echo ""
 }
 
+readme_scaffold() {
+  # The README kit's own project files, each created only when absent (bootstrap and the full
+  # and system upgrades). Unlike the sync, nothing here is recorded in the manifest, and the
+  # README is only read.
+  echo "📘  README kit (created only when absent; the files are yours):"
+  if [ ! -f "$SRC/.agents/scripts/hyper_readme.py" ]; then
+    echo "    ⏭️   this upstream ships no hyper_readme.py — skipping."
+    echo ""
+    return 0
+  fi
+  local dry
+  dry=$($DRY_RUN && echo 1 || echo 0)
+  hx readmefiles "$SRC" "$dry" </dev/null || \
+    report "README kit: a file was not written (see above)."
+  hx localcfg .agents/local/hacf.yml "$dry" "readme.roadmap_path=docs/ROADMAP.md" </dev/null || \
+    report ".agents/local/hacf.yml: readme was not written (see above)."
+  echo ""
+}
+
 install_instruction_files() {
   # FLOW 8: AGENTS.md, CLAUDE.md and GEMINI.md through the hyper_blocks block engine (R9, R26).
-  local def id file files=() rc out blocks="$SRC/.agents/install-templates"
+  local def id file files=()
   for def in "${IDE_DEFS[@]}"; do
     id=$(ide_id "$def")
     contains_id "$id" $SELECTED_IDE_IDS || continue
@@ -1875,39 +2307,43 @@ install_instruction_files() {
   [ ${#files[@]} -gt 0 ] || return 0
   echo "📄  Instruction files (only the HACF managed block changes):"
   for file in "${files[@]}"; do
-    if $PRESERVE_CUSTOM; then
-      echo "    ⏭️   $file skipped (--preserve-custom)."
-      continue
-    fi
-    if [ ! -f "$blocks/$file" ]; then
-      echo "    ⚠️   upstream has no .agents/install-templates/$file — $file skipped."
-      continue
-    fi
-    if $DRY_RUN; then
-      echo "    [DRY-RUN] would apply the HACF block decision to $file"
-      continue
-    fi
-    local yes=() manifest_sha=""
-    $INTERACTIVE || yes=(--yes)
-    manifest_sha=$(hx jsonget "$MANIFEST_REL" blocks "$file" hacf </dev/null || true)
-    rc=0
-    if [ -n "$manifest_sha" ] && grep -q '^<!-- BEGIN HACF MANAGED BLOCK: hacf -->' "$file" 2>/dev/null; then
-      out=$(python3 .agents/scripts/hyper_blocks.py upsert "$file" --id hacf \
-              --body-file "$blocks/$file" --manifest-sha "$manifest_sha" "${yes[@]+"${yes[@]}"}" </dev/null 2>&1) || rc=$?
-    else
-      out=$(python3 .agents/scripts/hyper_blocks.py instruction "$file" \
-              --block-file "$blocks/$file" "${yes[@]+"${yes[@]}"}" </dev/null 2>&1) || rc=$?
-    fi
-    echo "$out" | sed 's/^/    /'
-    if [ "$rc" -ne 0 ]; then
-      report "$file: left unchanged (hyper_blocks exit $rc: duplicate, nested or unbalanced markers, or a concurrent change)."
-    elif grep -q '^sidecar:' <<<"$out"; then
-      report "$file: customized, so it was left unchanged; merge $(basename "$file" .md).hacf-v0.6.0.md into it, then delete that file."
-    elif grep -q '^left:' <<<"$out"; then
-      report "$file: your edits to the HACF block were kept; compare it with .agents/install-templates/$file."
-    fi
+    apply_instruction_file "$file"
   done
   echo ""
+}
+
+# apply_instruction_file <file>: the HACF block decision for one root file.
+apply_instruction_file() {
+  local file="$1" rc=0 out blocks="$SRC/.agents/install-templates" yes=() manifest_sha=""
+  if $PRESERVE_CUSTOM; then
+    echo "    ⏭️   $file skipped (--preserve-custom)."
+    return 0
+  fi
+  if [ ! -f "$blocks/$file" ]; then
+    echo "    ⚠️   upstream has no .agents/install-templates/$file — $file skipped."
+    return 0
+  fi
+  if $DRY_RUN; then
+    echo "    [DRY-RUN] would apply the HACF block decision to $file"
+    return 0
+  fi
+  $INTERACTIVE || yes=(--yes)
+  manifest_sha=$(hx jsonget "$MANIFEST_REL" blocks "$file" hacf </dev/null || true)
+  if [ -n "$manifest_sha" ] && grep -q '^<!-- BEGIN HACF MANAGED BLOCK: hacf -->' "$file" 2>/dev/null; then
+    out=$(python3 .agents/scripts/hyper_blocks.py upsert "$file" --id hacf \
+            --body-file "$blocks/$file" --manifest-sha "$manifest_sha" "${yes[@]+"${yes[@]}"}" </dev/null 2>&1) || rc=$?
+  else
+    out=$(python3 .agents/scripts/hyper_blocks.py instruction "$file" \
+            --block-file "$blocks/$file" "${yes[@]+"${yes[@]}"}" </dev/null 2>&1) || rc=$?
+  fi
+  echo "$out" | sed 's/^/    /'
+  if [ "$rc" -ne 0 ]; then
+    report "$file: left unchanged (hyper_blocks exit $rc: duplicate, nested or unbalanced markers, or a concurrent change)."
+  elif grep -q '^sidecar:' <<<"$out"; then
+    report "$file: customized, so it was left unchanged; merge $(basename "$file" .md).hacf-v0.6.0.md into it, then delete that file."
+  elif grep -q '^left:' <<<"$out"; then
+    report "$file: your edits to the HACF block were kept; compare it with .agents/install-templates/$file."
+  fi
 }
 
 # KI-6: sha256 of each .claude/settings.json this run wrote (computed from the bytes just
@@ -2243,7 +2679,7 @@ write_manifest() {
   save_installer
   hx manifest "$INSTALL_VERSION" "$UPSTREAM_SHA" "$TMP_DIR/files.jsonl" "$TMP_DIR/owned.jsonl" \
     "$TMP_DIR/mcp.jsonl" "$TMP_DIR/hooks.jsonl" "$SRC/.agents/install-templates" "$source_json" \
-    "$SELECTED_IDE_IDS" "$RIG_JSON" "$SAVED_INSTALLER_SHA" "$(mcp_entry_record)" </dev/null
+    "$SELECTED_IDE_IDS" "$RIG_JSON" "$SAVED_INSTALLER_SHA" "$(mcp_entry_record)" "$LANGUAGE" </dev/null
   # Task 8: the per-machine source file, ignored through .agents/state/ (managed .gitignore
   # block and the scaffold's .agents/state/.gitignore). A remote install removes a stale one.
   if [ "$SOURCE_KIND" = "local" ]; then
@@ -2375,6 +2811,8 @@ main() {
   preflight                    # FLOW 1
   require_git_root
   detect_mode                   # FLOW 2
+  check_file_targets
+  select_language
   select_ides
   select_code_graph
 
@@ -2382,6 +2820,7 @@ main() {
   trap cleanup EXIT
   clone_upstream                # FLOW 3
   check_payload_links           # F18: before any write, both kinds
+  RULE_BRIDGES=$(hx bridges "$SRC" </dev/null)
   decide_rig_copy               # R5: --rig, or one local question
   check_rig_dest                # R3: every --rig refusal, before any project write
   BACKUP_TS="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -2395,6 +2834,7 @@ main() {
         install_system_dirs       # FLOW 4
         install_skills            # FLOW 5
         run_scaffold              # FLOW 6
+        [ "$MODE" = "repair" ] || readme_scaffold
         install_ide_dirs          # FLOW 7
         install_instruction_files # FLOW 8
         merge_settings            # FLOW 9
@@ -2415,6 +2855,8 @@ main() {
       system)
         install_system_dirs
         run_scaffold
+        readme_scaffold
+        refresh_pointers
         install_hooks
         write_manifest
         ;;
@@ -2429,6 +2871,7 @@ main() {
     esac
   fi
 
+  [ -n "$FILES_TARGET" ] || report_stale_pointers
   print_report                  # FLOW 16
   if $DRY_RUN; then
     echo "╔══════════════════════════════════════════════════════════╗"

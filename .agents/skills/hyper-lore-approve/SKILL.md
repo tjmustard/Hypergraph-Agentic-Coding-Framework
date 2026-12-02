@@ -9,9 +9,23 @@ This skill puts one lore node at a time through the CANON gate. The gate is harn
 
 ## Rules
 
-- One node per approval, one id per gated command. There is no approve-all and no batching.
+- One node per approval, one id per gated command. There is no approve-all and no batching in this flow. Many nodes at once go through the person's own page and command ("Many nodes" below).
 - Never run a gated verb (`approve`, `reject`, `retire`, `reopen`, `review`) through a script, test, make target or check. Run it as one direct Bash call, so that the PreToolUse hook can issue its ticket.
+- Never run `apply-review`. It is the person's own command, denied to agents in every permission mode.
 - Call every script with `python3`.
+
+## Many nodes
+
+Use this when the person wants to decide many PROPOSED nodes in one sitting. You prepare the page and check what the person pastes back; the person decides and applies. This path is procedural too: approval stops accidents and rule-following agents, not a determined seat.
+
+**Which flow applies.** Bulk approval is on since v0.6.9 (the person approved the decision that adds this path); a release turns it on only after the person approves the superseding decision. While it is off, `review-page` ends with `note: apply-review refuses for now: …`: tell the person, and use the single-node flow in "How to use it". A stale CANON node always takes the single-node flow, because `apply-review` skips it.
+
+1. Run `python3 .agents/scripts/hyper_lore.py review-page` (add `--all-projects` only when the person asks) and tell the person where the page is: the command prints its path.
+2. The person opens the page and chooses each node individually. For every choice except keep they write a warrant, or for an approve press that node's "Use example" button if they choose to; you never choose it for them. Then they press "Copy chosen decisions" ("Save file" appears only if the copy fails).
+3. The person pastes into the session. Write the pasted text verbatim with your file-write tool to `.agents/state/lore/review-exports/<batch_id>.json` in the project you work in, with no edit and never over an existing file of that name. Run `python3 .agents/scripts/hyper_lore.py review-check <that path>`, which writes nothing, and show the person its whole report and the one line it prints.
+4. The person runs that line, `python3 .agents/scripts/hyper_lore.py apply-review <export.json>`, in their own terminal. The agent never runs `apply-review`. A seat never runs `apply-review`.
+
+**The paste.** Save exactly what the person pasted: never choose, add or change a decision or a warrant, and never write an export the person did not paste. Because the agent writes the saved file from the paste, the list of chosen nodes that `apply-review` shows at the terminal, with its count and manifest prefix, is the person's check of what will apply: tell them to read it before they answer.
 
 ## How to use it
 

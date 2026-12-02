@@ -5,18 +5,28 @@
 # refuses the whole push when:
 #   - the remote ref is outside refs/heads/ and refs/tags/ (for example refs/hacf/*);
 #   - the local ref is a branch under refs/heads/swimlane/ or refs/heads/research/;
-#   - the pushed commit is contained only in swimlane/* or research/* branches, whatever it
-#     is pushed as (this catches `git push origin <sha>:refs/heads/main`).
-# A deletion (all-zero local sha) skips the last check.
+#   - the pushed object, branch or tag, does not peel to a commit;
+#   - no ordinary local branch (under refs/heads/, outside swimlane/ and research/) contains
+#     that commit, whatever it is pushed as (this catches `<sha>:refs/heads/main`, a stash
+#     commit, and a commit only a remote-tracking ref holds);
+#   - the remote ref is a tag whose name does not match v* and matches no value of
+#     `git config --local --get-all hacf.allowTag`. The glob is per clone only: a global or
+#     system value is ignored and never allows a tag. Allow a name in this clone with
+#     `git config --add hacf.allowTag '<glob>'`.
+# A deletion (all-zero local sha) skips the commit and tag-name checks.
 #
-# Limits: `git push --no-verify` skips this hook entirely, and it does not stop code that runs
-# with the user's credentials (a script can push without hooks or call the forge API directly).
+# Threat model: an accident guard: `--no-verify`, `-c core.hooksPath`, or creating a branch at
+# the commit all defeat it. It does not stop code that runs with the user's credentials (a
+# script can push without hooks or call the forge API directly).
 set -euo pipefail
 
+# block <reason> [prefix]: the closing line about the prefixes prints only for a prefix refusal.
 block() {
     echo "❌ PUSH BLOCKED!"
     echo "Error: $1"
-    echo "The 'research/' and 'swimlane/' prefixes are designated for isolated local AI agent work only."
+    if [[ ${2:-} == prefix ]]; then
+        echo "The 'research/' and 'swimlane/' prefixes are designated for isolated local AI agent work only."
+    fi
     exit 1
 }
 
@@ -29,7 +39,7 @@ do
 
     # Check if the branch being pushed is restricted
     if [[ $local_ref == refs/heads/research/* ]] || [[ $local_ref == refs/heads/swimlane/* ]]; then
-        block "Pushing branches with the 'research/' or 'swimlane/' prefix is strictly forbidden."
+        block "Pushing branches with the 'research/' or 'swimlane/' prefix is strictly forbidden." prefix
     fi
 
     # A deletion pushes no commit.
@@ -37,20 +47,43 @@ do
         continue
     fi
 
-    # Fail closed: a sha git cannot check is refused rather than let through.
-    if ! containing=$(git branch --contains "$local_sha" --format='%(refname)' 2>/dev/null); then
-        block "Cannot tell which branches contain $local_sha (pushed as '$remote_ref')."
+    # Peel tags (nested ones too). Fail closed: no commit, no push.
+    if ! commit=$(git rev-parse --verify --quiet "${local_sha}^{commit}"); then
+        block "cannot peel $local_sha (pushed as '$remote_ref') to a commit"
     fi
-    local_only=no
+
+    # Only local branches count, never remote-tracking refs, refs/stash or tags.
+    if ! containing=$(git for-each-ref --contains "$commit" --format='%(refname)' refs/heads/); then
+        block "Cannot tell which branches contain $commit (pushed as '$remote_ref')."
+    fi
+    on_ordinary_branch=no
     while IFS= read -r branch; do
         case $branch in
-            refs/heads/research/* | refs/heads/swimlane/*) local_only=yes ;;
-            refs/heads/*) local_only=no; break ;;
-            *) ;;  # the "(HEAD detached at ...)" row
+            "" | refs/heads/research/* | refs/heads/swimlane/*) ;;
+            *) on_ordinary_branch=yes; break ;;
         esac
     done <<< "$containing"
-    if [[ $local_only == yes ]]; then
-        block "Commit $local_sha (pushed as '$remote_ref') is only on research/ or swimlane/ branches."
+    if [[ $on_ordinary_branch == no ]]; then
+        short=$(git rev-parse --short "$commit")
+        block "commit $short (pushed as '$remote_ref') is on no ordinary local branch; push the branch that holds it"
+    fi
+
+    if [[ $remote_ref == refs/tags/* ]]; then
+        tag=${remote_ref#refs/tags/}
+        if [[ $tag != v* ]]; then
+            allowed=no
+            # git exits 1 when the key is unset: no globs, so the tag stays refused.
+            while IFS= read -r glob; do
+                # Unquoted on purpose: the config value is a shell glob.
+                if [[ $tag == $glob ]]; then
+                    allowed=yes
+                    break
+                fi
+            done < <(git config --local --get-all hacf.allowTag)
+            if [[ $allowed == no ]]; then
+                block "tag '$tag' is not a v* tag; to allow it in this clone: git config --add hacf.allowTag '<glob>'"
+            fi
+        fi
     fi
 done
 exit 0

@@ -487,12 +487,12 @@ def test_audit_iter2_cut_help_repro() -> None:
 def test_committed_baseline_help_texts_are_whole() -> None:
     """Every committed help text passes check_help_text, and each [command] one lists help."""
     texts = sorted(FIXTURES.glob("*/help/*.txt"))
-    assert len(texts) == 36
+    assert len(texts) == 45
     parents = 0
     for path in texts:
         parsed = oc.check_help_text(path.read_text(encoding="utf-8"), str(path))
         parents += "help" in parsed["commands"]
-    assert parents == 12
+    assert parents == 15
 
 
 def test_run_help_seed_refuses_a_cut_parent_text(tmp_path: Path) -> None:

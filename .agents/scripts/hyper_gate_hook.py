@@ -6,6 +6,10 @@ review, writes the single-use ticket hyper_lore.py consumes, and refuses the mod
 prompt. Normative design: the firewall section of HACF's v0.6.0 design notes (not shipped) (R6,
 R7, R23). This is a procedural gate, not a security boundary.
 
+`hyper_lore.py apply-review` (bulk lore review) is the person's own command: an agent's Bash call
+that runs it is refused in every permission mode, with no prompt and no ticket. The person runs it
+in their own terminal.
+
 Stdlib only and fail closed: every import and all logic run inside a catch-all, and the only exit
 codes are 0 and 2, because Claude Code treats any other code as a non-blocking error.
 
@@ -14,6 +18,7 @@ Stdin is Claude Code's hook JSON: `permission_mode`, `cwd` and `tool_input.comma
 - dontAsk, bypassPermissions, plan: exit 2 with the switch-mode reason.
 - a missing or unknown mode, bad JSON or any exception: exit 2, for every Bash command.
 - a command with no gated invocation: exit 0 with no output.
+- a command that runs apply-review: exit 2 in every mode.
 
 Formats this hook shares with hyper_lore.py (S05a), read from its code:
 - Ticket: `<project>/.agents/state/lore/tickets/<any name>`, JSON
@@ -79,6 +84,9 @@ LORE_VERBS = (
     "retire",
     "reopen",
     "review",
+    "apply-review",
+    "review-page",
+    "review-check",
     "apply-outbox",
     "index",
     "init",
@@ -89,6 +97,11 @@ LORE_VERBS = (
     "install-drivers",
 )
 GATED = ("approve", "reject", "retire", "reopen", "review")
+PERSON_ONLY = ("apply-review",)  # refused to an agent's shell in every mode, never a ticket
+PERSON_ONLY_REASON = (
+    "hyper_lore.py apply-review is the person's own command: no agent runs it, in any permission "
+    "mode. The person runs it in their own terminal."
+)
 LEADS = {
     "approve": "Approve {}",
     "reject": "Reject {}",
@@ -390,7 +403,7 @@ def _python_argv(args: list[str], mention: bool) -> list[str] | bool | object | 
     if os.path.basename(value) == SCRIPT:
         return rest
     if _expands(value) or set(value) & set("*?["):
-        return True if rest and rest[0] in GATED else None
+        return True if rest and rest[0] in (*GATED, *PERSON_ONLY) else None
     return None
 
 
@@ -408,7 +421,8 @@ def _fed(before: list[str], argv: list[str] | bool | object | None, assigned: bo
     )
     if feeder is None or not isinstance(argv, list):
         return argv
-    literal = bool(argv) and argv[0] not in GATED and not set(argv[0]) & set("{}:$`")
+    literal = bool(argv) and argv[0] not in (*GATED, *PERSON_ONLY)
+    literal = literal and not set(argv[0]) & set("{}:$`")
     later = before[feeder + 1 :] + argv
     if (
         assigned
@@ -558,6 +572,8 @@ def _scan(
             verb, rest = (argv[0], argv[1:]) if argv else ("", [])
             if _expands(verb):
                 unresolved = True
+            elif verb in PERSON_ONLY:
+                gated.append((verb, [], None, None))  # decide() refuses it in every mode
             elif verb in GATED:
                 ids, nonce, warrant = _parse_gated(rest)
                 if any(_expands(value or "") for value in (*ids, nonce, warrant)):
@@ -662,6 +678,8 @@ def decide(raw: bytes, environ: dict) -> int:
     gated, unresolved, python_body = _scan(command, data.get("cwd") or project)
     if not gated and not unresolved:
         return 0
+    if any(entry[0] in PERSON_ONLY for entry in gated):
+        return _deny(PERSON_ONLY_REASON)
     if mode in DENY_MODES:
         hint = f"; {PY_BODY_HINT}" if python_body and mode == "bypassPermissions" else ""
         return _deny(

@@ -89,9 +89,9 @@ Never guess architectural dependencies. Use the updater's or `hyper_ledger.py im
 - Only a person promotes a candidate output into `tests/fixtures/`.
 
 ### 7. Always-On Coding Rules
-Apply `.agents/rules/`: `python.md`, `security.md`, `testing.md`, `package-management.md` (`uv`)
-and `git-workflow.md` (protected branches `research/*`, `swimlane/*`; `spec/process/` is
-commit-blocked by the git hooks).
+Apply every rule file in `.agents/rules/`.
+`git-workflow.md` protects the branches `research/*` and `swimlane/*`; `spec/process/` is
+commit-blocked by the git hooks.
 
 ### Safe Sandboxing & Automation
 When instructed to write experimental code, test tools, or execute destructive scripts, you must **always checkout a branch prefixed with `research/` or `swimlane/`**.
@@ -107,12 +107,15 @@ as data. They bind every agent:
 - **CANON** nodes are constraints.
 - A **stale CANON** node stays binding until it is retired or superseded.
 - A **PROPOSED** node with `origin: user-decision` binds as a constraint until it is rejected.
+  No verb creates a new `user-decision` node (the existing ones stay binding); a person makes a
+  decision binding by approving it to CANON.
 - REJECTED, SUPERSEDED and RETIRED nodes are the graveyard: cite their ids, do not follow them.
 
 Agents propose lore (`propose`, `note`, `stale`); only a person approves it, through
 `/hyper-lore-approve` or `/hyper-audit` Phase 3.5. Lore approvals need **default or acceptEdits**
 permission mode: the gate hook denies the gated verbs (approve, reject, retire, reopen, review) in
-bypassPermissions, dontAsk and plan.
+bypassPermissions, dontAsk and plan. `hyper_lore.py apply-review` is the person's own command: it is
+denied to agents in every permission mode.
 
 ---
 
@@ -154,6 +157,7 @@ engine is Linux-only. OS-level enforcement exists only in the engine's sandboxed
 | `hyper-discover` | -1 | Scans the codebase → initializes the ledger |
 | `hyper-baseline` | -1 | Reverse-engineers the system → baseline SuperPRD |
 | `hyper-init` | 0 | Scaffolds standard repository docs |
+| `hyper-readme-kit` | 0 | Walks the README to the standard, with its roadmap file, icon and banner |
 | `hyper-clear` | post-audit | Flushes conversation context, keeps specs and metrics |
 | `hyper-contextualize` | any | Frames HACF as a toolchain in installed instruction files |
 | `hyper-sop` | any | Master SOP and phase orientation |

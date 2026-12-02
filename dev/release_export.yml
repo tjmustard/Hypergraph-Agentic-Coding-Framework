@@ -53,7 +53,7 @@ releases:
     source: 22144490a32f5752f7be78d7dc1fbecbc2124d47
     openrig_accepted: ["0.6.13", "0.7.16", "0.7.21", "0.7.23"]
   - version: "0.6.8"
-    source: ebd534d0c46a42ac2374a6c4a670e7e115b897f8
+    source: 92a6708d94633a4a326e1dceffd0749285fbb3c9
     openrig_accepted: ["0.6.13", "0.7.16", "0.7.21", "0.7.23", "0.7.24"]
 exclude:
   # HACF's own development records (private).

@@ -13,11 +13,13 @@ config files are schema v2 (hacf.seat-config/v2, hacf.seat-overrides/v2, hacf.se
 a file declaring v1 is read with v1's keys and noted on stderr. An overrides.yml with no schema
 line is v2. A preset must carry a non-empty `tested:` line, so a v1 preset is refused.
 
-Precedence, per role and per key: default < preset < override. A later layer replaces a key's
-value and never merges inside it, except tools and skills: each layer's removes, then its adds,
-edit the default list. routing is top level, per key: seat-config.yml < overrides.yml, and an
-unset destination is the discovery rule. The floor: AskUserQuestion is always denied and
-codebase-memory-mcp is never denied, neither by name nor by a glob that could match it.
+Precedence, per role and per key: default < preset < override. A later layer replaces a key's value
+and never merges inside it, except tools, bash_deny and skills: each layer's removes, then its
+adds, edit the default list. bash_deny holds git Bash denies only, defense in depth only; not a
+boundary. A remove_deny of a universal ban (UNIVERSAL_BASH_DENY) is refused. routing is top level,
+per key: seat-config.yml < overrides.yml, and an unset destination is the discovery rule. The
+floor: AskUserQuestion is always denied and codebase-memory-mcp is never denied, neither by name
+nor by a glob that could match it.
 
 --project-root P looks for P/.agents/skills/<name>/SKILL.md; --loadout F is a JSON
 {role: [skill id, ...]}. A skill found only in P/.agents/skills is known only for a harness OpenRig
@@ -29,7 +31,8 @@ overrides.yml and agents/hacf/local/ least of all.
 
 validate exits 0 when everything is valid, 1 with one line per problem on stderr
 (`<file>: <key path>: <reason>`), 2 on a usage error. Lines starting `warning:` or `note:` never
-change the exit code. resolve validates first (same exit 1) and prints
+change the exit code. A refused bash_deny value exits 2 instead of 1, whatever else is wrong.
+resolve validates first (same exit codes) and prints
 {"seats": {role: {key: {"value": v, "source": s}}}, "routing": {key: {...}}}; --section seats or
 context prints only "seats", --section routing only "routing".
 """
@@ -67,9 +70,9 @@ SCHEMAS = {
 CAPS_SCHEMA = "hacf.caps/v1"
 # The keys seat-config.yml may set per seat; overrides and presets may set every SEAT_KEYS key.
 BASE_KEYS = ("model", "effort")
-SEAT_KEYS = BASE_KEYS + ("tools", "skills", "instructions", "harness")
+SEAT_KEYS = BASE_KEYS + ("tools", "bash_deny", "skills", "instructions", "harness")
 CONTEXT_KEYS = ("cap_tokens", "behaviour", "reset_scope")
-RESERVED_V1 = ("harness", "instructions", "skills", "tools", "mcp")
+RESERVED_V1 = ("harness", "instructions", "skills", "tools", "bash_deny", "mcp")
 RESERVED = ("mcp",)
 TOP_KEYS = {
     (SEAT_CONFIG, V1): ("schema", "sections", "preset", "reserved", "seats"),
@@ -92,6 +95,44 @@ KEPT_MCP = "codebase-memory-mcp"
 # A glob deny is refused when it matches the server or one of its tools (normalised names).
 KEPT_PROBES = ("mcp--%s" % KEPT_MCP, "mcp--%s--search-graph" % KEPT_MCP)
 GLOB_CHARS = "*?["
+# The only rules a bash_deny list may hold (P118). Every Bash deny is defense in depth only; not a
+# boundary.
+BASH_DENY_RE = re.compile(r"Bash\((?:git |env \* git |/usr/bin/git ).*\)")
+BASH_SPELLINGS = (
+    "git {}",
+    "git -C * {}",
+    "git --no-optional-locks {}",
+    "env * git {}",
+    "/usr/bin/git {}",
+)
+# The bans of every seat: no hook bypass, no amend, no force push or history rewrite. No preset or
+# overrides.yml may remove one (P118). roles.yml ships each of them on every role (P119), and
+# `reset * --hard*` too (P120), so `git reset -q --hard` is denied as well as `git reset --hard`.
+UNIVERSAL_GIT = (
+    "commit --no-verify*",
+    "commit * --no-verify*",
+    "commit -n*",
+    "commit * -n*",
+    "-c core.hooksPath*",
+    "push --force*",
+    "push * --force*",
+    "push -f*",
+    "push * -f*",
+    "push --no-verify*",
+    "rebase*",
+    "commit --amend*",
+    "commit * --amend*",
+    "reset --hard*",
+    "reset * --hard*",
+    "push --mirror*",
+    "push * --mirror*",
+    "push --all*",
+    "push * --all*",
+)
+UNIVERSAL_BASH_DENY = tuple(
+    "Bash(%s)" % spelling.format(ban) for ban in UNIVERSAL_GIT for spelling in BASH_SPELLINGS
+)
+UNIVERSAL_REFUSAL = "%s is a universal HACF ban; it cannot be removed per machine"
 INSTRUCTIONS_MAX_BYTES = 65536
 HARNESS_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 # The runtimes `rig seat set-runtime` accepts; any other harness is deferred out of v0.6.7 (R161).
@@ -135,6 +176,7 @@ class Problems:
 
     def __init__(self):
         """Start with no problems, warnings or notes."""
+        self.status = 1  # 2 once a bash_deny value is refused (P118)
         self.lines = []
         self.warnings = []
         self.notes = []
@@ -219,6 +261,24 @@ def check_tools(file, path, value, problems):
             problems.add(file, path, "%r is in both add_deny and remove_deny" % tool)
 
 
+def check_bash_deny(file, path, value, problems):
+    """Check a `bash_deny: {add_deny, remove_deny}` value; any refusal exits 2 (P118)."""
+    found = len(problems.lines)
+    if check_edits(file, path, "bash_deny", value, ("add_deny", "remove_deny"), problems):
+        for name, items in value.items():
+            where = "%s.%s" % (path, name)
+            for rule in items:
+                if not BASH_DENY_RE.fullmatch(rule):
+                    problems.add(file, where, "%r is not a git Bash deny" % rule)
+                elif name == "remove_deny" and rule in UNIVERSAL_BASH_DENY:
+                    problems.add(file, where, UNIVERSAL_REFUSAL % rule)
+        for rule in value.get("add_deny", []):
+            if rule in value.get("remove_deny", []):
+                problems.add(file, path, "%r is in both add_deny and remove_deny" % rule)
+    if len(problems.lines) > found:
+        problems.status = 2
+
+
 def check_routing(file, value, problems):
     """Check a top-level `routing:` mapping."""
     if not isinstance(value, dict):
@@ -278,6 +338,8 @@ def check_value(file, path, key, value, problems):
     """Check one key's value. skills and instructions need the directory: see check_files."""
     if key == "tools":
         check_tools(file, path, value, problems)
+    elif key == "bash_deny":
+        check_bash_deny(file, path, value, problems)
     elif key == "skills":
         check_edits(file, path, key, value, ("add", "remove"), problems)
     elif key == "instructions":
@@ -386,8 +448,21 @@ def check_layer(file, kind, data, roles, problems):
 
 
 def check_roles_floor(table, name, problems):
-    """The base deny lists are under the floor too, so no resolved list can break it."""
+    """The base deny lists are under the floor too, so no resolved list can break it.
+
+    A role's bash_deny, when it has one, holds git Bash denies only.
+    """
     for role, entry in table.items():
+        if isinstance(entry, dict) and "bash_deny" in entry:
+            rules, path = entry["bash_deny"], "roles.%s.bash_deny" % role
+            if not _strings(rules):
+                problems.add(name, path, "must be a list of non-empty strings")
+                problems.status = 2
+            else:
+                for rule in rules:
+                    if not BASH_DENY_RE.fullmatch(rule):
+                        problems.add(name, path, "%r is not a git Bash deny" % rule)
+                        problems.status = 2
         deny = entry.get("tools_deny") if isinstance(entry, dict) else None
         if not isinstance(deny, list):
             continue
@@ -680,7 +755,7 @@ def resolve(loaded, role=None, section=None):
         upper = _upper(loaded, name)
         row = {}
         for key in keys:
-            if key in ("tools", "skills"):
+            if key in ("tools", "bash_deny", "skills"):
                 cell = resolve_edits(loaded, name, key, upper)
             else:
                 cell = None
@@ -708,9 +783,17 @@ def resolve(loaded, role=None, section=None):
 
 
 def resolve_edits(loaded, role, key, upper):
-    """The composed tools or skills cell of a role, or None when it has no default list."""
+    """The composed tools, bash_deny or skills cell of a role, or None when it has no list.
+
+    A role without bash_deny has an empty default once a preset or overrides.yml sets the key.
+    """
     if key == "tools":
         base = _get(loaded["table"].get(role), "tools_deny")
+        names = ("remove_deny", "add_deny")
+    elif key == "bash_deny":
+        base = _get(loaded["table"].get(role), "bash_deny")
+        if base is None and any(key in entry for _, entry in upper):
+            base = []
         names = ("remove_deny", "add_deny")
     elif loaded["agent"] is None:
         base = None
@@ -721,7 +804,7 @@ def resolve_edits(loaded, role, key, upper):
         return None
     layers = [(source, entry[key]) for source, entry in upper if key in entry]
     items, source = edited(base, layers, *names)
-    if key == "tools":
+    if key in ("tools", "bash_deny"):
         return {"value": {"deny": items}, "source": source}
     held = loaded["held"].get(role, set())
     cell = {"value": [item for item in items if item not in held], "source": source}
@@ -811,7 +894,7 @@ def main(argv):
     for line in problems.notes + problems.warnings + problems.lines:
         sys.stderr.write(line + "\n")
     if problems.lines:
-        return 1
+        return problems.status
     if args.command == "validate":
         return 0
     if args.role is not None and args.role not in loaded["roles"]:

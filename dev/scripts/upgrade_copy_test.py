@@ -13,8 +13,9 @@ Dev only, not shipped. Both modes run checks 1-9 on throwaway copies and never w
   4 the copy's .mcp.json is byte-identical after that install and after a second one (no
     exception in v0.6.5: lead ruling P31 built no env block)
   5 per spec copy: seat-config-upgrade.py plan exits 0 or 1 and prints its plan, which lists
-    every roles.yml role and every HACF node of the rig, with none skipped (v0.6.6: a plan of
-    zero seats no longer passes); for each HACF seat whose resolved model (HACF's seat-config.yml
+    every role of the copied spec's rig.yaml members (a member's `profile`, else its `id`) and
+    every HACF node of the rig, with none skipped (v0.6.6: a plan of zero seats no longer
+    passes); for each HACF seat whose resolved model (HACF's seat-config.yml
     and the copy's overrides.yml) differs from its `rig ps --nodes --full` model, the plan prints
     that seat's `model <role> <seat>:` line with its set-model (or `manual`) and rollback lines,
     the lead's block last (v0.6.6); apply exits 0
@@ -30,10 +31,11 @@ that path at the end, on a failure too. Each seat-config run gets its own HOME i
 backup never reaches the real $HOME/.hacf.
 
 fixture: deterministic and offline. The originals are made in the work dir: a project made by
-installing this checkout's HEAD into a fresh `git init` dir (code graph selected, method recorded
-as uv-tool, a bare codebase-memory-mcp entry pre-seeded in .mcp.json), and copies of slice 09's
-stand-in specs. A fake `rig` stands in for OpenRig and records `specs ls`; failing download shims
-(curl, wget, pip, uv, uvx, npx, npm) come first on PATH.
+installing this checkout's HEAD into a fresh `git init` dir (code graph selected, method
+recorded as uv-tool, a bare codebase-memory-mcp entry pre-seeded in .mcp.json), and copies of
+slice 09's stand-in specs, their rig.yaml `pods` rewritten to list the recorded rig's seats. A
+fake `rig` stands in for OpenRig and records `specs ls`; failing download shims (curl, wget,
+pip, uv, uvx, npx, npm) come first on PATH.
 
 live: the lead's run (SAFE condition (b)) on the real project and specs. Checks 1-2 and the
 OpenRig daemon reads (`specs ls`, `ps --nodes --full`, `seat status`) run outside; checks 3-7 run
@@ -163,6 +165,39 @@ def hacf_role(node: dict) -> str | None:
         return profile
     logical = node.get("logicalId")
     return logical.rsplit(".", 1)[-1] if isinstance(logical, str) and logical else None
+
+
+def member_roles(rig_yaml: Path) -> list[str]:
+    """The roles of a spec's rig.yaml members: each member's `profile`, else its `id`."""
+    doc = yaml.safe_load(rig_yaml.read_text(encoding="utf-8"))
+    pods = doc.get("pods") if isinstance(doc, dict) else None
+    members = [m for pod in pods or [] for m in pod.get("members") or []]
+    return sorted({m.get("profile") or m.get("id") for m in members} - {None})
+
+
+def with_members(text: str, nodes: list[dict]) -> str:
+    """A stand-in rig.yaml with its `pods` (its last key) rewritten to list these nodes.
+
+    Every member gets the stand-in's own first `cwd:` value, as written.
+    """
+    head = text.split("\npods:\n", 1)[0]
+    cwd = CWD_RE.search(text).group(0).split("cwd:", 1)[1].strip()
+    pods: dict[str, list[tuple[str, str]]] = {}
+    for node in nodes:
+        pod, member = node["logicalId"].rsplit(".", 1)
+        pods.setdefault(pod, []).append((member, hacf_role(node)))
+    lines = [head, "pods:"]
+    for pod, members in pods.items():
+        lines += [f"  - id: {pod}", "    members:"]
+        for member, role in members:
+            lines += [
+                f"      - id: {member}",
+                '        agent_ref: "local:agents/hacf"',
+                f"        profile: {role}",
+                "        runtime: claude-code",
+                f"        cwd: {cwd}",
+            ]
+    return "\n".join(lines) + "\n"
 
 
 class Usage(Exception):
@@ -462,17 +497,22 @@ class CopyTest:
     def coverage_failures(self, plan_text: str, copy: Path | None = None) -> list[str]:
         """Check 5's coverage conditions (v0.6.6); each line names the role or the seat.
 
-        Fails when (i) the plan lists zero seats, (ii) a roles.yml role has no planned seat,
-        (iii) the planned seats are not the rig's HACF nodes in number, (iv) a seat is skipped.
+        Fails when (i) the plan lists zero seats, (ii) a role of the copied spec's rig.yaml
+        members has no planned seat (without a copy: a roles.yml role; a copy listing no members
+        fails), (iii) the planned seats are not the rig's HACF nodes (a roles.yml role) in number,
+        (iv) a seat is skipped.
         """
         roles = sorted(yaml.safe_load(ROLES_YML.read_text(encoding="utf-8"))["roles"])
+        wanted = roles if copy is None else member_roles(copy / "rig.yaml")
         planned = PLAN_SEAT_RE.findall(plan_text)
         skipped = PLAN_SKIP_RE.findall(plan_text)
         failures = []
         if not planned:
             failures.append("the plan lists zero seats")
         have = {role for _session, role in planned}
-        failures += [f"no planned seat for role {role}" for role in roles if role not in have]
+        if not wanted:
+            failures.append("the copied spec's rig.yaml lists no members")
+        failures += [f"no planned seat for role {role}" for role in wanted if role not in have]
         failures += [f"seat {session} skipped ({why})" for session, why in skipped]
         ps = run(["rig", "ps", "--nodes", "--rig", self.rig, "--full", "--json"], self.env)
         try:
@@ -641,11 +681,21 @@ class FixtureTest(CopyTest):
         nodes = json.loads(RECORDED_PS.read_text(encoding="utf-8"))
         (self.fake / "ps.json").write_text(json.dumps(nodes))
         for session in (n["canonicalSessionName"] for n in nodes):
-            record = {"seat_ref": session, "permissions": {"selectionState": "inherit"}}
+            adds = {"claudeAllow": [], "claudeAsk": [], "claudeDeny": []}  # a 0.7.24 record, empty
+            record = {
+                "seat_ref": session,
+                "runtime": "claude-code",
+                "permissions": {
+                    "selectionState": "inherit",
+                    "account": {"basis": "planned", "runtime": "claude-code", "openRigAdds": adds},
+                },
+            }
             (self.fake / f"status-{session}.json").write_text(json.dumps(record))
         (self.fake / "library").write_text(str(self.specs[0].parent))
         for spec in self.specs:
             shutil.copytree(FIXTURE_SPECS_DIR / spec.name, spec, symlinks=True)
+            rig_yaml = spec / "rig.yaml"
+            rig_yaml.write_text(with_members(rig_yaml.read_text(), nodes))
         project = self.project
         project.mkdir(parents=True)
         self.git(project, "init", "-q", "-b", "main")

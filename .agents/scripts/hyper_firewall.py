@@ -70,7 +70,7 @@ FIXED_DENIES = (
     "Edit(/missions/*/mission.yaml)",
     "Edit(/missions/*/slices/*/slice.yaml)",
 )
-GATED_VERBS = ("approve", "reject", "retire", "reopen", "review")
+GATED_VERBS = ("approve", "reject", "retire", "reopen", "review", "apply-review")
 HOOK_COMMAND = 'python3 "${CLAUDE_PROJECT_DIR}/.agents/scripts/hyper_gate_hook.py"'
 BLOCK_ID = "agentignore"
 BEST_EFFORT_LABEL = "# Best-effort, rendered from .agentignore by HACF; not a security boundary."

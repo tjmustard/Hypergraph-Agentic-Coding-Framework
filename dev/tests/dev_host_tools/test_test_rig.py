@@ -248,6 +248,21 @@ def test_the_copy_keeps_symlinks_and_the_source_is_untouched(bench):
     assert bench.rigs == list(LIVE_RIGS)
 
 
+def test_the_copy_leaves_out_a_venv_and_bytecode_caches(bench):
+    """R14: the copy skips `.venv` and `__pycache__`, as the advisor experiment's copy does."""
+    (bench.project / ".venv" / "bin").mkdir(parents=True)
+    (bench.project / ".venv" / "bin" / "python").write_text("x")
+    (bench.project / "pkg" / "__pycache__").mkdir(parents=True)
+    (bench.project / "pkg" / "__pycache__" / "m.pyc").write_bytes(b"x")
+    (bench.project / "pkg" / "m.py").write_text("x = 1\n")
+    done = bench.run("--keep-copy")
+    assert done.returncode == 0, done.stderr
+    (copy,) = bench.copies()
+    assert (copy / "pkg" / "m.py").read_text() == "x = 1\n"
+    assert not (copy / ".venv").exists()
+    assert not (copy / "pkg" / "__pycache__").exists()
+
+
 def test_a_spec_that_is_a_link_out_of_the_copy_is_refused(bench):
     """The trim never writes through a link."""
     spec = bench.project / "openrig" / "hacf" / "rig.yaml"

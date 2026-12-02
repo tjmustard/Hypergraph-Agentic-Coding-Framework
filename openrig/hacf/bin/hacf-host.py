@@ -192,6 +192,7 @@ PAUSED = "paused-by-person"
 PARKED = "parked-waiting"
 FAILED = "restore-failed"
 RIG_STATES = (RUNNING, PAUSED, PARKED, FAILED)
+STOPPED_NO_RECORD = "stopped (no record)"  # a view word, never a recorded state
 LEAD_LOGICAL_ID = "orch.lead"  # the kit's lead member (R206)
 ADVISOR_LOGICAL_ID = "advisor.lead"  # on the kernel rig (startup/protocol.md, discover)
 # The source of a row this script sends from outside a seat. Inside one, OpenRig takes the seat.
@@ -209,7 +210,7 @@ AT_REST = frozenset({"compiled", "audited", "superseded"})
 FRONTMATTER_RE = re.compile(r"^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?=\r?\n|$)")
 SESSION_RE = re.compile(r"[A-Za-z0-9._-]+@[A-Za-z0-9._-]+")
 STATE_SCHEMA_RE = re.compile(r"hacf\.host/v([0-9]+)")
-HACF_HOST_VERSION = "0.6.8"  # the release bumps it with HACF_VERSION; guards the installed copy
+HACF_HOST_VERSION = "0.6.9"  # the release bumps it with HACF_VERSION; guards the installed copy
 TICK_INTERVAL_S = 120  # the timer's period
 TIMEOUT_PARK_S = 300  # TimeoutStartSec's share for a park: its snapshot and `rig down` (P75 a)
 TIMEOUT_MARGIN_S = 60
@@ -255,6 +256,7 @@ DEFAULT_CONFIG: dict = {
     "priority": [],
     "projects": {},
     "ignore_rigs": [],
+    "lore_review": [],
     "reserve_mb": 2048,
     "reserve_after_minutes": 10,
     "seat_ram_mb": 330,
@@ -596,7 +598,7 @@ def check_config(data: Mapping) -> tuple[dict, list[str]]:
             checked = check.patterns(value)
         elif key == "paused_files":
             checked = check.paused_files(value)
-        elif key == "ignore_rigs":
+        elif key in ("ignore_rigs", "lore_review"):
             checked = check.strings(key, value)
         else:
             checked = check.integer(key, value, positive=key == "reserve_after_minutes")
@@ -605,6 +607,9 @@ def check_config(data: Mapping) -> tuple[dict, list[str]]:
     for i, name in enumerate(config["ignore_rigs"]):
         if name in config["projects"]:
             check.add(f"ignore_rigs[{i}]", f"rig {name} is in both projects and ignore_rigs")
+    for i, name in enumerate(config["lore_review"]):
+        if name not in config["projects"]:
+            check.add(f"lore_review[{i}]", f"rig {name} is not in projects")
     return config, check.problems
 
 
@@ -3342,28 +3347,63 @@ def _hold_grace(rig_name: str, record: Mapping, config: Mapping) -> datetime:
     return since
 
 
-def _last_output(rig_name: str) -> tuple[datetime | None, str]:
+def _seat_times(nodes: Sequence[Mapping]) -> tuple[dict[str, datetime] | None, str]:
+    """The `lastActivityAt` of each running seat: (seat -> time, "") or (None, why unknown)."""
+    seen: dict[str, datetime] = {}
+    for node in nodes:
+        if node.get("sessionStatus") != "running":
+            continue
+        seat = str(node.get("canonicalSessionName") or node.get("logicalId"))
+        at = _parse_utc(node.get("lastActivityAt"))
+        if at is None:
+            return None, f"OpenRig gives no lastActivityAt for {seat}"
+        seen[seat] = at
+    return seen, ""
+
+
+def _decision_read(rig_name: str) -> tuple[datetime | None, Mapping[str, datetime], str]:
     """P5 (P107): the newest `lastActivityAt` of the rig's running seats, from a fresh read.
 
     OpenRig's own field only: the time of a seat's last pane output. Nothing else is consulted.
 
     Returns:
-        (the newest time, or None when no seat runs, why P5 is unknown or ""). One running seat
+        (the newest time, or None when no seat runs; each running seat's time from the same read,
+        which the park's re-check compares against (R3); why P5 is unknown or ""). One running seat
         with no readable time makes it unknown.
     """
     nodes, why = rig_nodes(rig_name)
     if nodes is None:
-        return None, f"P5: unknown: {why}"
-    times = []
-    for node in nodes:
-        if node.get("sessionStatus") != "running":
-            continue
-        at = _parse_utc(node.get("lastActivityAt"))
-        if at is None:
-            seat = node.get("canonicalSessionName") or node.get("logicalId")
-            return None, f"P5: unknown: OpenRig gives no lastActivityAt for {seat}"
-        times.append(at)
-    return max(times, default=None), ""
+        return None, {}, f"P5: unknown: {why}"
+    seen, why = _seat_times(nodes)
+    if seen is None:
+        return None, {}, f"P5: unknown: {why}"
+    return max(seen.values(), default=None), seen, ""
+
+
+def _last_output(rig_name: str) -> tuple[datetime | None, str]:
+    """P5 (P107): the newest `lastActivityAt` of the rig's running seats, and why it is unknown."""
+    newest, _, why = _decision_read(rig_name)
+    return newest, why
+
+
+def _seat_moved(rig_name: str, seen: Mapping[str, datetime] | None) -> str:
+    """R3: why a park must stop, from a fresh `rig ps` read of each seat's `lastActivityAt`.
+
+    Returns "" when every seat shows the time it showed at the decision. A later time, a missing
+    or unreadable one, a seat that was not there, or a failed read aborts, and the supervisor.log
+    line says which: `abort-park <rig>: <seat> active since decision` (or `unknown`).
+    """
+    nodes, why = rig_nodes(rig_name)
+    now, why_times = (None, why) if nodes is None else _seat_times(nodes)
+    if seen is None or now is None:
+        reason = f"rig ps unreadable: {why_times or 'no decision times'}"
+        host_log("abort-park", f"{rig_name}:", f"{rig_name} unknown: {reason}")
+        return f"seat activity unknown: {reason}"
+    for seat, at in now.items():
+        if seat not in seen or at > seen[seat]:
+            host_log("abort-park", f"{rig_name}:", f"{seat} active since decision")
+            return f"{seat} active since decision"
+    return ""
 
 
 class _Due(NamedTuple):
@@ -3373,6 +3413,7 @@ class _Due(NamedTuple):
     rig: str
     root: str
     rows: list[str]  # park: the question rows; restore: the trigger
+    seen: Mapping[str, datetime] | None = None  # park: each running seat's lastActivityAt then
 
 
 def _restore_trigger(
@@ -3450,43 +3491,75 @@ class _Tick:
         rows: list[dict] | None,
         why_rows: str,
     ) -> None:
-        """Put one rig that is not paused on the park or restore list, or say why not."""
+        """Judge one rig and log its pass line: P1-P5 and what the pass did with it."""
+        self.checks = {}
+        verdict = "skip"
+        try:
+            verdict = self._judge(rig_name, root, statuses, why_ps, rows, why_rows)
+        finally:
+            self.pass_line(rig_name, verdict)
+
+    def pass_line(self, rig_name: str, verdict: str) -> None:
+        """One `pass <rig> P1=.. P5=.. -> <verdict>` line; a check not reached is `na`."""
+        shown = " ".join(f"{k}={self.checks.get(k, 'na')}" for k in ("P1", "P2", "P3", "P4", "P5"))
+        host_log("pass", rig_name, f"{shown} -> {verdict}")
+
+    def _judge(
+        self,
+        rig_name: str,
+        root: str,
+        statuses: list | None,
+        why_ps: str,
+        rows: list[dict] | None,
+        why_rows: str,
+    ) -> str:
+        """Put one rig that is not paused on the park or restore list, or say why not.
+
+        Returns:
+            What the pass did with the rig: park, restore, hold or skip.
+        """
         record = rig_record(rig_name)
         state = record.get("state", RUNNING)
         if state == PAUSED:
             self.skip(rig_name, "paused by the person")
-            return
+            return "skip"
         if statuses is None:
             self.not_eligible(rig_name, record, f"unknown: rig ps failed: {why_ps}")
-            return
+            return "skip"
         if state == PARKED:
-            self.judge_parked(rig_name, root, record, statuses, rows, why_rows)
-            return
+            return self.judge_parked(rig_name, root, record, statuses, rows, why_rows)
         if not statuses:
-            return  # a rig OpenRig does not list is not evaluated
+            return "skip"  # a rig OpenRig does not list is not evaluated
         if all(status == "stopped" for status in statuses):
             _reset_grace(rig_name, record, "rig ps shows it stopped")
-            return
+            return "skip"
+        # P4 (R187): an idle-point drain defers restores only; a park is allowed during one.
+        self.checks["P4"] = "ok"
         capped = "P1: restore-failed" if state == FAILED else _over_the_cap(record, self.config)
+        self.checks["P1"] = f"no:{capped.removeprefix('P1: ')}" if capped else "ok"
         if capped:
             self.not_eligible(rig_name, record, capped)
-            return
+            return "hold"
         report = boundary(rig_name, root)
-        reasons = [f"{k}: {v['reason']}" for k, v in report["checks"].items() if not v["ok"]]
+        bounds = [f"{k}: {v['reason']}" for k, v in report["checks"].items() if not v["ok"]]
+        self.checks["P2"] = f"no:{'; '.join(bounds)}" if bounds else "ok"
         waits, unmet = waits_on_person(rig_name, root, self.config, rows, why_rows)
-        reasons += unmet
+        self.checks["P3"] = f"no:{'; '.join(unmet).replace('P3: ', '')}" if unmet else "ok"
+        reasons = bounds + unmet
         if reasons:
             self.not_eligible(rig_name, record, "; ".join(reasons))
-            return
-        output, why = _last_output(rig_name)
+            return "hold"
+        output, seen_times, why = _decision_read(rig_name)
+        self.checks["P5"] = f"no:{why.removeprefix('P5: ')}" if why else "ok"
         if why:
             self.not_eligible(rig_name, record, why)
-            return
+            return "hold"
         since = _hold_grace(rig_name, record, self.config)
         # R208, P107: output seen between two ticks restarts the grace; a future time is now.
         start = since if output is None else max(since, min(output, utcnow()))
         grace = timedelta(minutes=self.config["autopark"]["grace_minutes"])
         if utcnow() - start < grace:
+            self.checks["P5"] = "no:grace"
             stamp = since.strftime("%Y-%m-%dT%H:%M:%SZ")
             seen = "none" if output is None else output.astimezone(timezone.utc).isoformat()
             host_log(
@@ -3494,10 +3567,11 @@ class _Tick:
                 f"{rig_name}:",
                 f"since {stamp} last_activity={seen} waits_on={','.join(waits)}",
             )
-            return
+            return "hold"
         # P77: the lowest tier first, then the earliest eligible.
         order = (-tier_of(rig_name, self.config["priority"]), since, rig_name)
-        self.parks.append(_Due(order, rig_name, root, waits))
+        self.parks.append(_Due(order, rig_name, root, waits, seen_times))
+        return "park"
 
     def judge_parked(
         self,
@@ -3507,26 +3581,27 @@ class _Tick:
         statuses: list,
         rows: list[dict] | None,
         why_rows: str,
-    ) -> None:
+    ) -> str:
         if record.get("by") != "supervisor":  # P75 b
             host_log("skip", f"{rig_name}:", "parked by person")
-            return
+            return "skip"
         if not statuses or any(status != "stopped" for status in statuses):
             self.skip(rig_name, "parked, and rig ps does not show it stopped")
-            return
+            return "skip"
         if rows is None:
             self.skip(rig_name, f"unknown: {why_rows}")
-            return
+            return "skip"
         trigger = _restore_trigger(rig_name, record, self.config, rows, why_rows)
         if not trigger:
             waits = record.get("waits_on")
             waits = ", ".join(map(str, waits)) if isinstance(waits, list) and waits else "no row"
             self.skip(rig_name, f"still waiting on {waits}")
-            return
+            return "skip"
         parked = _parse_utc(record.get("since")) or utcnow()
         # P76: the highest tier first, then the earliest parked.
         order = (tier_of(rig_name, self.config["priority"]), parked, rig_name)
         self.restores.append(_Due(order, rig_name, root, [trigger]))
+        return "restore"
 
     def park_one(self) -> None:
         if not self.parks:
@@ -3564,7 +3639,9 @@ class _Tick:
             waits, unmet = waits_on_person(due.rig, due.root, config, rows, why)
             if unmet:
                 return "; ".join(unmet)
-            return "" if waits == due.rows else f"the question rows changed: {', '.join(waits)}"
+            if waits != due.rows:
+                return f"the question rows changed: {', '.join(waits)}"
+            return _seat_moved(due.rig, due.seen)
 
         count = len(due.rows)
         started = clock()
@@ -4266,12 +4343,19 @@ def _park_history() -> tuple[list[str], dict[str, float], str | None]:
     return list(lines), restored, tick
 
 
-def _rig_view(name: str, config: Mapping, listed: Mapping[str, str], paused_unknown: bool) -> dict:
+def _rig_view(
+    name: str,
+    config: Mapping,
+    listed: Mapping[str, str],
+    paused_unknown: bool,
+    stopped: bool = False,
+) -> dict:
     """One rig's binding, tier and HACF state, from the config, its record and the paused files.
 
     The state is the record's mark; a paused file makes a running one paused-by-person (R183).
     An unmapped or ignored rig keeps that name (R185). A record that cannot be read gives null,
-    unless a paused file names the rig.
+    unless a paused file names the rig. A mapped rig that `rig ps` shows stopped and that has no
+    record at all reads `stopped (no record)`, not `running` (R15).
     """
     projects, ignored = config["projects"], name in config["ignore_rigs"]
     record: dict | None = {}
@@ -4291,8 +4375,12 @@ def _rig_view(name: str, config: Mapping, listed: Mapping[str, str], paused_unkn
         state, since, reason = PAUSED, None, "listed in a paused file"
     else:
         state = None if record is None else mark
+        if stopped and record == {}:
+            state = STOPPED_NO_RECORD
     if record is None:
         reason = f"unreadable record: {state_dir() / 'rigs' / f'{name}.json'}"
+    elif state == STOPPED_NO_RECORD:
+        reason = "rig ps shows it stopped; HACF has no record of it"
     elif state == RUNNING:
         notes = [_over_the_cap(held, config).removeprefix("P1: ")]
         if paused_unknown:
@@ -4356,9 +4444,10 @@ def status_report() -> tuple[dict, list[str]]:
     park_log, restored, last_tick = _park_history()
     rigs = []
     for name in sorted(names):
-        row = _rig_view(name, config, listed, bool(warnings))
-        row["last_restore_s"] = restored.get(name)
         seen = None if statuses is None else statuses.get(name, ["not listed"])
+        stopped = bool(seen) and all(word == "stopped" for word in seen or [])
+        row = _rig_view(name, config, listed, bool(warnings), stopped)
+        row["last_restore_s"] = restored.get(name)
         row["ps_status"] = None if seen is None else ", ".join(sorted(set(seen)))
         rigs.append(row)
     heavy = _heavy_view(config, prune=False)
@@ -4725,14 +4814,39 @@ def _at_boundary(rig_name: str, root: str) -> bool:
     return report["at_boundary"]
 
 
+def _invoker() -> str:
+    """Who runs a verb: the seat, else the login, else unknown."""
+    return os.environ.get("OPENRIG_SESSION_NAME") or os.environ.get("USER") or "unknown"
+
+
+def _manual(verb: str, rig_name: str, run: Callable[[], int]) -> int:
+    """Run a manual verb and log one `manual <verb> <rig> by <invoker> -> <result>` line (R10).
+
+    The line is not a supervisor cycle: the tick and park readers match their own verbs only.
+    """
+    by = _invoker()
+    try:
+        code = run()
+    except Refused as error:
+        host_log(f"manual {verb}", rig_name, f"by {by} -> refused: {error}")
+        raise
+    result = "done" if code == EXIT_OK else f"failed (exit {code})"
+    host_log(f"manual {verb}", rig_name, f"by {by} -> {result}")
+    return code
+
+
 def cmd_pause(args: argparse.Namespace) -> int:
     """`pause <rig>`: mark a rig at a boundary as the person's; --stop also parks it."""
     config, root = _acting_refusals("pause", args.rig)
+    return _manual("pause", args.rig, lambda: _pause(args, config, root))
+
+
+def _pause(args: argparse.Namespace, config: Mapping, root: str) -> int:
     with rig_operation(args.rig):
         _refuse_paused(args.rig, config, rig_record(args.rig))
         if not _at_boundary(args.rig, root):
             return EXIT_FAIL
-        by = os.environ.get("OPENRIG_SESSION_NAME") or os.environ.get("USER") or "unknown"
+        by = _invoker()
         point = str(write_resume_point(args.rig))
 
         def mutate(data: dict) -> None:
@@ -4756,6 +4870,10 @@ def cmd_resume(args: argparse.Namespace) -> int:
         raise Refused(
             f"{args.rig} is listed in {listed[args.rig]}; remove that line (HACF never edits it)"
         )
+    return _manual("resume", args.rig, lambda: _resume(args))
+
+
+def _resume(args: argparse.Namespace) -> int:
     with rig_operation(args.rig):
         record = rig_record(args.rig)
         if record.get("state", RUNNING) == RUNNING:
@@ -4784,6 +4902,10 @@ def cmd_resume(args: argparse.Namespace) -> int:
 def cmd_park(args: argparse.Namespace) -> int:
     """`park <rig>`: the person's park of a rig at a boundary."""
     config, root = _acting_refusals("park", args.rig)
+    return _manual("park", args.rig, lambda: _park(args, config, root))
+
+
+def _park(args: argparse.Namespace, config: Mapping, root: str) -> int:
     with rig_operation(args.rig):
         _refuse_paused(args.rig, config, rig_record(args.rig))
         if not _at_boundary(args.rig, root):
@@ -4794,6 +4916,10 @@ def cmd_park(args: argparse.Namespace) -> int:
 def cmd_restore(args: argparse.Namespace) -> int:
     """`restore <rig>`: the person's restore of a parked or restore-failed rig."""
     config, _ = _acting_refusals("restore", args.rig)
+    return _manual("restore", args.rig, lambda: _restore(args, config))
+
+
+def _restore(args: argparse.Namespace, config: Mapping) -> int:
     with rig_operation(args.rig):
         record = rig_record(args.rig)
         _refuse_paused(args.rig, config, record)
@@ -4824,12 +4950,6 @@ def cmd_idle_point(args: argparse.Namespace) -> int:
         word = "" if report["in_force"] else "expired, counts as absent: "
         print(f"idle point: {word}{_point_text(point)}")
     return EXIT_OK
-
-
-def cmd_unbuilt(args: argparse.Namespace) -> int:
-    """A verb a later build adds."""
-    print(f"hacf-host.py {args.verb}: not in this build", file=sys.stderr)
-    return EXIT_USAGE
 
 
 # verb → handler. A verb with sub-verbs has one handler per verb.
@@ -4868,7 +4988,7 @@ VERB_HELP = {
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """The command line. A verb not built yet takes any further arguments."""
+    """The command line."""
     summary, _, details = (__doc__ or "").partition("\n")
     parser = argparse.ArgumentParser(
         prog="hacf-host.py",
@@ -4929,10 +5049,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run one verb and return its exit code."""
     parser = build_parser()
-    args, extra = parser.parse_known_args(argv)
+    args = parser.parse_args(argv)
     handler = HANDLERS[args.verb]
-    if extra and handler is not cmd_unbuilt:
-        parser.error(f"unrecognized arguments: {' '.join(extra)}")
     if yaml is None:
         sys.stderr.write("hacf-host.py: PyYAML is not installed\n")
         return EXIT_USAGE

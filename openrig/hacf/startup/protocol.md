@@ -165,15 +165,16 @@ appended). `<rig>` is the name `rig whoami --json` gives you (`hacf` for HACF's 
 - Branch: feature/<feature>
 
 ## Per-run grants
-- <only when the person granted one: the grant, their words, the row id>
+- <only when the person granted one: the grant: "<their words>" (row <qitem-id>)>
 
 ## Environment
 - <only when the project needs one: NAME=value, and why>
 ```
 
 The two `##` sections are optional. The lead writes them only when the person grants something
-or the project needs an environment variable; `bin/brief.sh` copies them verbatim. Name every
-line exactly as above: `brief.sh` reads them by name.
+or the project needs an environment variable. `bin/brief.sh` copies them verbatim, the grants
+only when `bin/grant-lint.py` passes them ("Per-run grants"). Name every line exactly as above:
+`brief.sh` reads them by name.
 
 `docs+commit` is this rig's own closing step, not a framework phase.
 
@@ -247,17 +248,40 @@ These hold on every run unless the person says otherwise.
 
 Some permissions are the person's to give for one run, never shipped defaults. The lead records
 a grant under `## Per-run grants` in the run record only when the person grants it, quoting their
-words and the row id. A seat follows a grant only when the run record carries it. The four kinds:
+words and the row id. A seat follows a grant only when the run record carries it. The five kinds:
 
 - the autonomous-run rule;
 - pre-approved spec-required waivers;
 - mechanical Replans the lead approves;
-- copying the lore files aside around `hypergraph_updater.py` and restoring them byte for byte.
+- copying the lore files aside around `hypergraph_updater.py` and restoring them byte for byte;
+- a **private read**, with these fields: the subject; the person's verbatim choice; the row id;
+  the run count; the audited commit; the roots; the output folder; the report content; the stop
+  conditions; and the `SPENT` mark.
+
+**The line format.** Each grant is one `- ` line under `## Per-run grants`, and every non-blank
+line there is a grant. The line carries `row <qitem-id>` (the word `row`, a space, the full id,
+one id per line) and the person's words in straight double quotes `"…"`, byte for byte as the
+row records them. Use double quotes for nothing else on the line: every quoted span must match.
+A line holding the token `SPENT` is a spent grant. The lead marks a grant `SPENT` when its run
+count is used up.
+
+```md
+- private read of <subject>: "<their words>" (row <qitem-id>); runs: 1; commit: <sha>; roots: <paths>; output: <folder>; report: <content>; stop: <conditions>
+```
+
+**The check.** `bin/brief.sh` runs `bin/grant-lint.py <run record>` and copies the grants only
+when it exits 0; otherwise the brief says `Per-run grants: NOT COPIED`, lists the lint's lines
+and carries no grant, so one bad or spent line holds back all of them. A line matches its row
+when the quoted words are in the row's recorded answer, in any state, or in the body of a relay
+row: one sent by the resolved question destination, tagged with the routing's answer tag or
+`tj-answer`, and `done` or `handed-off`. grant-lint.py checks that each grant quotes its row;
+it cannot prove that a person gave the answer. It is a consistency check, not a security
+boundary.
 
 ## Never
 
 - Never `--no-verify` a commit or `-n` a hook.
-- Never rewrite history: no rebase, no amend of another seat's commit, no force push.
+- Never rewrite history: no amend, no rebase, no force push.
 - Never write the ledger `spec/compiled/architecture.yml` except through `hyper_ledger.py` and
   `hypergraph_updater.py`, with the audit seat's Phase 3 reconciliation as `/hyper-audit`
   defines it. Never edit it by hand.

@@ -36,7 +36,9 @@
       "Bash(python3 .agents/scripts/hyper_lore.py reopen *)",
       "Bash(python .agents/scripts/hyper_lore.py reopen *)",
       "Bash(python3 .agents/scripts/hyper_lore.py review *)",
-      "Bash(python .agents/scripts/hyper_lore.py review *)"
+      "Bash(python .agents/scripts/hyper_lore.py review *)",
+      "Bash(python3 .agents/scripts/hyper_lore.py apply-review *)",
+      "Bash(python .agents/scripts/hyper_lore.py apply-review *)"
     ]
   },
   "env": {

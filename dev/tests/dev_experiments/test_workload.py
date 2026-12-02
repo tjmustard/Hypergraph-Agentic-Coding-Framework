@@ -22,6 +22,26 @@ def installed(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return run_arm.prepare_project(scratch, arm=0)
 
 
+def test_a_dirty_version_bump_cannot_fail_the_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R1: the install runs HEAD's installer, so an uncommitted HACF_VERSION edit is harmless."""
+    clone = tmp_path / "checkout"
+    subprocess.run(
+        ["git", "clone", "-q", "--local", "--no-hardlinks", str(run_arm.CHECKOUT), str(clone)],
+        check=True,
+        capture_output=True,
+    )
+    script = clone / "HACF-install.sh"
+    text = script.read_text(encoding="utf-8")
+    bumped = re.sub(r'^HACF_VERSION="[^"]*"', 'HACF_VERSION="9.9.9"', text, count=1, flags=re.M)
+    assert bumped != text
+    script.write_text(bumped, encoding="utf-8")  # dirty: uncommitted
+    monkeypatch.setattr(run_arm, "CHECKOUT", clone)
+    project = run_arm.prepare_project(tmp_path / "scratch", arm=0)
+    assert (project / ".agents" / "hacf-manifest.json").is_file()
+
+
 def test_lint(installed: Path) -> None:
     """Both slices pass the lint at confidence 9."""
     done = subprocess.run(

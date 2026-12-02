@@ -21,6 +21,11 @@ projects: {}
 # Rigs that are never HACF teams. A rig cannot be both here and in projects.
 ignore_rigs: []
 
+# The rigs whose lore `hyper_lore.py review-page --all-projects` puts on one page. Each must be
+# in projects. Nothing is listed unless you list it:
+#   lore_review: [my-project-hacf]
+lore_review: []
+
 # Memory in MB to keep free on top of a heavy job's declared need.
 reserve_mb: 2048
 
@@ -51,7 +56,8 @@ autopark:
   grace_minutes: 15
   # Most times one rig is parked in any 24 hours.
   max_parks_per_day: 3
-  # Rows with one of these tags are information only and never restore a parked rig.
+  # Tags that mark a row as information only: such a row never restores a parked rig. The list
+  # below is the default and is configurable: put your own routing tags here.
   fyi_tags: [hacf:update]
   # Seconds a restore may take before it counts as failed.
   restore_timeout_s: 900
