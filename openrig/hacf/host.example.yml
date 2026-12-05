@@ -38,6 +38,28 @@ seat_ram_mb: 330
 # Regular expressions over `ps -eo args` that mark other programs' heavy processes.
 foreign_heavy_patterns: []
 
+# A --gpu job waits while the GPU's utilisation is this percentage or more in two readings (1-100).
+gpu_busy_util_pct: 30
+
+# A --gpu job waits while the GPU has less than this much memory free, in MB.
+gpu_min_free_mb: 2048
+
+# Heavy-job lanes: 1 runs one heavy job at a time; 2 also lets one --gpu job and one CPU job run
+# together when both fit. Absent means 1. Left commented out until you decide to turn lanes on:
+#   heavy_lanes: 1
+
+# With two lanes, a second job starts only if this much memory, in MB, would still be free after
+# its need and the first job's unused need.
+concurrent_headroom_mb: 2048
+
+# With two lanes, the memory in MB a job that declares none counts as beside another job.
+undeclared_ram_mb: 6144
+
+# With two lanes, the swap-in rate in kB/s above which no second job starts, until two windows in
+# a row read below half of it. There is no default (absent: no limit); set it from the rates
+# measured on this machine:
+#   swapin_max_kbps: 1000
+
 # Files that list rigs you have paused, one name per line (absolute paths; ~ is allowed).
 paused_files: []
 
@@ -61,3 +83,32 @@ autopark:
   fyi_tags: [hacf:update]
   # Seconds a restore may take before it counts as failed.
   restore_timeout_s: 900
+
+# State continuity: the settings of `hacf-state.py` for this host. Empty by default, and checked
+# by `hacf-state.py plan`; the host tool checks only that it is a mapping. To use it, replace the
+# `{}` below with the keys you need, shown commented with placeholders:
+#
+#   state:
+#     # A name for this machine; needed to push, and held in the remote lease.
+#     host_label: my-machine
+#     # Required before any sync or push: files never taken, as globs relative to a root, or
+#     # absolute paths (~ is allowed).
+#     deny: ["**/*record*"]
+#     # The public age recipients a snapshot is encrypted to; needed to sync.
+#     age_recipients: [age1publicrecipient]
+#     # Where your age identity and deploy key live: only checked never to lie inside a root.
+#     key_paths: [~/.config/age/state-identity, ~/.ssh/state-deploy-key]
+#     # Rigs whose queue rows travel without their bodies; when absent, the shipped default holds.
+#     metadata_only_rigs: [kernel]
+#     rigs:
+#       my-project-hacf:
+#         # More files to take, each as <root>: <glob>; roots: project, hacf, rigspec, topology.
+#         allow: [{hacf: "notes/*.md"}]
+#         # Single files opened by exact path, a records-named one included.
+#         allow_exact: [{hacf: loops/one-loop-record.md}]
+#         # The hash you approved, as `hacf-state.py plan --rig <rig> --rules-hash` prints it.
+#         approved_rules_sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+#         # The private state repo, and the deploy key that may write to it.
+#         remote: git@example.invalid:me/my-project-state.git
+#         deploy_key: ~/.ssh/state-deploy-key
+state: {}

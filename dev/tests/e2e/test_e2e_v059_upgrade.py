@@ -297,10 +297,9 @@ def test_e2e_step01_upgrade_install(tmp_path: Path, upstream) -> None:
     assert settings["model"] == "sonnet"
     assert "Bash(make lint)" in settings["permissions"]["allow"]
     assert "Read(./secrets/**)" in settings["permissions"]["deny"]
-    # Selections kept: the upgrade only appends the absent readme key.
-    appended = "readme:\n  roadmap_path: docs/ROADMAP.md\n"
+    # Selections kept byte for byte: no readme key, so the README kit is not adopted.
     local = (project / ".agents/local/hacf.yml").read_bytes()
-    assert local == (LOCAL_SELECTIONS + appended).encode()
+    assert local == LOCAL_SELECTIONS.encode()
     for rel, sha in user_shas.items():
         assert sha256(project / rel) == sha, rel
     for rel in (".mcp.json", ".cursor/mcp.json"):

@@ -1,0 +1,52 @@
+# The shipped state rules (hacf.state/v1): which files of a rig's working state `hacf-state.py`
+# takes. Patterns are relative to one of four roots: project, hacf, rigspec, topology. `**/` spans
+# any number of directories, `*` and `?` stay in one segment, `{a,b}` is alternation.
+#
+# Allow is case-sensitive. Deny ignores case and always wins. This file is part of the rules hash
+# the person approves, so a change here needs a new approval on every host. The person's own rules
+# go in the `state:` block of host.yml, never here.
+schema: hacf.state/v1
+
+allow:
+  - project: "spec/process/**/*.md"
+  - project: "spec/active/*.md"
+  - project: "spec/compiled/*.md"
+  - project: "spec/compiled/architecture.yml" # only while git does not track it
+  - hacf: "current-run.md"
+  - hacf: "current-run-history-*.md"
+  - hacf: "current-run.*-final-*.md"
+  - hacf: "current-run.archive-*.md"
+  - hacf: "loops/*.md"
+  - hacf: "handoffs/*.md"
+  - hacf: "briefs/*.md"
+  - hacf: "drafts/*.md"
+  - rigspec: "**/*.{md,yml,yaml}"
+  - topology: "LEARNED.md"
+  - topology: "seats/*/LEARNED.md"
+  - topology: "seats/*/RECAP.md"
+
+deny:
+  - "**/*.bak*"
+  - "**/*.pre-*"
+  - "**/*.tgz"
+  - "**/*.pdf"
+  - "**/*.sqlite*"
+  - "**/*.jsonl"
+  - "**/.env*"
+  - "**/*{secret,credential,password}*"
+  - "**/*.{pem,key,p12,age}"
+  - "**/id_*"
+  - "state-repo/**"
+  - ".state-staging/**"
+  - "state-plan.txt"
+  - "state-last-files.txt"
+  - ".state.lock"
+  - "restored-queue/**"
+
+limits:
+  max_file_kb: 256
+  max_total_mb: 20
+  text_only: true
+
+# Rigs whose queue rows travel without their bodies.
+metadata_only_rigs: [kernel]

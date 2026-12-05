@@ -367,9 +367,8 @@ def test_upgrade_preserves(v059_project, run_install) -> None:
     assert settings["model"] == "sonnet"
     assert "Bash(make lint)" in settings["permissions"]["allow"]
     assert "Read(./secrets/**)" in settings["permissions"]["deny"]
-    # Every earlier byte is kept; the upgrade only appends the absent readme key.
-    appended = b"readme:\n  roadmap_path: docs/ROADMAP.md\n"
-    assert (project / ".agents/local/hacf.yml").read_bytes() == local_before + appended
+    # Every byte is kept; a project with no readme key has not adopted the README kit.
+    assert (project / ".agents/local/hacf.yml").read_bytes() == local_before
     assert (project / ".agents/skills/team-own/SKILL.md").read_text(encoding="utf-8") == own_skill
     for rel, sha in user_shas.items():
         assert sha256(project / rel) == sha, rel

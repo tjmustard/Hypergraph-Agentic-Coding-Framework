@@ -97,6 +97,9 @@ are never shipped as defaults. The kinds a person has granted before:
 - **mechanical Replans** the lead approves without a new question to the person;
 - **the lore copy-aside** — copying `lore_hypergraph.yml` and `lore/MAP.md` aside around each
   `hypergraph_updater.py` call and restoring them byte for byte.
+- **a private read** — one run that reads a private root the seats otherwise never read, with
+  the fields `protocol.md` lists under "Per-run grants" (subject, the person's words, row id,
+  runs, commit, roots, output, report, stop) and the `SPENT` mark when it is used up.
 
 Record a grant under `## Per-run grants` only when the person gives it, with their words quoted
 and the row id: `- <the grant> — "<their words>" (row <qitem-id>)`. Mark a used-up grant `SPENT`.
@@ -170,6 +173,10 @@ dispatched **by slice**, in the order of the mission's execution checklist
 - run each through `python3 "<Rig spec>/bin/hacf-host.py" job run --job <name> [--ram-mb N] [--gpu] -- …`,
   else `python3 "<project root>/openrig/hacf/bin/hacf-host.py" …` when the Rig spec has no `bin/hacf-host.py`;
 - Exit 75 means "busy, retry", never a verdict (OPS.md, "Host operations").
+
+**Other rigs' records.** A build or plan brief that may touch another rig's records carries a
+content-read limit up front: metadata only (names, sizes, times, hashes), the allowed paths
+written out literally, and no wildcard over the rigs, `~/.hacf/` or the specs roots.
 
 ### Dispatching a slice
 
@@ -264,6 +271,21 @@ count-check replans against stories:
    the replans.
 4. **Run `python3 .agents/scripts/hyper_spec.py lint --mission missions/<mission> --mission-close`.** It must exit 0;
    bring the proposed stories to the person with the other lore decisions.
+
+## Saving the rig's state
+
+`hacf-state.py` keeps an encrypted copy of this rig's working state (OPS.md, "State continuity").
+A rig with no `state:` setup skips this section (`plan` says so: `state.deny missing`, or the rig
+is not mapped).
+
+- **At each boundary** run `python3 "<Rig spec>/bin/hacf-state.py" sync --rig <rig> --boundary <kind>`.
+  The kind is `handoff` (a stage handoff), `slice-close` (an audit PASS), `mission-close`, `phase`
+  (you rewrote the run record's Phase line), or `manual`.
+- **Exit 3, 4 or 7 is a stop:** tell the person through the usual question route, and never widen a
+  rule yourself. Exit 75 is busy: retry later. Report any other failure to the person too.
+- **A `warning: remote LEASE held by` line** means another host took this rig over: tell the person.
+- **At slice close and mission close**, hand the operator a row to run `push`.
+- **Never run `push`, `restore` or `verify` yourself.**
 
 ## Checkpoint and handover prompts
 

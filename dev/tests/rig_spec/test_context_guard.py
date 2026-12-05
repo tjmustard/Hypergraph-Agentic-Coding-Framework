@@ -95,6 +95,10 @@ if argv[:2] == ["queue", "list"]:
     own = os.path.exists(os.path.join(d, "queue-%s.json" % dest))
     serve("queue-" + dest if own else "queue", "[]")
 if argv[:2] == ["queue", "create"]:
+    if "--body-file" in argv:
+        with open(argv[argv.index("--body-file") + 1]) as src:
+            with open(os.path.join(d, "bodies.log"), "a") as f:
+                f.write(src.read())
     serve("queue-create", "{}")
 if argv[:2] == ["seat", "launch"]:
     if "--plan" in argv:
@@ -1554,3 +1558,148 @@ def test_unknown_alert_failed_row_keeps_no_marker(world: World) -> None:
     (world.fake / "queue-create.exit").unlink()
     world.run(apply=True)
     assert today_marker(world).exists()
+
+
+# --- v0.6.10: no context sample since launch (OPR.99.0.23.3) -------------------------------
+
+NO_SAMPLE = "unknown: no context sample since launch"
+LAUNCH_AFTER_SAMPLE = "2026-11-24T03:01:00.250Z"  # SAMPLED_AT + 60 s
+LAUNCH_1S_AFTER_SAMPLE = "2026-11-24T03:00:01.250Z"  # SAMPLED_AT + 1 s
+LAUNCH_SID = "cccccccc-1111-2222-3333-444444444444"
+
+
+def unsampled_seat(w: World, state: str = "running", **kw) -> dict:
+    """A launched build-execute seat (busy unless told) whose contextUsage is not known."""
+    usage_dir(w)
+    fields = {
+        "startupCompletedAt": LAUNCH_AFTER_SAMPLE,
+        "contextUsage": {"availability": "unknown", "fresh": False},
+        "resumeToken": LAUNCH_SID,
+    }
+    fields.update(kw)
+    return seat(state=state, **fields)
+
+
+def known_usage(sampled_at: str = SAMPLED_AT) -> dict:
+    """A known, fresh contextUsage sampled at sampled_at, under the cap."""
+    return {"availability": "known", "fresh": True, "totalInputTokens": 1, "sampledAt": sampled_at}
+
+
+def unknown_since(w: World) -> dict:
+    """The guard's unknown record."""
+    return json.loads((w.home / ".hacf" / RIG / "unknown-since.json").read_text())
+
+
+def test_no_sample_since_launch_is_unknown_even_when_busy(world: World) -> None:
+    """MR 5: a busy seat with no sample since its launch is recorded as unknown."""
+    world.ps([lead(), unsampled_seat(world)])
+    result = world.run()
+    assert result.returncode == 0, result.stderr
+    state = unknown_since(world)
+    assert list(state) == [SEAT], state
+    assert state[SEAT]["reason"] == NO_SAMPLE
+    assert "reason=busy (agentActivity.state=running)" in world.line_for(SEAT)
+
+
+def test_no_sample_since_survives_busy_and_idle_ticks(world: World) -> None:
+    """MR 5: the first-seen time holds across a busy tick and an idle tick."""
+    path = write_unknown_since(world, 30, seat=SEAT)
+    first = json.loads(path.read_text())[SEAT]["since"]
+    world.ps([lead(), unsampled_seat(world)])
+    world.run()
+    assert unknown_since(world)[SEAT] == {"since": first, "reason": NO_SAMPLE}
+    world.ps([lead(), unsampled_seat(world, state="idle")])
+    world.run()
+    assert unknown_since(world)[SEAT] == {"since": first, "reason": NO_SAMPLE}
+    assert "reason=unknown (no attributable sample)" in world.log_lines[-1]
+
+
+def test_no_sample_alert_names_the_cause_and_the_doc(world: World) -> None:
+    """MR 5: past the threshold the alert body names the cause and OpenRig's doc."""
+    world.ps([lead(), unsampled_seat(world)])
+    write_unknown_since(world, 61, seat=SEAT)
+    result = world.run(apply=True)
+    assert result.returncode == 0, result.stderr
+    assert len(alert_creates(world)) == 2 and today_marker(world).exists()
+    assert any("note=alert raised for unknown" in ln for ln in world.log_lines), world.log_lines
+    body = (world.fake / "bodies.log").read_text()
+    assert "claude-status-line.md" in body
+    assert "no context sample since launch" in body
+    assert '("Feed both commands the same input")' in body
+    assert body.index("No context sample since launch:") < body.index("Check each seat's")
+
+
+@pytest.mark.parametrize("how", ["known-usage", "sidecar"])
+def test_a_sample_since_launch_is_not_flagged(world: World, how: str) -> None:
+    """MR 5: a known sample, or a sidecar of the resumeToken, taken at launch or later counts."""
+    if how == "known-usage":
+        n = unsampled_seat(world, startupCompletedAt=SAMPLED_AT, contextUsage=known_usage())
+    else:
+        n = unsampled_seat(world, startupCompletedAt=SAMPLED_AT)
+        sidecar(world, "x.json", LAUNCH_SID, 1000)
+    world.ps([lead(), n])
+    world.run()
+    assert unknown_since(world) == {}
+
+
+def test_a_sample_older_than_launch_is_flagged(world: World) -> None:
+    """MR 5: a sample 1 s before the launch belongs to the earlier occupant."""
+    n = unsampled_seat(world, startupCompletedAt=LAUNCH_1S_AFTER_SAMPLE, contextUsage=known_usage())
+    world.ps([lead(), n])
+    world.run()
+    assert unknown_since(world)[SEAT]["reason"] == NO_SAMPLE
+
+
+@pytest.mark.parametrize(
+    ("usage", "flagged"),
+    [(known_usage(), False), ({"availability": "unknown", "fresh": False}, True)],
+    ids=["known", "unknown"],
+)
+def test_no_launch_time_means_any_sample_counts(world: World, usage: dict, flagged: bool) -> None:
+    """MR 5: without startupCompletedAt there is no time condition."""
+    usage_dir(world)
+    world.ps([lead(), seat(state="running", contextUsage=usage, resumeToken=LAUNCH_SID)])
+    world.run()
+    assert list(unknown_since(world)) == ([SEAT] if flagged else [])
+
+
+def test_non_claude_and_stopped_seats_are_not_checked(world: World) -> None:
+    """MR 5: only running claude-code seats are checked."""
+    stopped = node(
+        "build.audit",
+        OTHER,
+        startupCompletedAt=LAUNCH_AFTER_SAMPLE,
+        contextUsage={"availability": "unknown", "fresh": False},
+        lifecycleState="stopped",
+    )
+    world.ps([lead(), unsampled_seat(world, runtime="codex"), stopped])
+    world.run()
+    assert unknown_since(world) == {}
+
+
+@pytest.mark.parametrize(
+    ("launch", "flagged"),
+    [(None, False), (LAUNCH_1S_AFTER_SAMPLE, True)],
+    ids=["no-launch-time", "flagged"],
+)
+def test_no_sample_check_never_changes_a_restart(
+    world: World, launch: str | None, flagged: bool
+) -> None:
+    """MR 5: an over-cap idle candidate restarts with the same calls, flagged or not."""
+    usage_dir(world)
+    usage = dict(known_usage(), totalInputTokens=200000)
+    extra = {} if launch is None else {"startupCompletedAt": launch}
+    world.ps([lead(), seat(contextUsage=usage, **extra)])
+    result = world.run(apply=True)
+    assert result.returncode == 0, result.stderr
+    assert [c[:2] for c in world.calls] == [
+        ["ps", "--nodes"],
+        ["queue", "list"],
+        ["ps", "--nodes"],
+        ["queue", "list"],
+        ["seat", "launch"],
+        ["seat", "launch"],
+        ["send", LEAD],
+    ]
+    assert "action=restart" in world.line_for(SEAT)
+    assert list(unknown_since(world)) == ([SEAT] if flagged else [])

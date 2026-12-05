@@ -20,11 +20,12 @@
 - per-seat model configuration with cost and token telemetry (v0.6.6);
 - per-seat config v2, seat presets and a progress report (v0.6.7);
 - host operations: a heavy-job scheduler, pause, resume, park and restore across rigs (v0.6.8);
-- a README standard with its checker, safety guards and procedural bulk lore approval (v0.6.9).
+- a README standard with its checker, safety guards and procedural bulk lore approval (v0.6.9);
+- rig state continuity, two-lane host scheduling with memory measurement, and fixes to the watcher and context guard (v0.6.10).
 <!-- /hacf:pitch -->
 
 <p align="center">
-    <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/releases/latest"><img src="https://img.shields.io/badge/release-v0.6.9-blue" alt="Latest Release"/></a>
+    <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/releases/latest"><img src="https://img.shields.io/badge/release-v0.6.10-blue" alt="Latest Release"/></a>
     <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/stargazers"><img src="https://img.shields.io/github/stars/tjmustard/Hypergraph-Agentic-Coding-Framework?style=social" alt="GitHub stars"/></a>
     <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/blob/main/LICENSE"><img src="https://img.shields.io/github/license/tjmustard/Hypergraph-Agentic-Coding-Framework" alt="License"/></a>
 </p>
@@ -175,6 +176,14 @@ What each release added or changed, oldest first. [CHANGELOG.md](CHANGELOG.md) h
 - Installed rules follow the project's language, with a new Node set.
 - OpenRig 0.7.26 accepted.
 
+### State continuity, host lanes and watcher fixes (v0.6.10)
+
+- Rig state continuity: `hacf-state.py` (`plan`, `scan`, `init`, `sync`, `push`, `restore`, `verify`) keeps an `age`-encrypted snapshot of a rig's working state in a private git repo and restores it at the same paths.
+- Two heavy-job lanes, one GPU job and one CPU job at once when both fit, with a swap-in guard. They are off by default.
+- The scheduler records each job's peak memory over its whole process tree, and measures GPU use instead of treating any listed GPU process as busy.
+- Kit findings: the README kit's project files are created only when you opt in (`--readme-kit`), and a roadmap item keeps its citation when it moves from Planned to Built.
+- Watcher and context-guard fixes: no duplicate upgrade request after an upgrade made during the watcher's run, no false checker break from an older baseline, and a Claude seat with no context sample since its launch is reported.
+
 ## ⚡ Get Started
 
 ### Supported Platforms
@@ -252,6 +261,7 @@ bash HACF-install.sh --dry-run               # print every write, merge and down
 | `--source=PATH` | Install from a commit of a local HACF git checkout instead of cloning (see below) |
 | `--ref=REF` | Commit, branch or tag in `--source` (default `HEAD`). Without `--source`, on a project installed from a local checkout: move to `REF` in that checkout |
 | `--rig[=DEST]` | Copy HACF's OpenRig team spec to `openrig/hacf/` (or DEST); never over an existing path |
+| `--readme-kit` | Install the README kit's project files: `docs/ROADMAP.md`, the `readme` key, and `tests/test_hacf_readme.py` for Python projects |
 
 Each consent flag is the consent for its own action; `-y` never downloads third-party code (the installer still clones the HACF upstream). The upstream changes only through `--repo-url` and `--branch`. The environment overrides `HACF_REPO_URL`, `HACF_BRANCH` and `HACF_UPSTREAM_URL` apply only with `HACF_TEST=1` (the end-to-end tests), and a non-`https://` upstream is refused outside tests. Every consent prompt and log line prints the effective upstream URL and commit.
 
@@ -609,6 +619,12 @@ The engine caps spending per phase (`autonomy.max_budget_usd_per_phase`) and per
 - Host operations: The effect of idle pane output on the auto-park grace is not measured.
 - Host operations: A signal sent straight to the `job run` process frees the heavy-job lock after its 10 second grace.
 - Host operations: Changes to host scripts outside HACF are not made, and the advisor experiment's run is not part of this release.
+- State continuity: a plain `restore` clone has no `boundaries` branch and no hooks, so `sync` and `push` exit 2 there; `restore --take-lease` leaves a ready checkout.
+- State continuity: a SIGTERM or an `age` failure is tested only through `restore`; in `sync` it is untested.
+- Host operations: a `--gpu` job queued by an older kit that fits in memory, and is held only by that kit's own GPU check, still holds a reservation until every rig on the host has upgraded to this release.
+- Host operations: two lanes are off by default and have not been observed on a real workload. With them on, a memory or swap freeze also holds a nested job that carries no lane token, and a job that could be admitted can be judged unfit.
+- Host operations: `host_gate.py status --json` prints the legacy holder record, including its token.
+- `--readme-kit` with `--files=`, `--mode=skills`, `--mode=ide` or `--mode=repair` writes no kit file and does not say so.
 - **Per-seat models** (v0.6.6): build-execute (`claude-sonnet-5-5`, medium) and desk-scribe (`claude-haiku-5-5`) ship as tiered defaults because they held in the H5 experiment; every other seat, including orch-lead, stays on `claude-opus-5-5`. The result is directional, in API list-price dollars, not the bill (`dev/telemetry/h5-v066.md`). The shipped model ids age while HACF is parked: override a retired id in `overrides.yml`. A fresh `rig up` runs each seat on the harness default until the commands seat-config-upgrade prints are run, and restoring to v0.6.5 leaves `overrides.yml`, which v0.6.5 does not read.
 - **Live seats' first-turn context** (about 48.7k-50.4k tokens) is above the headless probe's 36.9k-41.9k; not re-measured in v0.6.6.
 
@@ -642,6 +658,7 @@ The plan is kept in [docs/ROADMAP.md](docs/ROADMAP.md).
 - v0.6.8: host operations (`hacf-host.py`: the heavy-job scheduler, slice boundaries, pause, resume, park and restore, opt-in auto-park that is off by default, the idle point and the cross-rig status view), OpenRig 0.7.24 accepted, the dev-only test rig, host sweep and advisor experiment kit, and fixes to job-run signals, compat runs, the watcher, kit lookup, restore checks and auto-park's grace
   After this release HACF was paused while later versions were planned.
 - v0.6.9: the README standard (`hyper_readme.py check`, `/hyper-readme-kit`), safety guards (the lore origin gate, stricter git hooks, a grant lint, seat-rule merging, never-read denies, per-role git ban lists), procedural bulk lore approval, language-aware rules, OpenRig 0.7.26 accepted, and fixes to the park re-check and the host log
+- v0.6.10: rig state continuity (`hacf-state.py`), two-lane heavy-job scheduling with memory and GPU measurement (off by default), the opt-in README kit and other kit fixes, and fixes to the watcher and context guard
 
 ### Planned
 

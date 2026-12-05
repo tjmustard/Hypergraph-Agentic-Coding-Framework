@@ -112,7 +112,7 @@ data = {"version": version, "verdict": verdict,
         "baseline": base[0], "person_baseline": base[1],
         "watched_diff": {k: {"0.7.21": "differs"} for k in step.get(
             "watched", ["scope-audit.js"] if verdict == "REVIEW" else [])},
-        "help_diff": {}, "json_paths_added": {},
+        "help_diff": step.get("help_diff", {}), "json_paths_added": {},
         "harness": step.get("harness", {"agy": "ok" if verdict == "PASS" else "changed"}),
         "setup_error": step.get("setup_error", "npm: exit 2") if verdict == "SETUP-ERROR" else None,
         "timings": {},
@@ -607,7 +607,7 @@ def test_the_watcher_calls_rig_only_for_queue_create(w: Watch) -> None:
         (w.state / f"verdicts/{CAND}.json").unlink(missing_ok=True)
     rows = w.lines("rig.log")
     assert rows and all(r["argv"][:2] == ["queue", "create"] for r in rows)
-    assert (w.stub / "rig-version.log").read_text().split() == ["--version"] * 2
+    assert (w.stub / "rig-version.log").read_text().split() == ["--version"] * 4
 
 
 def test_corrupt_counters_are_moved_aside(w: Watch) -> None:

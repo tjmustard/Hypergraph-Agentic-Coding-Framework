@@ -82,6 +82,9 @@ def pytest_configure(config: pytest.Config) -> None:
     starts (a nested check.sh or pytest) run inside the same lease. HACF_HEAVY_LOCK=0 turns it off
     for one run. A wait that runs out ends the run with exit 75: the host was busy, retry later.
 
+    With HACF_DEV_COPY=1 and a live lock, state or config path, the controller exits 2 before
+    anything is opened (R291).
+
     First, on the controller only, it picks the run's CBM_RUNTIME_DIR (lead rulings P32, R65): the
     first that fits hyper_codegraph.py's socket budget (dir + 48 bytes <= 107) of (i) the caller's
     CBM_RUNTIME_DIR, when it is absolute and an existing dir, kept as it is and never created,
@@ -92,6 +95,14 @@ def pytest_configure(config: pytest.Config) -> None:
     """
     controller = not (hasattr(config, "workerinput") or os.environ.get("PYTEST_XDIST_WORKER"))
     if controller:
+        # A development copy never runs against the live lock, state or config (R291).
+        if str(DEV_SCRIPTS_DIR) not in sys.path:
+            sys.path.insert(0, str(DEV_SCRIPTS_DIR))
+        import host_gate
+
+        refusal = host_gate.dev_copy_refusal()
+        if refusal:
+            pytest.exit(refusal, returncode=2)
         import tempfile
 
         own = f"hacf-test-{os.getpid()}"
@@ -117,10 +128,6 @@ def pytest_configure(config: pytest.Config) -> None:
         return
     if not controller:
         return
-    if str(DEV_SCRIPTS_DIR) not in sys.path:
-        sys.path.insert(0, str(DEV_SCRIPTS_DIR))
-    import host_gate
-
     if host_gate.token_valid():
         return
     try:

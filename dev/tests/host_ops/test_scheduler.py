@@ -307,9 +307,19 @@ def test_the_head_goes_first_when_it_fits(sched) -> None:
     assert sched.ran() == ["head", "small"]
 
 
+def held_head(sched, *flags: str) -> tuple[subprocess.Popen, subprocess.Popen, Path]:
+    """A holder, and a head needing 10 MB more than MemAvailable: less than the holder uses."""
+    sched.host.write_config(PRIORITY + "reserve_after_minutes: 1\n")
+    sched.memory(10240)
+    holder, done = sched.blocker()
+    big = sched.job("big", "--rig", "hi", "--ram-mb", str(10250 - 2048), *flags)
+    sched.queued("big")
+    return big, holder, done
+
+
 def test_no_backfill_after_the_reservation_then_the_head_runs_first(sched) -> None:
     """P48: the host is reserved for the head; when memory frees it runs before the small job."""
-    big = big_head(sched)
+    big, holder, done = held_head(sched)
     sched.backdate("big", 5)
     small = sched.job("small", "--rig", "lo", "--wait-s", "30")
     sched.queued("small")
@@ -320,29 +330,48 @@ def test_no_backfill_after_the_reservation_then_the_head_runs_first(sched) -> No
     text = finish(sched.start([PY, str(TOOL), "job", "status"]))[1]
     assert reserved in text.splitlines()
     sched.memory(65536)
-    assert [finish(p)[0] for p in (big, small)] == [0, 0]
+    done.touch()
+    assert [finish(p)[0] for p in (holder, big, small)] == [0, 0, 0]
     assert sched.ran() == ["big", "small"]
 
 
 def test_the_reservation_ends_when_the_head_gives_up(sched) -> None:
     """P48: a head that exits 75 releases the reservation."""
-    big = big_head(sched, "--wait-s", "2")
+    big, holder, done = held_head(sched, "--wait-s", "2")
     sched.backdate("big", 5)
     small = sched.job("small", "--rig", "lo", "--wait-s", "30")
     sched.queued("small")
     still_waiting(small)
+    assert sched.status()["reserved"].startswith("reserved for: big (hi, tier 0) since ")
     code, _, err = finish(big)
     assert code == 75
-    assert "host busy: MemAvailable 10240 MB < 53248 MB; retry later (exit 75)" in err
-    assert finish(small)[0] == 0
+    assert "host busy: MemAvailable 10240 MB < 10250 MB; retry later (exit 75)" in err
+    assert sched.status()["reserved"] is None
+    done.touch()
+    assert [finish(p)[0] for p in (holder, small)] == [0, 0]
     assert sched.ran() == ["small"]
 
 
 def test_status_shows_a_blocked_head_before_the_reservation(sched) -> None:
-    """R194: `blocked head: <job> needs <N> MB`."""
-    big_head(sched)
+    """R194: `blocked head: <job> needs <N> MB`, for a head that fits once the holder ends."""
+    big, holder, done = held_head(sched)
     data = sched.status()
-    assert data["blocked_head"] == "blocked head: big needs 51200 MB" and data["reserved"] is None
+    assert data["blocked_head"] == "blocked head: big needs 8202 MB" and data["reserved"] is None
+    done.touch()
+    assert finish(holder)[0] == 0
+    assert big.poll() is None
+
+
+def test_status_shows_an_unfit_head_as_not_reserved(sched) -> None:
+    """R271: with no holder, a head that does not fit is named unfit, and holds no reservation."""
+    big_head(sched)
+    sched.backdate("big", 5)
+    data = sched.status()
+    assert data["blocked_head"] == (
+        "big: cannot start on this host now (need 53248 MB, available 10240 MB "
+        "(0 MB of it in HACF holders)); not reserved; keeps its place"
+    )
+    assert data["reserved"] is None
 
 
 # ------------------------------------------------------------------------------------ RAM, GPU
@@ -378,49 +407,38 @@ def private_path(sched, *tools: str) -> Path:
     return bin_dir
 
 
-def fake_smi(bin_dir: Path, apps: Path, rc: int = 0) -> None:
-    """A fake nvidia-smi printing the file `apps` for the compute-apps query only."""
-    script = bin_dir / "nvidia-smi"
-    script.write_text(
-        f"#!{PY}\nimport sys\n"
-        "assert sys.argv[1:] == ['--query-compute-apps=pid', '--format=csv,noheader']\n"
-        f"sys.stdout.write(open({str(apps)!r}).read())\nsys.exit({rc})\n"
-    )
-    script.chmod(0o755)
+def fake_smi(sched, bin_dir: Path, **answers: object) -> None:
+    """Put the host's fake `nvidia-smi` on the private PATH, answering `answers`."""
+    (bin_dir / "nvidia-smi").symlink_to(sched.host.smi.path)
+    sched.host.smi.set(**answers)
 
 
 def test_a_gpu_job_waits_on_nvidia_smi(sched) -> None:
-    """MR 2(c): a listed compute app keeps a --gpu job waiting; a CPU job is not held."""
-    bin_dir = private_path(sched, "ps")
-    apps = sched.host.base / "apps"
-    apps.write_text("424242\n")
-    fake_smi(bin_dir, apps)
+    """MR 2(c): a measured busy GPU keeps a --gpu job waiting; a CPU job is not held."""
+    fake_smi(sched, private_path(sched, "ps"), util=(95,))
     gpu = sched.job("gpu", "--gpu")
     sched.queued("gpu")
     still_waiting(gpu)
     assert finish(sched.job("cpu", "--wait-s", "10"))[0] == 0
-    apps.write_text("")
+    sched.host.smi.set()
     assert finish(gpu)[0] == 0
     assert sched.ran() == ["cpu", "gpu"]
 
 
-@pytest.mark.parametrize(("rc", "reason"), [(0, "gpu busy: 424242"), (9, "gpu busy: nvidia-smi")])
+@pytest.mark.parametrize(
+    ("rc", "reason"),
+    [(0, "gpu busy: utilisation 95% and 95% (≥ 30%)"), (9, "gpu busy: nvidia-smi failed (exit 9)")],
+)
 def test_a_busy_or_broken_gpu_exits_75(sched, rc: int, reason: str) -> None:
-    """The reason names the pid; a failing nvidia-smi is never a free GPU."""
-    bin_dir = private_path(sched, "ps")
-    apps = sched.host.base / "apps"
-    apps.write_text("424242\n")
-    fake_smi(bin_dir, apps, rc)
+    """The reason gives the figures; a failing nvidia-smi is never a free GPU."""
+    fake_smi(sched, private_path(sched, "ps"), util=(95,), rc=rc)
     code, _, err = finish(sched.job("gpu", "--gpu", "--wait-s", "0"))
     assert code == 75 and f"host busy: {reason}" in err, err
 
 
 def test_a_gpu_job_waits_on_a_foreign_pattern(sched) -> None:
     """D3: a process matching foreign_heavy_patterns blocks a --gpu job, and status lists it."""
-    bin_dir = private_path(sched, "ps")
-    apps = sched.host.base / "apps"
-    apps.write_text("")  # nvidia-smi lists nothing: the pattern alone holds the job
-    fake_smi(bin_dir, apps)
+    fake_smi(sched, private_path(sched, "ps"))  # an idle GPU: the pattern alone holds the job
     marker = f"hacf-foreign-{os.getpid()}-{time.monotonic_ns()}"
     sched.host.write_config(f"foreign_heavy_patterns: ['{marker}']\n")
     foreign = sched.start([PY, "-c", "import time; time.sleep(30)", marker])
@@ -438,10 +456,7 @@ def test_a_gpu_job_waits_on_a_foreign_pattern(sched) -> None:
 
 def test_a_gpu_job_whose_own_argv_matches_the_pattern_runs(sched) -> None:
     """Waiting HACF jobs are never foreign, or two --gpu waiters would block each other."""
-    bin_dir = private_path(sched, "ps")
-    apps = sched.host.base / "apps"
-    apps.write_text("")
-    fake_smi(bin_dir, apps)
+    fake_smi(sched, private_path(sched, "ps"))
     marker = f"hacf-own-{os.getpid()}-{time.monotonic_ns()}"
     sched.host.write_config(f"foreign_heavy_patterns: ['{marker}']\n")
     jobs = [

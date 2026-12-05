@@ -55,6 +55,12 @@ releases:
   - version: "0.6.8"
     source: 92a6708d94633a4a326e1dceffd0749285fbb3c9
     openrig_accepted: ["0.6.13", "0.7.16", "0.7.21", "0.7.23", "0.7.24"]
+  - version: "0.6.9"
+    source: e294e5da56feb877e764dc0ac1aec932f85419d6
+    openrig_accepted: ["0.6.13", "0.7.16", "0.7.21", "0.7.23", "0.7.24", "0.7.26"]
+  - version: "0.6.10"
+    source: 653c2df0dae73493f63aaff81e346718d4fe2d37
+    openrig_accepted: ["0.6.13", "0.7.16", "0.7.21", "0.7.23", "0.7.24", "0.7.26"]
 exclude:
   # HACF's own development records (private).
   - path: lore/
@@ -143,6 +149,9 @@ expected_skips:
   - versions: all
     nodeid: dev/tests/migration/test_migrate_specs.py::test_golden_plan_hacf_snapshot
     reason_contains: "8e9464e"
+  - versions: all
+    nodeid: dev/tests/installer/test_readme_scaffold.py::test_generated_module_passes_ruff
+    reason_contains: "could not import 'ruff'"
 top_level:
   - .agent
   - .agentignore

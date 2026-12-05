@@ -40,7 +40,9 @@
 # guard searches OpenRig's context-usage directory ($HACF_CONTEXT_USAGE_DIR, else
 # $OPENRIG_HOME/state/context-usage) for a sidecar whose session_id equals the resumeToken.
 # A seat unknown for more than `unknown_alert_minutes` (optional key of --caps, default 60) raises
-# one durable alert per rig per UTC day (state: ~/.hacf/<rig>/unknown-since.json).
+# one durable alert per rig per UTC day (state: ~/.hacf/<rig>/unknown-since.json). A running Claude
+# seat with no context sample since its launch (`startupCompletedAt`) is unknown whatever its
+# activity, and the alert names that cause.
 #
 # Exit 0 when it ran (restart or not), 1 when a launch or the note to orch-lead failed, 2 on usage
 # or a caps file it refuses.
@@ -87,6 +89,7 @@ CHECKPOINT_MESSAGES = {
         "The guard never restarts you."),
 }
 UNKNOWN_ALERT_MINUTES = 60
+NO_SAMPLE_REASON = "unknown: no context sample since launch"
 SAMPLE_SLACK = 2.0   # seconds: the transcript's mtime and sampledAt come from two writers
 SAMPLED_AT_RE = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})")
 ACTIVE_STATES = ("pending", "in-progress", "blocked")
@@ -395,6 +398,43 @@ class Guard:
                 best = (sampled, tokens, name)
         return None if best is None else (best[1], best[2])
 
+    def has_sample_since_launch(self, node):
+        """True when the seat has a context sample taken at or after its startupCompletedAt: its
+        own known contextUsage, or a sidecar whose session_id equals its resumeToken. Without a
+        readable launch time any such sample counts. It reads no transcript."""
+        launch = parse_sampled_at(node.get("startupCompletedAt"))
+
+        def since_launch(text):
+            sampled = parse_sampled_at(text)
+            return sampled is not None and sampled >= launch
+
+        usage = node.get("contextUsage")
+        if isinstance(usage, dict) and usage.get("availability") == "known":
+            if launch is None or since_launch(usage.get("sampledAt")):
+                return True
+        token = node.get("resumeToken")
+        if not isinstance(token, str) or not token:
+            return False
+        directory = usage_dir()
+        try:
+            names = sorted(os.listdir(directory))
+        except OSError:
+            return False
+        for name in names:
+            if not name.endswith(".json"):
+                continue
+            try:
+                with open(os.path.join(directory, name), encoding="utf-8") as f:
+                    sample = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if not isinstance(sample, dict) or sample.get("session_id") != token:
+                continue
+            sampled = parse_sampled_at(sample.get("sampled_at"))
+            if sampled is not None and (launch is None or sampled >= launch):
+                return True
+        return False
+
     def why_not(self, node):
         """None when the seat is a candidate, else the reason it is not."""
         if node.get("logicalId") == LEAD_ID:
@@ -677,10 +717,18 @@ class Guard:
         summary = "context-guard: %d seat(s) of %s unknown for over %d min (cannot attribute a context sample)" % (
             len(late), self.rig, self.unknown_minutes)
         lines = ["- %s: %s (unknown since %s)" % (seat, rec["reason"], rec["since"]) for seat, rec in late]
+        cause = ""
+        if any(rec["reason"] == NO_SAMPLE_REASON for _, rec in late):
+            cause = ("No context sample since launch: OpenRig's context collector is not in these "
+                     "seats' status line. Under OpenRig 0.7.28 and later a custom user `statusLine` "
+                     "wins over the launch collector. Wrap it as OpenRig's "
+                     "`daemon/docs/reference/claude-status-line.md` shows (\"Feed both commands the "
+                     "same input\"), then check that `state/context-usage/<seat>.json` advances."
+                     "\n\n")
         body = ("The context guard cannot attribute a context sample to these seats, so it does not "
-                "cap them:\n\n%s\n\nCheck each seat's status line collector and `rig ps --nodes "
+                "cap them:\n\n%s\n\n%sCheck each seat's status line collector and `rig ps --nodes "
                 "--full` (resumeToken vs contextUsage.sessionId). One alert per rig per UTC day.\n"
-                % "\n".join(lines))
+                % ("\n".join(lines), cause))
         self.send_alert(summary, body, marker, "unknown-%s-%s" % (self.rig, day))
 
     def tick(self):
@@ -719,6 +767,13 @@ class Guard:
                 if isinstance(seat, str) and (reason.startswith("unknown") or
                                               reason.startswith("transcript unknown")):
                     unknown[seat] = reason
+            # whatever why_not said (a busy seat included): in the unknown map only
+            try:
+                if (node.get("lifecycleState") == "running" and node.get("runtime") == "claude-code"
+                        and isinstance(seat, str) and not self.has_sample_since_launch(node)):
+                    unknown[seat] = NO_SAMPLE_REASON
+            except Exception as e:  # best effort; it never decides a restart
+                self.write("note=no-sample check failed (%s: %s)" % (type(e).__name__, e))
         try:
             self.track_unknown(unknown)
         except Exception as e:  # the alert is best effort; it never decides a restart

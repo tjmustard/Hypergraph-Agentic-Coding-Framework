@@ -89,6 +89,7 @@ Consent flags (each one is the consent for its action):
   --statusline               add a statusLine running `npx -y ccstatusline@latest`
   --migrate                  print (or, interactively, run) the v0.6.0 migration plan
   --rig[=DEST]  copy HACF's OpenRig team spec to openrig/hacf/ (or DEST); never over an existing path
+  --readme-kit               install the README kit's project files (docs/ROADMAP.md, the readme key, and for Python projects tests/test_hacf_readme.py)
 
 Other:
   --firewall=auto|off        render .agentignore into each selected IDE (default auto)
@@ -112,7 +113,7 @@ USAGE
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
-HACF_VERSION="0.6.9"
+HACF_VERSION="0.6.10"
 DEFAULT_REPO_URL="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework.git"
 DEFAULT_BRANCH="main"
 CBM_VERSION="0.12.1"
@@ -226,6 +227,7 @@ FIREWALL="auto"
 MCP_ENTRY_FLAG=""      # --no-mcp-entry (skip) | --mcp-entry (write) | "" (the manifest's record)
 MIGRATE=false
 STATUSLINE=false
+README_KIT=false      # --readme-kit was given
 FLAG_REPO_URL=""
 FLAG_BRANCH=""
 FLAG_SOURCE=""
@@ -744,6 +746,21 @@ def add_readme_key(path, dry, key, value):
     return 0
 
 
+def cmd_readmekey(args):
+    """readmekey FILE: exit 0 when FILE is a YAML mapping with a `readme` key (any value), else 1.
+
+    An absent, unreadable or non-mapping file has no key.
+    """
+    import yaml
+
+    try:
+        with open(args[0], encoding="utf-8") as handle:
+            data = yaml.safe_load(handle.read())
+    except (OSError, ValueError, yaml.YAMLError):  # ValueError: not UTF-8, or a bad scalar
+        return 1
+    return 0 if isinstance(data, dict) and "readme" in data else 1
+
+
 def cmd_localcfg(args):
     """localcfg FILE DRY KEY=VALUE[!] ...: set code_graph keys; `!` = given by flag (overwrite).
 
@@ -1207,6 +1224,7 @@ COMMANDS = {
     "bridges": cmd_bridges,
     "pointers": cmd_pointers,
     "readmefiles": cmd_readmefiles,
+    "readmekey": cmd_readmekey,
     "mcp": cmd_mcp,
     "localcfg": cmd_localcfg,
     "yamlget": cmd_yamlget,
@@ -1241,6 +1259,7 @@ parse_args() {
       --mcp-entry)             MCP_ENTRY_FLAG="write" ;;
       --migrate)               MIGRATE=true ;;
       --statusline)            STATUSLINE=true ;;
+      --readme-kit)            README_KIT=true ;;
       --dry-run)               DRY_RUN=true ;;
       --rig)                   RIG_REQUESTED=true; RIG_DEST="openrig/hacf" ;;
       --rig=*)                 RIG_REQUESTED=true; RIG_DEST="${1#--rig=}"
@@ -2273,12 +2292,18 @@ run_scaffold() {
 }
 
 readme_scaffold() {
-  # The README kit's own project files, each created only when absent (bootstrap and the full
-  # and system upgrades). Unlike the sync, nothing here is recorded in the manifest, and the
-  # README is only read.
+  # The README kit's own project files, for a project that opted in (--readme-kit, or a `readme`
+  # key already in .agents/local/hacf.yml), each created only when absent (bootstrap and the full
+  # and system upgrades). Unlike the sync, nothing here is recorded in the manifest, the README
+  # is only read, and nothing is ever removed.
   echo "📘  README kit (created only when absent; the files are yours):"
   if [ ! -f "$SRC/.agents/scripts/hyper_readme.py" ]; then
     echo "    ⏭️   this upstream ships no hyper_readme.py — skipping."
+    echo ""
+    return 0
+  fi
+  if ! $README_KIT && ! hx readmekey .agents/local/hacf.yml </dev/null; then
+    echo "    ⏭️   not adopted here; to add it, re-run with --readme-kit (or add a readme: key to .agents/local/hacf.yml)."
     echo ""
     return 0
   fi

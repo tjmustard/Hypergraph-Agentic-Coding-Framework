@@ -55,3 +55,31 @@ def test_rig_install_carries_the_host_tool_and_writes_no_host_config(
     assert stat.S_IMODE((copy / "bin" / "hacf-host.py").stat().st_mode) == 0o755
     for root in (config, home, project):
         assert list(root.rglob("host.yml")) == [], root
+
+
+def test_rig_install_carries_the_state_tool_and_its_rules(
+    tmp_path: Path, project: Path, scratch: Path, umask_022: None
+) -> None:
+    """OPR.99.0.20.6 MR 3: the tool byte-equal and 0755, and its shipped rules byte-equal."""
+    src, sha = make_local_source(tmp_path / "source", scratch)
+    home = tmp_path / "home"
+    home.mkdir()
+
+    run = run_installer(
+        scratch,
+        f"file://{tmp_path / 'source' / 'upstream.git'}",
+        project,
+        f"--source={src}",
+        f"--ref={sha}",
+        "-y",
+        "--ides=claude",
+        "--rig",
+        env={"HOME": str(home), "XDG_CONFIG_HOME": str(tmp_path / "xdg-config")},
+    )
+
+    assert run.returncode == 0, run.output
+    copy = project / "openrig" / "hacf"
+    for rel in ("bin/hacf-state.py", "state-allow.yml"):
+        assert (copy / rel).is_file(), rel
+        assert (copy / rel).read_bytes() == (src / "openrig" / "hacf" / rel).read_bytes(), rel
+    assert stat.S_IMODE((copy / "bin" / "hacf-state.py").stat().st_mode) == 0o755

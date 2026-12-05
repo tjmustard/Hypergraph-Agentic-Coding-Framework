@@ -433,19 +433,47 @@ python3 <Rig spec>/bin/hacf-host.py job run --job <name> [--ram-mb N] [--gpu] [-
 python3 <Rig spec>/bin/hacf-host.py job status
 ```
 
-- One heavy job runs at a time on this user's machine. `job run` exits with the command's own code.
+- One heavy job runs at a time on this user's machine, or two with the lanes on (below).
+  `job run` exits with the command's own code.
 - **Needs.** `--ram-mb` is the job's memory in MB: it starts only when `MemAvailable` reaches the
-  larger of 6144 MB and `--ram-mb` plus `reserve_mb`. `--gpu` also waits while `nvidia-smi` lists
-  a compute process or a process matches `foreign_heavy_patterns`.
+  larger of 6144 MB and `--ram-mb` plus `reserve_mb`.
+- **GPU.** `--gpu` also waits while a process matches `foreign_heavy_patterns`, while the GPU's
+  utilisation is `gpu_busy_util_pct` (default 30) or more in two readings 1 s apart, while less
+  than `gpu_min_free_mb` (default 2048) of its memory is free, or while `nvidia-smi` fails. A
+  process `nvidia-smi` merely lists does not count: `job status` shows that list under
+  `gpu apps (information only):`, and `--json` as `gpu_apps`.
 - **Tiers.** Jobs are served by their rig's tier in `priority`, then by arrival. The rig is
   `--rig`, else the seat's own.
 - **Order.** While the first job in line does not fit, a later job that fits may run (backfill),
   until the first has waited `reserve_after_minutes` (default 10). The machine is then reserved for
   it.
+- **A job that cannot start.** A job that would not fit even with no HACF job running (its memory,
+  or a GPU busy with other work) keeps its place and holds no reservation: `job run` and
+  `job status` show `<job>: cannot start on this host now (<reason>); not reserved; keeps its
+  place`. It is reserved again after two polls in which it would fit. After 30 minutes its rig's
+  update destination gets one information row.
+- **HACF's own processes.** A queued or holding job, the commands above it and the processes below
+  it are never counted as foreign or non-cooperating. `job status --json` lists them:
+  `ticket_pids` (the jobs' own processes) and `cooperating_pids` (the whole set). It is a
+  snapshot: read it again at each check.
 - During an idle point, only a mapped rig that is not at a boundary starts a job.
 - A command run inside a job runs at once, with no second wait.
 - A wait that runs out (`--wait-s`, default 3600 seconds) prints `host busy` and exits 75. So
   **exit 75 means busy: retry later. It is never a verdict** on the command.
+- **Two lanes.** With `heavy_lanes: 2` a CPU job and a `--gpu` job may run together, one in each
+  lane. The second starts only if `concurrent_headroom_mb` (default 2048) of `MemAvailable` would
+  still be free after its own need and the first job's unused need; a job that declares none counts
+  as `undeclared_ram_mb` (default 6144). Each lane has its own order, backfill and reservation.
+- **Swap guard.** With the lanes on and `swapin_max_kbps` set, no second job starts while the
+  host's swap-in rate is above it, and then not until two windows in a row below half of it have
+  passed. A lone job is never held. There is no default: the operator sets the value from the
+  swap-in rates measured on that host.
+- **What is recorded.** In `heavy-job.log`, a release line ends with `peak_mb=` (the job's peak
+  memory) and a second job's acquire line with `concurrent=` (the other job, the memory needed and
+  available). Beside the lock, `heavy-job.peaks.json` keeps older kits' peaks and
+  `heavy-job.swap.json` the swap-in sample and the guard's state.
+- **Reading the lanes.** `job status` and `status` show whether the lanes are on and, with them
+  on, each lane's holder, the queue by lane, the budget for a second job and the guard.
 
 ### The host config
 
@@ -456,6 +484,14 @@ spec lists every key; copy it there, edit the copy, and check it:
 ```sh
 python3 <Rig spec>/bin/hacf-host.py config check
 ```
+
+**The lane switch.** `heavy_lanes` is off by default (absent means 1: one job, as before); only the
+operator sets it to 2, after the watched rollout. `heavy_lanes: 1` is the instant rollback, and the
+switch is safe to flip either way, even while jobs run: a one-lane or older job waits for both
+lanes, and a lane job waits for it.
+
+**Development copies.** With `HACF_DEV_COPY=1`, for development copies only, the tool refuses the
+live lock, state and config under your home; it refuses them only while that variable is set.
 
 ### The rig's kit
 
@@ -684,6 +720,156 @@ space was left alone (two spaces with the label, or a detached one holding other
 usage.
 
 `bin/view-layout.sh` is deprecated. It behaves as before and now says so on stderr.
+
+## State continuity (hacf-state.py)
+
+`bin/hacf-state.py` keeps an encrypted snapshot of a rig's working state in a private git repo, one
+per project, and restores it at the same paths. Run `python3 <Rig spec>/bin/hacf-state.py <verb>
+--rig <rig>`; `--help` lists the flags. The rig must be mapped in `projects` of `host.yml`.
+
+### What it keeps, and what it never keeps
+
+- **Kept:** the files `state-allow.yml` allows under four roots (`project`, `hacf`, `rigspec`,
+  `topology`), plus your `state.rigs.<rig>.allow` and `allow_exact`; and the rig's open queue rows.
+  A row whose other end is in a `state.metadata_only_rigs` rig travels without its body.
+- **Never taken by the shipped rules:** transcripts, the OpenRig DB, memory, binaries, files that
+  are not UTF-8 text, and bulk (256 KB per file, 20 MB per set).
+- **Your `state.deny`** is what keeps out records-named files, plans and private trees. The shipped
+  rules have no records pattern, so add `**/*record*` and `**/*records*` and your private paths.
+  For one file, `allow_exact` lifts the deny patterns `*record*` and `*records*`, with or without
+  `**/`, and no other.
+- A denied file is never copied, but its content may be quoted inside an allowed file. That text
+  travels, encrypted.
+
+### Verbs, and who runs them
+
+- **The lead runs** `plan`, `scan`, `init` and `sync`.
+- **The operator runs** `push`, under the person's deploy-key grant.
+- **The person runs** `restore`, `verify --identity` and `push --check`.
+- `hacf-host.py restore` brings back a parked rig. It is a different command.
+
+| Command | What it does |
+|---|---|
+| `plan` | the dry run: counts, then new, denied and over-cap paths, and whether the rules are approved. `plan --rules-hash` prints the hash and what changed |
+| `scan` | the credential scan of what `plan` selects: `path:line:rule-id`, never the matched text |
+| `init` | creates the local checkout `~/.hacf/<rig>/state-repo/` and its hooks |
+| `sync --boundary <kind>` | commits one encrypted snapshot on the local `boundaries` branch; no network |
+| `push` | makes one commit on `main` and pushes it, fast-forward only. `push --check` checks the history and pushes nothing |
+| `restore --from <url or path> --identity <file>` | writes a snapshot back. `--commit <sha>` takes an older one; `--overwrite` replaces files that differ; `--show-state` only prints the `state:` block; `--take-lease` moves the rig to this host; `--drill --drill-root <dir>` writes under `<dir>` |
+| `verify --identity <file>` | checks a snapshot of the local checkout; `--commit <sha>` picks one; `--live` also compares the files on disk |
+
+### The person's setup, in order
+
+1. Generate a primary and a backup age identity (`age-keygen`).
+2. Keep the primary at a 0600 path outside every repo and every state root, and the backup offline
+   only.
+3. Put both public recipients in `state.age_recipients`, and both key paths in `state.key_paths`.
+4. Write `state.deny` and `state.host_label` (and `projects.<rig>`, if the rig is not mapped yet).
+5. Approve the hash that `plan --rules-hash` prints: write it as
+   `state.rigs.<rig>.approved_rules_sha256`. A changed rule, recipient or shipped rules file needs a
+   new approval.
+6. Create the private repo, empty (no README or first commit), with a write deploy key and branch
+   protection on `main` (no force-push, no deletion).
+7. Record `state.rigs.<rig>.remote` and `state.rigs.<rig>.deploy_key`.
+8. Run `init` (only now: it takes `host_label` and `remote` as they are, and a second run changes
+   nothing), then `sync --boundary manual`, then do the first push yourself (`push`).
+
+HACF never generates, copies or reads a key, except the `--identity` file at restore and verify,
+which it only hands to `age`. `push` hands the deploy key's path to ssh.
+
+**Carrying the identity to another machine:** by hand (a USB device you control, or a password
+manager), never through a repo, chat, queue row, `rig send` or a hosting service.
+
+### The restore order
+
+1. Install `age`, `git`, and the same HACF and OpenRig. Install the rig's spec, map `projects.<rig>`
+   in `host.yml`, and keep the same home path, topology root and spec path: `restore` refuses a root
+   that resolves elsewhere. The rig must not be running.
+2. Clone the project to the same path. It must be at the snapshot's `project_head` before step 5.
+3. Place the identity, at a 0600 path outside every repo and state root.
+4. Run `restore --show-state --rig <rig> --from <url> --identity <file>`. It writes to no root.
+   - **Read the printed `state:` block before you copy it.** It comes from the snapshot, which
+     anyone holding the public recipient can make. Read above all `allow` and `allow_exact`. A
+     `.git` path is refused whatever the block says.
+   - Write it into `host.yml`, add `host_label`, `key_paths`, `remote` and `deploy_key`, and check
+     that `plan --rules-hash` equals the hash shown.
+   - No verb prints `project_head`. Read it, then check that commit out:
+     `git -C ~/.hacf/<rig>/state-repo show origin/main:state.tar.age | age -d -i <identity file> | tar -xzOf - MANIFEST.json`
+5. Run `restore --rig <rig> --from <url> --identity <file>`. Files that differ stop it with nothing
+   written; look at them, then add `--overwrite`. Add `--take-lease` only for a real move: `--from`
+   must then equal `remote`, and the lease push goes first.
+6. Re-create or import the open rows from `~/.hacf/<rig>/restored-queue/` (RESTORE.md says which).
+   `restore` activates no row. It prints `OPEN-WORK.md` but writes no copy: save that output and
+   fill its `new id` column.
+
+Without `--take-lease`, a checkout that `restore` or `--show-state` cloned cannot `sync` or `push`:
+only a take-over gives it the hooks and the `boundaries` branch. A drill
+(`--drill --drill-root <dir>`) needs a clone of the project at `<dir>/project`; it skips only the
+running-rig check and never takes the lease.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | done |
+| 2 | usage, an unmapped rig, a `host.yml` problem, or a step that failed |
+| 3 | `scan` or `sync` found a credential; `push` or `push --check` found a bad commit |
+| 4 | `sync`, `push` or `restore`: rules not approved or `state.deny` missing; `sync`: no recipients |
+| 5 | `push` or `restore --take-lease`: another host's lease, not a fast-forward, or a rejected push |
+| 6 | `restore` or `verify`: a mismatch; `restore`: a file the local rules refuse; `--show-state`: no readable block |
+| 7 | a key path lies inside a root, or a staged file or commit holds key material |
+| 75 | busy: another run holds this rig's lock |
+
+**75 means busy and is never a verdict.** `plan` exits 0 whether or not the rules are approved.
+
+### The scan, and what it misses
+
+A clean scan does not prove a file holds no secret. A line that holds
+`hacf-state: allow <rule-id>` suppresses that one rule on that line, and `high-entropy` can fire
+alongside another rule on the same text, so each rule needs its own comment. To avoid stopping on
+ordinary names and paths, these no longer fire:
+
+- `high-entropy` on a joined name: 3 or more parts split by `_`, `-` or an inner `=`, each a word,
+  a number, a timestamp or a version tag, with at most one short lower-case hex part (4 to 16).
+  So a secret shaped `word-word-<up to 16 hex>` is missed.
+- `high-entropy` on a file path whose segments each look ordinary.
+- In the queue archive, each JSON value is judged alone: a context word in one field no longer
+  flags a token in another.
+- `secret-assignment` on `token:` or `token=` followed by lower-case letters only, so such a secret
+  is missed. In `token = password = <value>` on one line, the value is missed too.
+- `url-credentials` with a scheme over 32 characters, or a name or password over 256.
+
+### Take-over, leaks and growth
+
+- **Take-over:** `restore --take-lease` moves the lease to this host. A host that was offline then
+  gets exit 5 at its next push: it discards its unpushed local commits by re-cloning.
+- **A rejected push** followed by a remote move leaves local `main` diverged.
+- **Re-cloning:** move `~/.hacf/<rig>/state-repo/` aside and run `restore --take-lease` again. As any
+  restore, it needs the rig stopped and the project at that snapshot's `project_head`, and
+  `--overwrite` replaces newer files with the snapshot's: keep a copy of newer files first, put them
+  back, then `sync`.
+- **A plaintext leak that reaches the remote** cannot be removed without rewriting history, so the
+  person deletes and recreates the repo and rotates any exposed key.
+- **A leaked identity** reads every snapshot made for it: make a new identity and a new repo.
+- **Losing both identities loses every snapshot, by design.**
+- **Growth:** one snapshot per push. `push` warns when the local repo passes 500 MB; then start a
+  new repo for the new period, which is the person's act.
+
+### Limits and what is untested
+
+- The seat runs as the person's user, so the person's own git login stays usable by hand. The
+  deploy key bounds the tool, and branch protection bounds `main`.
+- `push` and `--take-lease` use the deploy key alone. A plain `restore` and `--show-state` clone an
+  ssh remote with your own ssh config.
+- A SIGTERM or an `age` failure in the middle of a run is untested.
+- A global `core.hooksPath` setting bypasses the state repo's `pre-commit` and `pre-push` hooks.
+  `push` still runs its own history check.
+- A re-run of `init` does not rewrite the hooks of an existing checkout; only `restore --take-lease`
+  does. So `push` is the gate on what leaves the host.
+- `restore --show-state` takes the rig lock and may clone the state repo.
+- `restore` and `verify` refuse an unknown companion name (a member that is neither a listed file
+  nor one that `sync` writes).
+- Real ssh and branch protection are untested: the person's setup is their first run.
 
 ## OPS-A: rig hacf's live spec only
 

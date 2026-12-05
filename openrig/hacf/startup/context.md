@@ -57,7 +57,8 @@
 6. Read `CULTURE.md` if it is not already in your context. It is short and it is the team's floor.
 
 7. Submit your startup proof: run the `rig startup-proof submit` command from the
-   "OpenRig startup orientation challenge" in your startup text, exactly as given.
+   "OpenRig startup orientation challenge" in your startup text, exactly as given. If your
+   startup text carries no such challenge, say so in your first report instead.
 
 Then, unless you are the lead, **wait**. An idle seat is correct here. The lead brings
 work through a queue handoff; nothing in this rig should be started because you found it

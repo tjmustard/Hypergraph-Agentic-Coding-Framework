@@ -84,7 +84,7 @@ COMMAND_KEYS = ("argv", "preflight", "prompts")  # executor keys that accept onl
 OUTBOX_DIR = ".hacf-outbox"
 # R20.3: the outbox entries an agent phase may leave. Approval entries are never among them.
 OUTBOX_WHITELIST = {
-    "hyper_ledger": ("ensure-node", "set-edges", "apply-review"),
+    "hyper_ledger": ("ensure-node", "set-edges", "apply-review", "mark"),
     "hyper_lore": ("propose", "note", "stale"),
     "hyper_spec": ("progress",),
 }

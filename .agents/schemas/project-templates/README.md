@@ -9,6 +9,7 @@ Fixed by the standard (keep as it is):
   a colon, then one bullet per released version, oldest first, each ending "(vX.Y.Z);" and the last
   "(vX.Y.Z).";
 - the Features shape: one "### <title> (vX.Y.Z)" subsection per released version, oldest first;
+- citations move with the item: a Built entry keeps, as indented lines, the citations it had under Planned (the rule in the doc seat's release refresh);
 - the References section.
 
 Set per project: the name, the tagline, the intro, the badge slug (owner/repository) and the
@@ -126,6 +127,7 @@ The plan is kept in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ### Built
 - v0.1.0: {{FIRST_RELEASE_TITLE}}
+  - {{CITATION, carried from Planned, if it had one}}
 
 ### Planned
 

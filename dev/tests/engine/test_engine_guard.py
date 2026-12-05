@@ -312,6 +312,47 @@ def test_outbox_moved_and_whitelisted(tmp_git_repo: GitRepo, run_script, tmp_pat
     assert es.slice_record(repo)["failure_type"] == "gate_stopped"
 
 
+def test_outbox_mark_entry_is_whitelisted(tmp_path: Path) -> None:
+    """The `mark` entry hypergraph_updater.py --apply writes under HACF_OUTBOX is accepted."""
+    args = he.hyper_ledger.normalize_args("mark", {"status": "dirty", "ids": ["alpha"]})
+    entry = he.hyper_ledger.write_outbox_entry(tmp_path / "outbox", "mark", args)
+    assert entry.name == "000001-mark.json"
+    assert he.outbox_problems(entry.parent) == []
+
+
+def test_outbox_mark_phase_is_collected_and_replayed(
+    tmp_git_repo: GitRepo, run_script, tmp_path
+) -> None:
+    """A phase that leaves a `mark` entry passes collection, and the engine replays it."""
+    repo = es.engine_repo(tmp_git_repo, run_script)
+    es.ledger_cli(repo, run_script, "ensure-node", "--id", "alpha", "--dimension", "Module")
+    repo.commit("ledger node")
+    entry = {"tool": "hyper_ledger", "op": "mark", "args": {"status": "dirty", "ids": ["alpha"]}}
+    body = (
+        "if phase == 'execute':\n"
+        f"    (outbox / '000001-mark.json').write_text(json.dumps({entry!r}))\n" + es.AUDIT_PASS
+    )
+    code = _fake_run(repo, tmp_path, body)
+    record = es.slice_record(repo)
+    assert [e for e in es.events(repo) if e["event"] == "outbox_refused"] == []
+    assert (code, record["status"], record["failure_type"]) == (0, "audited", None)
+    ledger = repo.git("show", f"{record['integration_commit']}:spec/compiled/architecture.yml")
+    statuses = {node["id"]: node["status"] for node in yaml.safe_load(ledger)["nodes"]}
+    assert statuses["alpha"] == "dirty"
+
+
+@pytest.mark.parametrize(
+    ("op", "kind"),
+    [(op, "an approval entry") for op in he.APPROVAL_OPS]
+    + [(op, "outside the whitelist") for op in ("migrate-v2", "init", "remove-node")],
+)
+def test_outbox_ledger_entries_still_refused(tmp_path: Path, op: str, kind: str) -> None:
+    """Accepting `mark` lets no approval op or other ledger op through (R20.3)."""
+    name = f"000001-{op}.json"
+    (tmp_path / name).write_text(json.dumps({"tool": "hyper_ledger", "op": op, "args": {}}))
+    assert he.outbox_problems(tmp_path) == [f"{name}: hyper_ledger {op} is {kind}; rejected"]
+
+
 def test_credential_shape_is_scope_violation(tmp_git_repo: GitRepo, run_script) -> None:
     """Credential shapes on added lines are scope_violation; the report never holds the value."""
     repo = es.engine_repo(tmp_git_repo, run_script)

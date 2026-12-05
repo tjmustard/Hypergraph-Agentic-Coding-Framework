@@ -31,6 +31,7 @@
 #                               ${XDG_STATE_HOME:-$HOME/.local/state}/hacf/evidence)
 #   HACF_WATCH_HARNESSES        comma list of community harnesses to smoke (default agy)
 #   HACF_WATCH_UPGRADE_DESTINATION   the upgrade rows' session (default none)
+#   HACF_WATCH_STATUSLINE_WRAPPER  the status-line wrapper whose collector path is checked on a host change (default $HOME/.openrig/bin/openrig-status-line.sh)
 #   HACF_WATCH_FAILURE_NOTIFY_CMD    run by --failure-notify (the unit's OnFailure=) as
 #                               <cmd> "<title>" "<line>"; visible only while the user is logged in
 #
@@ -613,6 +614,8 @@ print(json.load(open(sys.argv[1], encoding="utf-8"))["accept"]["sha"])
 PY
         )
         finish accepted "$evidence" yes
+        # P174: a self-test break that persists is reported once more per accepted version
+        python3 "$helper" watch-state --state-dir "$state" --stream self-test --event rearm >/dev/null 2>>"$state/run.log" || failed_io=1
         python3 - "$V" "$evidence/verdict.json" >>"$T/integrity.tsv" 2>>"$state/run.log" <<'PY'
 import json, sys
 print(sys.argv[1], json.load(open(sys.argv[2], encoding="utf-8"))["integrity"], sep="\t")
@@ -675,8 +678,28 @@ installed_step() {
     log "installed: $out"
 }
 
+# The self-test can run for over 20 minutes, so the version is read again before the upgrade plan.
+# The first change's old version is kept; an unparsable or failed read keeps both values.
+installed_reread() {
+    local raw out from to
+    raw=$(timeout 30 "$rig" --version 2>&1 | head -c 200)
+    if ! out=$(python3 "$helper" watch-installed --state-dir "$state" --raw="$raw" \
+        2>>"$state/run.log"); then
+        failed_io=1
+        out=unparsed
+    fi
+    case $out in
+    "first "*) installed=${out#* } ;;
+    "changed "*)
+        read -r _ from to <<<"$out"
+        installed=$to changed_from=${changed_from:-$from}
+        ;;
+    esac
+    log "installed: re-read $out"
+}
+
 # --- step 5: the checker self-test on the installed version ----------------------------------------
-selftest_line="not run"
+selftest_line="not run" selftest_version=""
 self_deferred() { # self_deferred <why>
     local why=$1 out
     selftest_line="deferred: $why"
@@ -691,6 +714,7 @@ self_deferred() { # self_deferred <why>
             "${out##* }" "$why" "$state" "$state")"
 }
 selftest_step() {
+    selftest_version=$installed # the version addressed here; a later re-read may move `installed`
     local ev src_rc out result text ref latch
     if [[ -z $installed ]]; then
         self_deferred "$unparsed_why"
@@ -807,15 +831,54 @@ upgrade_step() {
 }
 
 # --- step 7: the host's version changed ------------------------------------------------------------
+# collector_line: does the context collector path the status-line wrapper hard-codes still exist?
+# An OpenRig upgrade can move it. Only the matched paths are read from the wrapper or printed.
+collector_line() {
+    local wrapper=${HACF_WATCH_STATUSLINE_WRAPPER:-${HOME-}/.openrig/bin/openrig-status-line.sh}
+    local openrig_home=${OPENRIG_HOME:-${HOME-}/.openrig}
+    local matches match path result results=""
+    if [[ ! -f $wrapper ]]; then
+        printf 'no wrapper at %s' "$wrapper"
+        return
+    fi
+    matches=$(grep -oE '[^[:space:]"'"'"'=;]*context-collector\.cjs' -- "$wrapper" | awk '!seen[$0]++')
+    if [[ -z $matches ]]; then
+        printf 'the wrapper names no collector path'
+        return
+    fi
+    while IFS= read -r match; do
+        case $match in
+        '$HOME/'*) path=${HOME-}/${match#*/} ;;
+        '${HOME}/'*) path=${HOME-}/${match#*/} ;;
+        '$OPENRIG_HOME/'*) path=$openrig_home/${match#*/} ;;
+        '${OPENRIG_HOME}/'*) path=$openrig_home/${match#*/} ;;
+        *) path=$match ;;
+        esac
+        if [[ $path != /* || $path == *'$'* || $path == *'~'* ]]; then
+            result="unparsed: $match"
+        elif [[ -f $path ]]; then
+            result="ok $path"
+        else
+            result="MISSING $path"
+        fi
+        results+="${results:+; }$result"
+    done <<<"$matches"
+    printf '%s' "$results"
+}
+
 after_step() {
-    local request
+    local request collector summary
     [[ -n $changed_from ]] || return 0
     request=$(python3 "$helper" watch-upgrade fulfilled --state-dir "$state" 2>>"$state/run.log") ||
         request="unknown (upgrade.json unreadable)"
+    collector=$(collector_line)
+    summary="OpenRig host: $changed_from -> $installed"
+    [[ "; $collector" != *"; MISSING "* ]] || summary+=" (status-line collector missing)"
     notify_verify=yes
-    notify "OpenRig host: $changed_from -> $installed" "request: $request" "$state" \
-        "$(printf 'The host'\''s OpenRig changed from %s to %s.\n\nRequest: %s\nchecker self-test (HACF'\''s checker against a fresh npm copy of %s, not the host'\''s install): %s\n\nState: %s\nHistory: %s/history.log' \
-            "$changed_from" "$installed" "$request" "$installed" "$selftest_line" "$state" "$state")"
+    notify "$summary" "request: $request" "$state" \
+        "$(printf 'The host'\''s OpenRig changed from %s to %s.\n\nRequest: %s\nchecker self-test (HACF'\''s checker against a fresh npm copy of %s, not the host'\''s install): %s\nstatus-line collector: %s\n\nState: %s\nHistory: %s/history.log' \
+            "$changed_from" "$installed" "$request" "${selftest_version:-$installed}" "$selftest_line" \
+            "$collector" "$state" "$state")"
     notify_verify=no
 }
 
@@ -840,6 +903,7 @@ tail_steps() {
     log "tail: start"
     installed_step
     selftest_step
+    installed_reread
     upgrade_step
     after_step
     dropped_step

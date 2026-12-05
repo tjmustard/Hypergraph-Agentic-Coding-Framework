@@ -516,6 +516,49 @@ def test_sigterm_to_the_holder_kills_the_childs_group(lock: Path, tmp_path: Path
 # -------------------------------------------------------------------------------------- status
 
 
+def lane_status(tmp_path: Path, config: str) -> tuple[dict, list[str]]:
+    """`status --json` and the text lines, on a temp host.yml and host state dir."""
+    path = tmp_path / "config" / "hacf" / "host.yml"
+    path.parent.mkdir(parents=True)
+    path.write_text(config)
+    env = {"XDG_CONFIG_HOME": str(tmp_path / "config"),
+           "HACF_HOST_STATE_DIR": str(tmp_path / "host")}  # fmt: skip
+    code, out, err = finish(gate("status", "--json", **env))
+    assert code == 0, err
+    data = json.loads(out)
+    code, out, err = finish(gate("status", **env))
+    assert code == 0, err
+    return data, out.splitlines()
+
+
+def test_status_with_one_lane_says_the_lanes_are_off(lock: Path, tmp_path: Path) -> None:
+    """OPR.99.0.22.7 MR 3: today's lines and the one `lanes:` line."""
+    data, lines = lane_status(tmp_path, "")
+    assert "lanes: 1 (two-lane scheduling off)" in lines, lines
+    assert "holder: none" in lines
+    assert not any(ln.startswith(("lane ", "concurrent budget", "swap guard")) for ln in lines)
+    assert data["lane_view"]["swap_guard"]["state"] == "off"
+
+
+def test_status_with_two_lanes_shows_lanes_budget_and_swap(lock: Path, tmp_path: Path) -> None:
+    """OPR.99.0.22.7 MR 3: the same lane, swap and budget lines as `job status`."""
+    lock.parent.mkdir(parents=True)
+    lock.with_suffix(".swap.json").write_text(
+        json.dumps({"pswpin": 1, "at": time.time(), "kbps": 4000.0, "window_s": 60.0})
+    )
+    data, lines = lane_status(tmp_path, "heavy_lanes: 2\nswapin_max_kbps: 1000\n")
+    print("\n".join(lines))
+    for wanted in ("lanes: 2 (heavy_lanes from host.yml)", "lane cpu: none", "lane gpu: none",
+                   "concurrent budget: ", "swap-in: 4000.0 kB/s (over 60 s)",
+                   "swap guard: blocked (swapin_max_kbps 1000) since "):  # fmt: skip
+        assert any(ln.startswith(wanted) for ln in lines), (wanted, lines)
+    assert not any(ln.startswith("holder:") for ln in lines), lines
+    view = data["lane_view"]
+    assert view["lanes"] == {"cpu": None, "gpu": None}
+    assert view["concurrent_budget_mb"] == data["mem_available_mb"] - 2048
+    assert "blocked_since" not in json.loads(lock.with_suffix(".swap.json").read_text())
+
+
 def test_status_reports_a_dead_holder_as_stale(lock: Path) -> None:
     """A record whose pid is dead is `stale` and never printed as the holder."""
     pid = dead_pid()
@@ -607,6 +650,59 @@ def test_workers_hint(lock: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 # --------------------------------------------------------------------------------- the probe
+
+
+def mapped_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A checkout with its own host_gate.py and hacf-host.py, bound to rig `alpha` in host.yml."""
+    root = tmp_path / "checkout"
+    for rel in ("dev/scripts/host_gate.py", "openrig/hacf/bin/hacf-host.py"):
+        (root / rel).parent.mkdir(parents=True)
+        shutil.copyfile(REPO_ROOT / rel, root / rel)
+    config = Path(os.environ["XDG_CONFIG_HOME"]) / "hacf" / "host.yml"
+    config.parent.mkdir(parents=True)
+    config.write_text(f"schema: hacf.host-config/v1\nprojects:\n  alpha: {root}\n")
+    monkeypatch.delenv("OPENRIG_SESSION_NAME", raising=False)
+    return root
+
+
+def acquired_rigs(path: Path) -> list[str]:
+    """The rig of each acquire line of the lock's log."""
+    log = path.with_suffix(".log").read_text().splitlines()
+    return [next(w for w in ln.split() if w.startswith("rig=")) for ln in log if " acquire " in ln]
+
+
+def test_the_checkout_root_names_the_rig_through_host_gate(
+    lock: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no --rig and no session, the rig of the checkout the gate sits in; never the cwd's."""
+    root = mapped_checkout(tmp_path, monkeypatch)
+    run = [PY, str(root / "dev" / "scripts" / "host_gate.py"), "run", "--job", "j", "--", "true"]
+    subprocess.run(run, env=child_env(), cwd=tmp_path, check=True, timeout=60)
+    outside = [PY, str(TOOL), "run", "--job", "j", "--", "true"]
+    subprocess.run(outside, env=child_env(), cwd=root, check=True, timeout=60)
+    assert acquired_rigs(lock) == ["rig=alpha", "rig=-"]
+
+
+def test_run_takes_a_rig_that_reaches_the_ticket(
+    lock: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`run --rig x` beats the session and the checkout, in the ticket, the record and the log."""
+    root = mapped_checkout(tmp_path, monkeypatch)
+    state = Path(os.environ["HACF_HOST_STATE_DIR"])
+    seen = tmp_path / "seen.json"
+    job = (
+        "import json, pathlib\n"
+        f"ticket = next(pathlib.Path({str(state)!r}, 'queue').glob('*.json'))\n"
+        f"record = pathlib.Path({str(lock.with_suffix('.json'))!r})\n"
+        "rigs = [json.loads(p.read_text())['rig'] for p in (ticket, record)]\n"
+        f"pathlib.Path({str(seen)!r}).write_text(json.dumps(rigs))\n"
+    )
+    gate_script = root / "dev" / "scripts" / "host_gate.py"
+    argv = [PY, str(gate_script), "run", "--job", "j", "--rig", "x", "--", PY, "-c", job]
+    env = child_env(OPENRIG_SESSION_NAME="build-execute@beta")
+    subprocess.run(argv, env=env, check=True, timeout=60)
+    assert json.loads(seen.read_text()) == ["x", "x"]
+    assert acquired_rigs(lock) == ["rig=x"]
 
 
 def test_the_probe_script_runs_under_the_lock(lock: Path, tmp_path: Path) -> None:

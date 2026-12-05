@@ -153,3 +153,14 @@ def test_protocol_and_guidance_follow_the_routing_config() -> None:
     for name in ("lead.md", "architect.md"):
         path = RIG_DIR / "agents" / "hacf" / "guidance" / name
         assert "resolve --section routing" in squash(path.read_text(encoding="utf-8")), name
+
+
+def test_step_7_says_what_to_do_without_a_challenge() -> None:
+    """OPR.99.0.22.8 MR 3: startup step 7 covers a start-up text with no startup-proof challenge."""
+    text = (RIG_DIR / "startup" / "context.md").read_text(encoding="utf-8")
+    step = re.search(r"^7\. .*?(?=\n\n)", text, re.M | re.S)
+    assert step, "context.md has no step 7"
+    assert (
+        "If your startup text carries no such challenge, say so in your first report instead."
+        in squash(step.group(0))
+    )

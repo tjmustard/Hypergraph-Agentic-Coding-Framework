@@ -1,6 +1,6 @@
-"""No document promises a version for an item v0.6.6 to v0.6.9 deferred (OPR.0.6.6.1 to .9.2).
+"""No document promises a version for an item v0.6.6 to v0.6.10 deferred (OPR.0.6.6.1 to .10.1).
 
-The README and the CHANGELOG's `[Unreleased]` and `[0.6.9]` to `[0.6.6]` sections may name a
+The README and the CHANGELOG's `[Unreleased]` and `[0.6.10]` to `[0.6.6]` sections may name a
 deferred item but never pair one with a `v0.6.` or `v0.7.` version as a target.
 A "line" here is one bullet (a bullet and its wrapped continuation lines). Released sections
 (`[0.6.5]` and older) are history and are not scanned. `docs/ROADMAP.md` is deliberately not
@@ -52,6 +52,19 @@ DEFERRED = (
     re.compile(r"language `none` is sticky"),
     re.compile(r"`--files=python-rules`"),
     re.compile(r"README's `--files` table"),
+    # v0.6.10's deferrals and carried items (OPR.0.6.10.1)
+    re.compile(r"in `sync` it is untested"),  # V9
+    re.compile(r"[Nn]ot yet observed live|not been observed on a real workload"),  # V16, V37, V66
+    re.compile(r"until every rig on the host\s+has upgraded"),  # V20
+    re.compile(r"`ps` fallback and the macOS path are untested"),  # V27, V36, V65
+    re.compile(r"ledger descriptions are close to the size limit"),  # V39, V46
+    re.compile(r"citation placeholder is not part of"),  # V45
+    re.compile(r"no script checks that a DOI"),  # V47
+    re.compile(r"refuses some harmless `git` command forms"),  # V48
+    re.compile(r"alert says it does not cap the listed seats"),  # V49, V50
+    re.compile(r"no test replays the OpenRig watcher"),  # V51
+    re.compile(r"wrapper\s+names no collector path instead of"),  # V52
+    re.compile(r"remote test runners"),  # V55
 )
 TARGET = re.compile(r"\bv0\.[67]\.\d+")
 
@@ -75,12 +88,12 @@ def _bullets(text: str) -> list[str]:
 
 
 def _changelog_sections() -> str:
-    """The `[Unreleased]` and `[0.6.9]` to `[0.6.6]` sections of the CHANGELOG."""
+    """The `[Unreleased]` and `[0.6.10]` to `[0.6.6]` sections of the CHANGELOG."""
     text = CHANGELOG.read_text(encoding="utf-8")
     start = text.index("## [Unreleased]")
     end = text.index("## [0.6.5]")
     section = text[start:end]
-    assert all(f"## [0.6.{n}]" in section for n in (9, 8, 7, 6))
+    assert all(f"## [0.6.{n}]" in section for n in (10, 9, 8, 7, 6))
     return section
 
 

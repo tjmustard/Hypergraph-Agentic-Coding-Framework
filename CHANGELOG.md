@@ -7,6 +7,234 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.10] - 2026-12-05
+
+### Security
+- `hacf-state.py push` and the state checkout's pre-commit hook scan `state.tar.age` for key
+  markers too, header and payload.
+
+### Changed
+- The README standard keeps citations with a roadmap item when it moves from Planned to Built,
+  and the doc seat's release refresh lists any that were not carried.
+- The startup steps say what to do when there is no startup-proof challenge, and the lead's
+  dispatch guidance limits content reads of other rigs' records up front.
+- The installer creates the README kit's project files (`docs/ROADMAP.md`, the `readme` key,
+  `tests/test_hacf_readme.py`) only with `--readme-kit` or when `.agents/local/hacf.yml` already
+  has a `readme:` key; otherwise it prints how to opt in. Existing files are never removed.
+- `hacf-state.py scan`: high-entropy treats timestamps, version tags, an inner `=` and one short
+  hex part as parts of an identifier; `sync` scans the queue archive one JSON value at a time;
+  `token` followed by a lower-case word is not a secret assignment.
+- `hacf-state.py scan`: high-entropy judges a file path by its segments and skips joined words;
+  url-credentials is bounded and linear.
+- `hacf-state.py restore` re-applies the local approved rules to every member, refuses any
+  `.git` path and unknown companion names, and gains `--show-state`, which prints the
+  snapshot's `state:` block and its local hash without writing.
+
+### Added
+- `job status` and `host_gate.py status` show both lanes, the concurrent budget and the swap-in
+  rate; with two lanes, a swap-in guard (`swapin_max_kbps`) holds a second job back while the host
+  swaps.
+- Tests pin the two-lane scheduler against the v0.6.8 and v0.6.9 scheduler files by sha; an older
+  client nested under a GPU-lane job stops waiting after 30 s.
+- With two lanes, each lane keeps its own order, backfill and reservation; a reserved head short of
+  memory or swap headroom holds both lanes, and a job started inside a lane holder never reserves.
+- Two heavy-job lanes (one GPU job and one CPU job at once, when both fit with
+  `concurrent_headroom_mb` to spare), behind `heavy_lanes` in host.yml. They are off by default;
+  with `heavy_lanes` absent or 1 there is one lane, which decides as before except that a job that
+  cannot start on this host is no longer reserved for and a busy GPU is measured.
+- The host scheduler records each job's process group and peak memory (`peak_mb=` in
+  heavy-job.log), measures older kits' jobs from outside, and shows the host swap-in rate in
+  `job status`.
+- `HACF_DEV_COPY=1` makes a development copy refuse the live heavy-job lock, state and config.
+- State continuity docs: an OPS.md section (verbs and who runs them, the person's setup, the
+  restore order, exit codes, leaks, take-over and the scan's limits) and the lead's sync and push
+  duties in `lead.md`. `HACF-install.sh --rig` carries `bin/hacf-state.py` and `state-allow.yml`.
+- `hacf-state.py plan --rig <rig>` (`openrig/hacf/bin/`), the dry run of rig state continuity: it
+  resolves the rig's four roots, applies the shipped rules and your `state:` block of host.yml
+  (deny always wins and ignores case; text and size caps), prints a counts-first summary and the
+  rules hash with whether you have approved it, and writes the full listing to
+  `~/.hacf/<rig>/state-plan.txt`. It reads the bytes of no excluded file, follows no symlink, and
+  exits 7 when a `state.key_paths` path lies inside a root. `plan --rules-hash` prints the hash and
+  what changed against the approved rule set.
+- The shipped state rules, `openrig/hacf/state-allow.yml` (`hacf.state/v1`).
+- `hacf-state.py scan --rig <rig>`, a standard-library credential scanner over the files `plan`
+  selects. It prints `<root>/<path>:<line>:<rule-id>` only, never the matched text, and exits 3 on
+  a finding. A line that holds `hacf-state: allow <rule-id>` suppresses that one rule on that line
+  and is listed as `(allowed)`. A line may match more than one rule (`high-entropy` often joins
+  another), and each needs its own comment. A clean scan does not prove a file holds no secret.
+- The `state` host.yml key, empty by default and documented in `host.example.yml`.
+  `hacf-host.py config check` accepts any mapping; `hacf-state.py plan` checks its contents.
+- `hacf-state.py init --rig <rig>` creates the local state checkout `~/.hacf/<rig>/state-repo/`
+  with its fixed files and its `pre-commit` and `pre-push` hooks (ciphertext and three fixed files
+  only; `main` only, to the configured remote only).
+- `hacf-state.py sync --rig <rig> --boundary <kind>` stages what `plan` selects with the rig's open
+  queue rows and their bodies (not those of metadata-only rigs), scans it, and commits one tar.gz
+  with a manifest and `RESTORE.md`, encrypted with `age` to `state.age_recipients`, on the local
+  `boundaries` branch. It reads no identity and uses no network. It exits 3 on a finding, 4 without
+  an approval, `state.deny` or a recipient, 7 on key material and 75 when another run holds the
+  lock, and prints `unchanged` when nothing changed. `plan` now prints the age of the last sync.
+  Nothing is pushed yet. `age` is required.
+- `hacf-state.py restore --rig <rig> --from <url|path> --identity <file>` and `verify`. `restore`
+  clones or fetches the state repo and writes the snapshot of `origin/main` (or `--commit`) back to
+  the same absolute paths. It writes nothing unless the roots match, the project is at the recorded
+  HEAD, no rig of that name is running, every archive member is a regular file the manifest vouches
+  for (exit 6) and no existing file differs (`--overwrite`). It then verifies the live files, prints
+  `RESTORE.md` and `OPEN-WORK.md` and copies the queue files to `~/.hacf/<rig>/restored-queue/`; it
+  creates no queue row. `--drill --drill-root <dir>` restores under another dir and skips only the
+  running-rig check. `verify` checks a snapshot, and with `--live` the files, and exits 6 on a
+  mismatch.
+- `hacf-state.py push --rig <rig>` and the lease. It makes one commit on `main` from the newest
+  `boundaries` tree, fetches, and refuses (exit 5, never merging) a `LEASE` that names another
+  host, a non-fast-forward or a rejected push. It checks every outgoing commit (exit 3, or 7 for
+  key material) and moves local `main` only when all checks pass. It pushes `main` alone, to
+  `state.rigs.<rig>.remote`, with `deploy_key` and no ssh agent identity or user ssh config.
+  `push --check` runs the same checks over the whole history and pushes nothing; commits already
+  published may carry an earlier approval. `restore --take-lease` pushes a new `LEASE` first,
+  writes only if that push succeeds, and leaves the checkout ready to `sync` and `push`. `sync`
+  warns when the remote lease names another host.
+
+### Fixed
+- The context guard reports a Claude seat that has had no context sample since its launch, even
+  while it is busy, and its daily alert names the cause (a custom status line without OpenRig's
+  collector) and the OpenRig doc to follow.
+- The OpenRig watcher re-reads the host's OpenRig version before planning upgrades, so an
+  upgrade made during its run no longer sends a duplicate request, and its host-change notice
+  names the whole change, the version it self-tested, and whether the status-line wrapper's
+  collector path still exists.
+- The OpenRig watcher's checker self-test no longer reports a false break when only the older
+  person-accepted baseline's help differs, and a break that persists is reported again each time
+  the watcher accepts a new OpenRig version.
+- A heavy job's memory is measured over its whole process tree, so a job that starts its work in
+  a new session (`setsid`) no longer reads about 1 MB in `job status`, the peaks file or
+  `peak_mb=`; stopping such a job now stops that work too.
+- HACF's own heavy jobs carry their rig from the checkout they run from (after `--rig` and
+  `OPENRIG_SESSION_NAME`), a rig-less acquire logs its parent, and `host_gate.py run` takes `--rig`.
+- The host scheduler measures GPU use (utilisation in two readings and free VRAM) instead of
+  treating any listed GPU process as busy; a queued head that cannot start on a HACF-empty host no
+  longer holds a reservation; and a queued or holding job's own processes are never counted as
+  foreign or non-cooperating (`job status --json` gains `ticket_pids` and `cooperating_pids`).
+- The workflow engine accepts the `hyper_ledger mark` outbox entry that
+  `hypergraph_updater.py --apply` writes, so an engine phase that follows `/hyper-execute` no
+  longer fails as `scope_violation`.
+- `lead.md` lists the private read among the per-run grant kinds, as its count of five already
+  said.
+- `hacf-state.py`'s exit-code table no longer says `push` exits 4 for missing recipients; only
+  `sync` checks them.
+
+### Residue
+- `hacf-state.py scan` and `sync` no longer stop on ordinary file paths, identifiers, stamps and
+  queue archive text as if they were high-entropy secrets.
+- `hacf-state.py push` and the state checkout's pre-commit hook find key markers inside a file that
+  starts with an age header.
+- `hacf-state.py restore` refuses any `.git` path and re-applies your approved rules to every
+  member, so a forged snapshot cannot write the project's git hooks.
+- The `url-credentials` rule of `hacf-state.py scan` is bounded, so a long line scans in linear
+  time.
+- `hacf-state.py`'s own exit-code table no longer says `push` exits 4 for missing recipients.
+
+### Known issues
+- State continuity: a plain `restore` clone has no `boundaries` branch and no hooks, so `sync` and
+  `push` exit 2 there; `restore --take-lease` leaves a ready checkout.
+- State continuity: a plain `restore` and `restore --show-state` clone an ssh remote with your own
+  ssh config.
+- State continuity: a rejected `push` followed by a move of the remote leaves local `main`
+  diverged; re-clone as `openrig/hacf/OPS.md` describes.
+- A SIGTERM or an `age` failure is tested only through `restore`; in `sync` it is untested.
+- State continuity: a global `core.hooksPath` bypasses the state checkout's hooks, and a second
+  `init` does not rewrite the hooks of an existing checkout. `push` is the gate on what leaves the
+  host.
+- The credential scan misses some shapes, such as the second value of `token = password = <value>`,
+  and does not check the grammar of an age file's header; `openrig/hacf/OPS.md` ("The scan, and
+  what it misses") lists the scan's limits.
+- Not yet observed live: state continuity against a running rig, a real remote, ssh or branch
+  protection; two-lane scheduling and the swap-in guard on a real workload; and the GPU-busy
+  measure against a real `nvidia-smi`, a GPU load or several GPUs.
+- State continuity: `restore --show-state` takes the rig lock and may clone `state-repo/`.
+- A `--gpu` job queued by an older kit that fits in memory, and is held only by that kit's own GPU
+  check, still holds a reservation, so jobs behind it wait. This lasts until every rig on the host
+  has upgraded to this release.
+- `job status` runs `nvidia-smi` on every call, and a busy `--gpu` job at the head of the queue
+  costs about 1 s per evaluation.
+- Memory measurement has limits: the peaks file is not locked against two samplers; a job held
+  in-process has no peak; a job that ends before the first sample (0.2 s) logs no `peak_mb`; shared
+  pages are counted more than once; a double-forked process is neither measured nor stopped; the
+  stop snapshot misses process groups made later; the memory of an older kit's in-process holder is
+  not counted; and the `ps` fallback and the macOS path are untested.
+- With two lanes (off by default), a memory or swap freeze also holds a nested job that carries no
+  lane token, and the cannot-fit rule has no 6,144 MB floor for a second job, so a job that could
+  be admitted can be judged unfit.
+- `host_gate.py status --json` prints the legacy holder record, including its token. The record is
+  a local file of the same user.
+- `--readme-kit` with `--files=`, `--mode=skills`, `--mode=ide` or `--mode=repair` writes no kit
+  file and does not say so.
+- State continuity: `sync` records a rig spec or topology it cannot resolve as `absent` and still
+  commits.
+- State continuity: a SIGKILL leaves the staging directory behind (under `$XDG_RUNTIME_DIR` until
+  logout), and a restore that fails partway through writing leaves the files already written.
+- State continuity: on a new machine, `restore` needs the rig's spec to be listed by
+  `rig specs ls`; the restore order in `openrig/hacf/OPS.md` says to install the spec but does not
+  say this.
+- State continuity: `restore --drill` still clones into `~/.hacf/<rig>/state-repo/`.
+- State continuity: `restore --take-lease` can take the lease and then fail while writing, and the
+  history check does not scan file names for key markers.
+- State continuity: `scan` runs without an approved rules hash, and shares `plan`'s exit 7.
+- Stopping a heavy job signals the process group of every descendant, including a group the
+  descendant joined that is not the job's own.
+- Bulk lore approval is on, and the lore gate is procedural: a record of `apply-review` shows a
+  human-run path and cannot prove that a person chose.
+- The grant lint (`grant-lint.py`) is a consistency check: it cannot prove that a person answered.
+- Seat-rule merging, the never-read file and the git ban lists hold on a seat only after the
+  operator applies the rules and the probe in `openrig/hacf/OPS.md` passes.
+- Bash ban lists are defense in depth only, not a boundary.
+- The context guard still reports some seats as unknown. A running Claude seat with no context
+  sample since its launch is now listed even while it is busy, and the daily alert names the likely
+  cause; fixing that seat's status line is a manual step.
+- Removing a recorded `ask` rule is not supported by `seat-rules.py --merge-from`, because it would
+  loosen a seat.
+- OpenRig's own launch asks are a pinned copy in `seat-rules.py` (`OPENRIG_LAUNCH_ASK`) with no
+  compat capture, so a change upstream is not detected.
+- `seat-rules.py --check --merge-from` takes no `--role`, so it cannot refuse a `--drop` of a role
+  deny; the path that emits the rules does.
+- A bulk apply that fails in one project cannot be run again from the same export once another
+  project marked it used: a new review page is needed.
+- `apply-review` has no mapping for retire or review: a decision on a node that is not PROPOSED is
+  skipped.
+- Some documents still list only the five single-node gated verbs and not `apply-review`:
+  `docs/Whitepaper.md`, the rig's `startup/protocol.md`, `guidance/audit.md` and
+  `guidance/resolve.md`, `GEMINI.md` and its installed template, and
+  `.agents/schemas/autonomy_prompt.md`.
+- `review-check` accepts a hand-built export whose `warrant_source` is `none` while a warrant is
+  present, and records it as `none`.
+- `dev/scripts/check.sh` does not run `hyper_firewall.py check`, so a drift of the rendered
+  settings is caught only by the compat run.
+- A detected project language `none` is sticky, so its `--lang` notice prints once.
+- `--files=python-rules` on an install that has no recorded language is refused until the next
+  full upgrade.
+- The README's `--files` table names the Python rule targets and not the Node ones.
+
+### Carried
+- Carried: many component ledger descriptions are close to the size limit, some nodes list no
+  inputs or outputs, and one gate-text test file is mapped to no node.
+- Carried: the README template's citation placeholder is not part of `hyper-init`'s interview.
+- Carried: no script checks that a DOI cited by a Planned item moved with it to Built.
+- Carried: the lore gate hook refuses some harmless `git` command forms (`git -C <dir> commit`, a
+  `$NAME` message argument), and the never-read file's parser accepts an inline `#`, a named file
+  that is absent and unbalanced parentheses.
+- Carried: the context guard's alert says it does not cap the listed seats, which can be wrong for
+  a seat last sampled before its launch, and the guard's failure path for the no-sample check has
+  no test.
+- Carried: no test replays the OpenRig watcher accepting a new version within the same run.
+- Carried: with an unreadable status-line wrapper, the OpenRig watcher reports that the wrapper
+  names no collector path instead of saying it cannot read it.
+- Carried: running CPU-only heavy jobs on remote test runners.
+
+### Upgrade note
+- The scheduler and state changes reach a project's rig only when its rig spec is upgraded with
+  `seat-config-upgrade.py apply`, not by the installer alone.
+- An installed supervisor learns the new `state` key of `host.yml` only after the operator
+  refreshes it.
+- Two lanes stay off until `heavy_lanes: 2` is set in `host.yml`.
+
 ## [0.6.9] - 2026-12-02
 
 ### Added

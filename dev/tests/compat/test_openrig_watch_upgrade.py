@@ -39,6 +39,11 @@ stub = os.environ["STUB_DIR"]
 argv = sys.argv[1:]
 if argv == ["--version"]:
     path = os.path.join(stub, "rig.version")
+    calls = os.path.join(stub, "rig.version-calls")
+    after = os.path.join(stub, "rig.version.after")  # the host upgraded after the first call
+    if os.path.exists(after) and os.path.exists(calls) and os.path.getsize(calls):
+        path = after
+    open(calls, "a").write("--version\n")
     if os.path.exists(path):
         print(open(path).read())
     sys.exit(0)
@@ -401,9 +406,45 @@ def test_help_lists_only_the_baselines_with_a_difference(b: Box) -> None:
     oc.watch_record(b.state, CAND, "REVIEW", str(ev), True)
     assert json.loads((b.state / f"verdicts/{CAND}.json").read_text())["help"] == ["y"]
     version = _listed_with_baseline(b, True)
-    result, text = _judge(b, version, help_diff=diff)
+    result, text = _judge(b, version, help_diff=diff, baseline="y")
     assert result == "broke" and 'help: expected [] got ["y"]' in text
     assert _expectation(b, version) is None
+
+
+def test_rule_1_ignores_a_person_baseline_help_difference(b: Box) -> None:
+    """The older person baseline may differ: recorded fixed with that difference, then ok."""
+    version = _listed_with_baseline(b, True)
+    run = {"baseline": version, "person_baseline": "0.7.16",
+           "help_diff": {version: {}, "0.7.16": CHANGED}}  # fmt: skip
+    result, text = _judge(b, version, **run)
+    assert result == "recorded-fixed", text
+    assert _expectation(b, version)["help"] == ["0.7.16"]
+    assert _judge(b, version, **run)[0] == "ok"
+
+
+def test_rule_1_an_own_baseline_help_difference_is_broke(b: Box) -> None:
+    """A difference against the version's own baseline is still broke, and not recorded."""
+    version = _listed_with_baseline(b, True)
+    result, text = _judge(b, version, baseline=version, person_baseline="0.7.16",
+                          help_diff={version: CHANGED, "0.7.16": {}})  # fmt: skip
+    assert result == "broke" and f'help: expected [] got ["{version}"]' in text
+    assert _expectation(b, version) is None
+
+
+def test_rearm_clears_only_the_latch(tmp_path: Path) -> None:
+    """The counts stay, the next setup notifies again and an unknown event still raises."""
+
+    def event(name: str) -> str:
+        return oc.watch_state(tmp_path, name, None, None, "self-test")
+
+    assert [event("setup"), event("setup")] == ["notify-setup 1", "quiet 2"]
+    assert event("rearm") == "ok"
+    stream = json.loads((tmp_path / "counters.json").read_text())["streams"]["self-test"]
+    assert stream["setup_errors"] == 2 and stream["no_verdict"] == 2
+    assert stream["notified"] is False
+    assert event("setup") == "notify-setup 3"
+    with pytest.raises(oc.CompatInputError):
+        event("bogus")
 
 
 @pytest.mark.parametrize("source", ["fixed", "watcher-verdict", "first-result"])
@@ -627,6 +668,46 @@ def test_a_fail_without_a_basis_is_one_row_per_version(b: Box) -> None:
     ]
     assert (b.state / f"selftest/{version}.nobasis").exists()
     assert b.notes().count(f"selftest {version} no-expectation FAIL") == 2
+
+
+def test_a_persisting_break_renotifies_once_per_watcher_accept(b: Box) -> None:
+    """P174: one row, latched, then exactly one more after the watcher's own accept."""
+    version = _listed_with_baseline(b, True)
+    b.installed(version)
+    b.npm(version)
+    bad = {"verdict": "REVIEW", "rc": 3}
+    broke = f"OpenRig watcher: checker broke (self-test {version})"
+    b.plan_compat(bad)
+    b.day()
+    assert b.summaries().count(broke) == 1
+    b.day(now="2026-11-27T06:20:00Z")
+    assert b.summaries().count(broke) == 1  # no new version: latched
+    b.npm(CAND, {CAND: INTEGRITY})
+    b.plan_compat({"verdict": "PASS", "accept": "accepted", "rc": 0, "sha": b.sha}, bad)
+    b.day(now="2026-11-28T06:20:00Z")
+    assert [c["argv"][0] for c in b.compat_calls()] == [CAND, version]
+    assert f"OpenRig {CAND}: accepted locally (watcher)" in b.summaries()
+    assert b.summaries().count(broke) == 2
+    b.plan_compat(bad)
+    b.day(now="2026-11-29T06:20:00Z")
+    assert b.summaries().count(broke) == 2
+
+
+def test_the_live_0_7_26_sequence_is_not_broke(b: Box) -> None:
+    """The 12-04 shape: only the older person baseline's help differs."""
+    version = _listed_with_baseline(b, True)
+    b.installed(version)
+    b.npm(version)
+    b.plan_compat({"verdict": "PASS", "rc": 0, "baselines": [version, "0.7.16"],
+                   "help_diff": {version: {}, "0.7.16": CHANGED}})  # fmt: skip
+    proc = b.day()
+    assert proc.returncode == 0, proc.stderr
+    recorded = [f"OpenRig checker self-test: expectation recorded for {version}"]
+    assert b.summaries() == recorded
+    proc = b.day(now="2026-11-27T06:20:00Z")
+    assert proc.returncode == 0, proc.stderr
+    assert b.summaries() == recorded
+    assert f"selftest {version} ok " in b.notes()
 
 
 @pytest.mark.parametrize("why", ["npm unavailable", "budget", "gate"])
@@ -1095,3 +1176,109 @@ def test_the_now_seam_is_validated(b: Box) -> None:
     """--now takes one UTC stamp."""
     for bad in ("now", "2026-11-26", "2026-11-26 06:20:00"):
         assert b.run("--now", bad).returncode == 2
+
+
+# ---------------------------------------------------------------------------------------------
+# OPR.99.0.23.2: the version is read again before the upgrade step; the collector line
+
+SECRET = "abc123"
+
+
+def _upgrades_mid_run(b: Box, first: str, then: str) -> None:
+    """The next run's `rig --version` prints `first` once, then `then`."""
+    (b.stub / "rig.version-calls").unlink(missing_ok=True)
+    b.installed(first)
+    (b.stub / "rig.version.after").write_text(then, encoding="utf-8")
+
+
+def _host_rows(b: Box) -> list[dict]:
+    return [r for r in b.rows() if _summary(r).startswith("OpenRig host:")]
+
+
+def test_an_upgrade_during_the_run_sends_no_duplicate_request(b: Box) -> None:
+    """The 12-04 shape: the host reaches CAND while the self-test runs on INSTALLED."""
+    _accept_day(b)
+    b.day()
+    assert len(b.to(OPERATOR)) == 1
+    _upgrades_mid_run(b, f"{INSTALLED} (abc)", f"{CAND} (def)")
+    b.plan_compat({"verdict": "PASS", "rc": 0})
+    proc = b.day()
+    assert proc.returncode == 0, proc.stderr + b.notes()
+    assert [c["argv"][0] for c in b.compat_calls()] == [INSTALLED]
+    assert len(b.to(OPERATOR)) == 1
+    assert b.upgrade()["done"] == {CAND: "fulfilled"}
+    (row,) = _host_rows(b)
+    assert _summary(row) == f"OpenRig host: {INSTALLED} -> {CAND}"
+    assert f"fresh npm copy of {INSTALLED}, not the host's install" in row["body"]
+    assert "installed: re-read changed" in (b.state / "run.log").read_text()
+
+
+def test_a_reread_keeps_the_first_changed_from(b: Box) -> None:
+    """Two changes in one run: the notice reads first -> newest."""
+    b.mem(100)
+    b.installed("0.1.0")
+    b.day()
+    _upgrades_mid_run(b, "0.1.1", "0.1.2")
+    assert b.day().returncode == 0
+    (row,) = _host_rows(b)
+    assert _summary(row) == "OpenRig host: 0.1.0 -> 0.1.2"
+
+
+def test_an_unparsable_reread_keeps_the_first_value(b: Box) -> None:
+    """Garbage on the second read: the plan still gets the first version."""
+    _accept_day(b)
+    _upgrades_mid_run(b, f"{INSTALLED} (abc)", "rig: broken")
+    proc = b.day()
+    assert proc.returncode == 0, proc.stderr + b.notes()
+    assert b.upgrade()["open"]["from"] == INSTALLED and len(b.to(OPERATOR)) == 1
+    assert "installed: re-read unparsed" in (b.state / "run.log").read_text()
+
+
+@pytest.mark.parametrize("case", ["none", "ok", "missing", "home", "tilde", "unnamed"])
+def test_the_collector_line(case: str, b: Box) -> None:
+    """One line in the host-change notice; nothing else of the wrapper is printed."""
+    wrapper = b.tmp / "wrapper.sh"
+    literal = b.tmp / "collector" / "context-collector.cjs"
+    in_home = b.tmp / "home" / "x" / "context-collector.cjs"
+    named, result = {
+        "none": (None, f"no wrapper at {wrapper}"),
+        "ok": (str(literal), f"ok {literal}"),
+        "missing": (str(literal), f"MISSING {literal}"),
+        "home": ("$HOME/x/context-collector.cjs", f"ok {in_home}"),
+        "tilde": ("~/x/context-collector.cjs", "unparsed: ~/x/context-collector.cjs"),
+        "unnamed": ("/opt/other.cjs", "the wrapper names no collector path"),
+    }[case]
+    if case in ("ok", "home"):
+        target = literal if case == "ok" else in_home
+        target.parent.mkdir(parents=True)
+        target.write_text("", encoding="utf-8")
+    if named is not None:
+        wrapper.write_text(f'node "{named}"\nTOKEN={SECRET}\n', encoding="utf-8")
+    env = {"HACF_WATCH_STATUSLINE_WRAPPER": str(wrapper)}
+    b.mem(100)
+    b.installed(INSTALLED)
+    b.day(**env)
+    b.installed(CAND)
+    proc = b.day(**env)
+    assert proc.returncode == 0, proc.stderr
+    (row,) = _host_rows(b)
+    assert f"status-line collector: {result}" in row["body"].splitlines()
+    flag = " (status-line collector missing)" if case == "missing" else ""
+    assert _summary(row) == f"OpenRig host: {INSTALLED} -> {CAND}{flag}"
+    seen = [proc.stdout, proc.stderr, json.dumps(b.rows()), json.dumps(b.lines("notify.log"))]
+    seen += [p.read_text(errors="replace") for p in b.state.rglob("*") if p.is_file()]
+    assert SECRET not in "".join(seen)
+
+
+def test_no_collector_line_without_a_host_change(b: Box) -> None:
+    """The installed version is `same`: no word of the collector, even with its path missing."""
+    wrapper = b.tmp / "wrapper.sh"
+    wrapper.write_text(f"node {b.tmp}/gone/context-collector.cjs\n", encoding="utf-8")
+    env = {"HACF_WATCH_STATUSLINE_WRAPPER": str(wrapper)}
+    b.mem(100)
+    b.installed(INSTALLED)
+    b.day(**env)
+    assert b.day(**env).returncode == 0
+    assert "installed: same" in (b.state / "run.log").read_text()
+    seen = json.dumps(b.rows()) + b.notes() + (b.state / "run.log").read_text()
+    assert "status-line collector" not in seen

@@ -468,6 +468,23 @@ def test_the_shipped_template_names_its_kinds_and_spent() -> None:
     assert _template() == '- <the grant> — "<their words>" (row <qitem-id>)'
 
 
+def test_the_grant_list_holds_the_five_kinds() -> None:
+    """K3: the bullet list names all five kinds in order, the private read last."""
+    text = LEAD.read_text(encoding="utf-8")
+    after = text.split("The kinds a person has granted before:", 1)[1].lstrip("\n")
+    block = after.split("\n\n", 1)[0]
+    bullets = [line for line in block.splitlines() if line.startswith("- ")]
+    leads = (
+        "- **the autonomous-run rule** ",
+        "- **pre-approved spec-required waivers** ",
+        "- **mechanical Replans** ",
+        "- **the lore copy-aside** ",
+    )
+    assert len(bullets) == 5, bullets
+    assert all(b.startswith(lead) for b, lead in zip(bullets, leads)), bullets
+    assert "private read" in bullets[4], bullets[4]
+
+
 def test_a_grant_of_each_kind_written_from_the_template_passes(rig: Rig) -> None:
     """MR 9b: one grant per kind, written exactly from the template, with a fake row's answer."""
     rig.add(_row(answers=_answer("go ahead today")))
@@ -488,3 +505,22 @@ def test_the_old_template_form_fails_with_no_row_id(rig: Rig) -> None:
     rig.add(_row(answers=_answer("go ahead today")))
     old = f'- the grant — "go ahead today" ({ROW})'
     _assert_fail(rig.lint(old), "fail: no row id")
+
+
+# ------------------------------------------- OPR.99.0.22.8 (K1): content reads of other rigs
+
+
+def test_dispatch_limits_content_reads_of_other_rigs_up_front() -> None:
+    """MR 3: the paragraph sits after the Exit 75 bullet and before "Dispatching a slice"."""
+    text = LEAD.read_text(encoding="utf-8")
+    section = text.split("\n## How you dispatch\n", 1)[1].split("\n## ", 1)[0]
+    flat = " ".join(section.split())
+    exit_75 = flat.index('Exit 75 means "busy, retry"')
+    dispatching = flat.index("### Dispatching a slice")
+    for phrase in (
+        "content-read limit up front",
+        "metadata only",
+        "no wildcard over the rigs, `~/.hacf/` or the specs roots",
+    ):
+        assert phrase in flat, phrase
+        assert exit_75 < flat.index(phrase) < dispatching, phrase

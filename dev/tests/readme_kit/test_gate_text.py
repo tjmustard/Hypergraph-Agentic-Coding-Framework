@@ -51,6 +51,8 @@ def release_step() -> str:
         "CHANGELOG items not in the README",
         "Roadmap changes not in the README",
         "Citations to check (doc seat judgment)",
+        "Planned citations not carried to Built",
+        "Citations move with the item",
         "pitch bullet",
         "Features subsection",
         "Built line",

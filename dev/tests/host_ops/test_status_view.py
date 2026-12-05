@@ -322,7 +322,7 @@ def test_an_empty_host(host) -> None:
 
 def test_the_queue_a_reservation_and_the_drain(host, three) -> None:
     """R194: wait_s and the reservation, no token."""
-    ticket(host, "big", os.getpid())
+    ticket(host, "big", os.getpid(), needs={"ram_mb": 0, "gpu": False})  # it could start now
     report, _ = report_of(cli("status", "--json"))
     [entry] = report["queue"]
     assert entry["job"] == "big" and 3500 <= entry["wait_s"] <= 3700
@@ -333,11 +333,17 @@ def test_the_queue_a_reservation_and_the_drain(host, three) -> None:
     assert report["blocked_head"] is None
 
 
-def test_a_blocked_head_before_the_reservation(host, three) -> None:
-    """R194: the blocked head."""
+def test_a_blocked_head_before_the_reservation(host, three, monkeypatch) -> None:
+    """R194, R271: the blocked head; one that would not fit on a HACF-empty host says so."""
+    meminfo = host.base / "meminfo"
+    meminfo.write_text(f"MemAvailable: {16384 * 1024} kB\n")
+    monkeypatch.setenv("HACF_HOST_MEMINFO", str(meminfo))
     ticket(host, "big", os.getpid(), enqueued_at=utc(0))
     report, _ = report_of(cli("status", "--json"))
-    assert report["blocked_head"] == "blocked head: big needs 900000000 MB"
+    assert report["blocked_head"] == (
+        "big: cannot start on this host now (need 900002048 MB, available 16384 MB "
+        "(0 MB of it in HACF holders)); not reserved; keeps its place"
+    )
     assert report["reserved_for"] is None
 
 

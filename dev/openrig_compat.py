@@ -2430,6 +2430,7 @@ def watch_state(
     deferred returns `notify-deferred <n>` once n reaches 2 and it is not latched; else `quiet <n>`.
     fail: count a FAIL of version; returns the count. final: clear version's FAIL count.
     integrity: `new` the first time (version, value) is seen, else `seen`.
+    rearm clears one stream's notify latch and keeps its counts.
     """
     if stream not in STREAMS:
         raise CompatInputError(f"unknown watcher stream {stream!r}")
@@ -2441,6 +2442,8 @@ def watch_state(
     got = data["streams"][stream]
     if event == "verdict":
         data["streams"][stream] = dict(_STREAM_DEFAULTS)
+    elif event == "rearm":
+        got["notified"] = False
     elif event in ("deferred", "setup"):
         key = "deferred" if event == "deferred" else "setup_errors"
         got[key] = min(got[key] + 1, MAX_COUNT)
@@ -2872,9 +2875,13 @@ def watch_selftest(
         return "broke", _one_line(f"the worktree contract is unreadable: {exc}")
     if fixed is not None:
         names = ("verdict", "watched", "help", "harness")
-        if all(fixed[k] == got[k] for k in names):
+        # only the own baseline's help is judged: the person baseline is older by design. `got` is
+        # recorded whole, so later runs match it on the `held` path
+        own = [v for v in got["help"] if v == got["baselines"][0]]
+        judged = {**got, "help": own}
+        if all(fixed[k] == judged[k] for k in names):
             return record("fixed", got)
-        return "broke", _one_line(why + _differences(fixed, got, names))
+        return "broke", _one_line(why + _differences(fixed, judged, names))
     final = _read_record(state / "verdicts" / f"{version}.json")
     if (
         final is not None
@@ -3311,7 +3318,7 @@ def _cli() -> argparse.ArgumentParser:
     s.add_argument(
         "--event",
         required=True,
-        choices=("verdict", "deferred", "setup", "fail", "final", "integrity"),
+        choices=("verdict", "deferred", "setup", "fail", "final", "integrity", "rearm"),
     )
     s.add_argument("--version", default=None)
     s.add_argument("--value", default=None)

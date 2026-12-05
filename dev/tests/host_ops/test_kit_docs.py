@@ -124,6 +124,31 @@ def test_host_operations_covers_the_idle_point() -> None:
     assert positions == sorted(positions)
 
 
+def test_host_operations_covers_the_lanes_and_the_swap_guard() -> None:
+    """OPR.99.0.22.7 MR 5: the lanes, the switch, the rollback, the guard and the dev copy."""
+    words = flat(section("OPS.md", HEADING))
+    for wanted in (
+        "a CPU job and a `--gpu` job may run together",
+        "`concurrent_headroom_mb` (default 2048)",
+        "`heavy_lanes` is off by default",
+        "only the operator sets it to 2, after the watched rollout",
+        "`heavy_lanes: 1` is the instant rollback",
+        "safe to flip either way",
+        "`swapin_max_kbps`",
+        "from the swap-in rates measured on that host",
+        "two windows in a row below half",
+        "A lone job is never held",
+        "`peak_mb=`",
+        "`concurrent=`",
+        "`heavy-job.peaks.json`",
+        "`heavy-job.swap.json`",
+        "`HACF_DEV_COPY=1`",
+        "only while that variable is set",
+        "development copies only",
+    ):
+        assert wanted in words, wanted
+
+
 def test_lead_holds_new_handoffs_during_a_drain() -> None:
     """OPR.99.0.16.7 MR 3, R187: read the status, hold a new slice, let one in flight finish."""
     text = flat(section("agents/hacf/guidance/lead.md", "## How you dispatch"))

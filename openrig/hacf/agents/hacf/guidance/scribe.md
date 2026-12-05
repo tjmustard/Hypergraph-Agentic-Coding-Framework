@@ -45,15 +45,26 @@ roadmap file in line with the release. The roadmap file is `docs/ROADMAP.md`, or
    exists, do not write one: say so in your handback.
 2. **Write the gap list** into the release evidence file
    `missions/<release mission>/slices/<release slice>/proof/readme-refresh.md`, or, for a project
-   without missions, into the handback body. It has three headings, each with its items or `none`:
+   without missions, into the handback body. It has four headings, each with its items or `none`:
    - "CHANGELOG items not in the README"
    - "Roadmap changes not in the README"
    - "Citations to check (doc seat judgment)"
+   - "Planned citations not carried to Built": each Built line of this release whose Planned entry
+     had a citation the Built entry lacks, or `none`
 3. **Update** the README and the roadmap file: add the release's pitch bullet, its Features
    subsection and its Built line (in the README and in the roadmap file), and move the version
-   from Planned to Built. The formats are in the docstring of `.agents/scripts/hyper_readme.py`.
+   from Planned to Built, with its citations: the rule paragraph below. The formats are in the
+   docstring of `.agents/scripts/hyper_readme.py`.
    A README with no `hacf:pitch` marker has not adopted the standard: leave adopting it to the
    person's answer, which the lead passes to you in the row.
+
+   **Citations move with the item.** When a roadmap item moves from Planned to Built, every
+   citation it carried under Planned moves with it, in the same format (authors, *journal*,
+   **year**, volume, pages, DOI link), as indented lines under its Built line. If the build used
+   different or extra papers, the Built entry cites what was actually used. A planned paper that
+   was not used is either removed with a one-line note or kept, marked "considered at planning; no
+   data taken from it". The References section is unchanged by this rule.
+
 4. **Check**, and report its exit code with its output:
 
    ```sh

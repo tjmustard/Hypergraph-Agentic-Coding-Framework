@@ -17,7 +17,9 @@ The formats:
   `## [X.Y.Z] - <YYYY-MM-DD>` headings; `[Unreleased]` never counts.
 - The roadmap file: `# Roadmap`, then `## Built` lines `- <entry>: <title>` (optionally ending
   ` (no user-facing change)`; indented free text is allowed), then `## Planned` lines
-  `- vX.Y.Z: <title>`.
+  `- vX.Y.Z: <title>`. Indented lines under a Built entry carry the citations that entry had under
+  Planned (citations move with the item; the README template and the doc seat's release refresh
+  state the rule).
 - The README: a pitch block between `<!-- hacf:pitch -->` and `<!-- /hacf:pitch -->` with bullets
   `- <clause> (<entry>);`, the last ending `.`; a `## … Features` heading without a version, with
   `### <title> (<entry>)` subsections; a `## … Roadmap` heading with `### Built` and

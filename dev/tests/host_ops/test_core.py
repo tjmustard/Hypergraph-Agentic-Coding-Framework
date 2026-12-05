@@ -245,7 +245,13 @@ def test_missing_config_is_all_defaults(tool, host) -> None:
         "reserve_after_minutes": 10,
         "seat_ram_mb": 330,
         "foreign_heavy_patterns": [],
+        "gpu_busy_util_pct": 30,
+        "gpu_min_free_mb": 2048,
         "paused_files": [],
+        "heavy_lanes": 1,
+        "concurrent_headroom_mb": 2048,
+        "undeclared_ram_mb": 6144,
+        "swapin_max_kbps": None,
         "human": {"destinations": [], "tags": []},
         "autopark": {
             "enabled": False,
@@ -254,6 +260,7 @@ def test_missing_config_is_all_defaults(tool, host) -> None:
             "fyi_tags": ["hacf:update"],
             "restore_timeout_s": 900,
         },
+        "state": {},
     }
     done = cli("config", "check")
     assert done.returncode == 0, done.stderr
@@ -335,6 +342,9 @@ PROBLEMS = [
     ("autopark: []", "autopark: expected a mapping"),
     ("human: {tags: [2]}", "human.tags[0]: expected a string"),
     ("foreign_heavy_patterns: ['(']", "foreign_heavy_patterns[0]: not a regular expression"),
+    ("gpu_busy_util_pct: 0", "gpu_busy_util_pct: expected an integer from 1 to 100"),
+    ("gpu_busy_util_pct: 101", "gpu_busy_util_pct: expected an integer from 1 to 100"),
+    ("gpu_min_free_mb: -1", "gpu_min_free_mb: expected an integer of 0 or more"),
     ("paused_files: [rel.txt]", "paused_files[0]: not an absolute path"),
     ("- a", "(top level): expected a mapping"),
     ("a: [", "(top level): not valid YAML"),
@@ -649,14 +659,20 @@ def test_status_prints_what_it_can_and_marks_newer_files(host) -> None:
 
 
 def test_example_config(tool, host) -> None:
-    """The example parses to the defaults, passes the check and names no home."""
+    """The example parses to the defaults, passes the check and names no home.
+
+    `heavy_lanes` and `swapin_max_kbps` are shown commented out (OPR.99.0.22.4 MR 1).
+    """
     text = EXAMPLE.read_text(encoding="utf-8")
     for root in ("/" + "home/", "/" + "Users/"):  # built here: this file must hold neither
         assert root not in text
     data = yaml.safe_load(text)
     assert data.pop("schema") == "hacf.host-config/v1"
     defaults = tool.load_config(host.config)[0]
-    assert data == defaults  # every key, at its default
+    commented = ("heavy_lanes", "swapin_max_kbps")
+    shown = {key: value for key, value in defaults.items() if key not in commented}
+    assert data == shown  # every other key, at its default
+    assert all(f"\n#   {key}: " in text for key in commented)
     config, problems = tool.load_config(EXAMPLE)
     assert (config, problems) == (defaults, [])
     host.write_config(text)

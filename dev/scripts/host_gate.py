@@ -5,13 +5,14 @@ check.sh, every pytest of this repository (dev/tests/conftest.py), the release g
 OpenRig compat and probe runs take the lock through this tool, so at most one HACF heavy job runs on
 a host at a time and none starts below the memory floor:
 
-    python3 dev/scripts/host_gate.py run --job <name> [--wait-s N] -- <argv...>
+    python3 dev/scripts/host_gate.py run --job <name> [--wait-s N] [--rig R] -- <argv...>
     python3 dev/scripts/host_gate.py status [--json]
 
 This is a client of openrig/hacf/bin/hacf-host.py, the scheduler installed projects run as
 `hacf-host.py job run`, so both share one lock and one ticket queue (OPR.99.0.16.3). A job here
-takes a ticket with no declared RAM or GPU need and the rig of OPENRIG_SESSION_NAME, and is ordered
-by that rig's priority tier in host.yml.
+takes a ticket with no declared RAM or GPU need and is ordered by its rig's priority tier in
+host.yml. The rig is --rig, else OPENRIG_SESSION_NAME's, else the one host.yml `projects` binds to
+the checkout this script sits in (never the cwd).
 
 Admission: wait for this ticket's turn and for MemAvailable >= HACF_HOST_MIN_MB (and the host
 config's reserve_mb) without holding the lock; take `flock(LOCK_EX|LOCK_NB)`; re-read MemAvailable
@@ -40,6 +41,8 @@ Environment:
     HACF_HEAVY_POLL_S         seconds between polls (default 10; tests set it lower).
     HACF_TEST_WORKERS_SHARED  the worker hint when another heavy run exists (default 4).
     HACF_HOST_MEMINFO         a file read instead of /proc/meminfo (a test seam).
+    HACF_DEV_COPY             1 in a development copy: exit 2 rather than open a lock, state or
+                              config path under the account's live hacf dirs.
 
 Python 3.10+, standard library only (PyYAML, when present, reads host.yml). It writes nothing
 outside the lock's directory and the host state dir.
@@ -89,9 +92,9 @@ INTERPRETER_RE = _host.INTERPRETER_RE
 HostBusy = _host.HostBusy
 Lease = _host.Lease
 lock_path = _host.heavy_lock_path
+dev_copy_refusal = _host.dev_copy_refusal
 mem_available_mb = _host.mem_available_mb
 pid_alive = _host.pid_alive
-token_valid = _host.token_valid
 ancestor_pids = _host.ancestor_pids
 is_heavy_process = _host.is_heavy_process
 _runs_heavy = _host._runs_heavy  # dev/release_export.py re-exports it
@@ -100,16 +103,37 @@ non_cooperating = _host.non_cooperating
 workers_hint = _host.workers_hint
 
 
-def acquire(job: str, wait_s: float | None = None, *, out=None) -> Lease:
+def refuse_dev_copy() -> None:
+    """Exit 2 when HACF_DEV_COPY=1 and the lock, state or config path is live (R291)."""
+    refusal = dev_copy_refusal()
+    if refusal:
+        print(refusal, file=sys.stderr)
+        sys.exit(_host.EXIT_USAGE)
+
+
+def token_valid(env=None) -> bool:
+    """hacf-host.py's token_valid, which reads the holder record: refused first in a dev copy."""
+    refuse_dev_copy()
+    return _host.token_valid(env)
+
+
+def _rig(flag: str | None) -> str | None:
+    """The job's rig: --rig, the session's, else the one of the checkout this script sits in."""
+    root = Path(__file__).resolve().parents[2]
+    return _host.job_rig(argparse.Namespace(rig=flag), os.environ, root)
+
+
+def acquire(job: str, wait_s: float | None = None, *, rig: str | None = None, out=None) -> Lease:
     """Take the heavy-job lock for `job` through the ticket queue; raise HostBusy on timeout.
 
     A valid inherited token returns a re-entrant Lease at once. Messages go to `out` (stderr).
     """
+    refuse_dev_copy()
     try:
         return _host.acquire(
             job,
             wait_s,
-            rig_name=_host.job_rig(argparse.Namespace(rig=None), os.environ),
+            rig_name=_rig(rig),
             mem=lambda: mem_available_mb(),  # this module's name, so a test can replace it
             out=out,
             prog="host_gate",
@@ -119,9 +143,10 @@ def acquire(job: str, wait_s: float | None = None, *, out=None) -> Lease:
         raise HostBusy(str(error)) from error
 
 
-def run(job: str, argv: list[str], wait_s: float | None = None) -> int:
+def run(job: str, argv: list[str], wait_s: float | None = None, rig: str | None = None) -> int:
     """Run argv holding the lock; return its exit code, or 75 when the wait runs out."""
-    return _host.run_job(argv, lambda: acquire(job, wait_s))
+    refuse_dev_copy()  # before run_job reads the record for an inherited token
+    return _host.run_job(argv, lambda: acquire(job, wait_s, rig=rig))
 
 
 def status() -> dict:
@@ -130,6 +155,7 @@ def status() -> dict:
     record = _host.read_record(lock)
     alive = bool(record) and pid_alive(record.get("pid"))
     others = non_cooperating()
+    available = mem_available_mb()
     return {
         "schema": "hacf.heavy-job-status/v1",
         "lock": str(lock),
@@ -137,7 +163,8 @@ def status() -> dict:
         "holder_state": "held" if alive else ("stale" if record else "none"),
         "holder": record if alive else None,
         "stale_record": record if record and not alive else None,
-        "mem_available_mb": mem_available_mb(),
+        "mem_available_mb": available,
+        "lane_view": _host.lane_view(_host.load_config()[0], lock, available),
         "min_mb": _host.min_mb(),
         "wait_s": _host._env_number("HACF_HEAVY_WAIT_S", _host.DEFAULT_WAIT_S),
         "non_cooperating": others,
@@ -148,14 +175,18 @@ def status() -> dict:
 
 def _print_status(data: dict) -> None:
     print(f"lock: {data['lock']} (locked: {data['locked']})")
+    view = data["lane_view"]
     holder = data["holder"]
-    if holder:
+    laned = "lanes" in view  # then the lane lines name every holder; the legacy record names one
+    if holder and not laned:
         print(f"holder: {holder['job']} pid {holder['pid']} in {holder['cwd']} since "
               f"{holder['started_at']}")  # fmt: skip
     elif data["stale_record"]:
         print(f"holder: stale (pid {data['stale_record'].get('pid')} is not running)")
-    else:
+    elif not laned:
         print("holder: none")
+    for line in _host.status_lane_lines(view):
+        print(line)
     print(f"MemAvailable: {data['mem_available_mb']} MB (floor {data['min_mb']} MB)")
     print(f"non-cooperating heavy processes: {len(data['non_cooperating'])}")
     for line in data["non_cooperating"]:
@@ -171,15 +202,17 @@ def main(argv: list[str] | None = None) -> int:
     p_run = sub.add_parser("run", help="run a command holding the heavy-job lock")
     p_run.add_argument("--job", required=True)
     p_run.add_argument("--wait-s", type=float, default=None)
+    p_run.add_argument("--rig", help="else OPENRIG_SESSION_NAME's, else this checkout's rig")
     p_run.add_argument("argv", nargs=argparse.REMAINDER)
     p_status = sub.add_parser("status", help="show the lock, its holder and the memory budget")
     p_status.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
+    refuse_dev_copy()
     if args.command == "run":
         command = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
         if not command:
             parser.error("run needs a command after --")
-        return run(args.job, command, args.wait_s)
+        return run(args.job, command, args.wait_s, args.rig)
     data = status()
     if args.json:
         print(json.dumps(data, indent=2, sort_keys=True))

@@ -79,7 +79,7 @@ Work through each target below. Skip targets that are clearly unaffected by the 
 | AI Agent Integrations / slash commands | Skills added, renamed, or removed; new IDE support added |
 | Setup / Installation | Install or uninstall behavior changes |
 | Troubleshooting | New failure mode introduced; existing workaround changes |
-| Roadmap | Completed items checked off; new items added |
+| Roadmap | Completed items move to Built with their citations; new items added |
 
 **Adding a new H2 section:** Only for features that introduce a distinct user-facing capability that doesn't fit under an existing section. Examples: "Token Efficiency & Cost Optimization", "Multi-IDE Support". Do not create a new H2 for routine bugfixes or small enhancements.
 

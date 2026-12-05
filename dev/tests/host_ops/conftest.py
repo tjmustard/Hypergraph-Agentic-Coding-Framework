@@ -2,13 +2,17 @@
 
 Every test points the state dir, the XDG dirs, the heavy lock and HACF_HOST_RIG under tmp_path,
 so no test reads the user's host state or config or calls the host's `rig`. A fake `systemctl` is
-first on PATH and the user bus variables are unset, so no test reaches the host's systemd.
+first on PATH and the user bus variables are unset, so no test reaches the host's systemd. A fake
+`nvidia-smi` is first on PATH too, and a guard fails any test whose process opens the host's
+`nvidia-smi` or the real heavy-job lock (P129).
 """
 
 from __future__ import annotations
 
 import json
 import os
+import pwd
+import shutil
 import sys
 import types
 from pathlib import Path
@@ -138,8 +142,97 @@ class FakeSystemctl:
         return [json.loads(line) for line in log.read_text().splitlines()]
 
 
+# The fake `nvidia-smi`: it answers the utilisation query (the n-th call gets the n-th figure of
+# `util`, then the last) and the compute-apps query (pids only, or pid, name and MB).
+FAKE_SMI = """\
+#!{python}
+import json, sys
+base = {base!r}
+argv = sys.argv[1:]
+state = json.load(open(base + "/smi.json"))
+with open(base + "/calls.jsonl", "a") as log:
+    log.write(json.dumps(argv) + "\\n")
+if state["rc"]:
+    sys.exit(state["rc"])
+if argv[0] == "--query-gpu=utilization.gpu,memory.free,memory.total":
+    seen = sum("--query-gpu=" in line for line in open(base + "/calls.jsonl")) - state["since"]
+    util = state["util"][min(seen, len(state["util"])) - 1]
+    print(f"{{util}}, {{state['free']}}, {{state['total']}}")
+elif argv[0] == "--query-compute-apps=pid":
+    for pid, _, _ in state["apps"]:
+        print(pid)
+elif argv[0] == "--query-compute-apps=pid,process_name,used_memory":
+    for app in state["apps"]:
+        print(", ".join(map(str, app)))
+else:
+    sys.exit(98)
+"""
+
+
+class FakeSmi:
+    """A fake `nvidia-smi` under `base`; by default an idle GPU with nothing listed."""
+
+    def __init__(self, base: Path) -> None:
+        """Write the executable under `base`."""
+        base.mkdir()
+        self.base = base
+        self.path = base / "nvidia-smi"
+        self.path.write_text(FAKE_SMI.format(python=sys.executable, base=str(base)))
+        self.path.chmod(0o755)
+        self.set()
+
+    def set(
+        self,
+        util: tuple = (0,),
+        free: int = 6300,
+        total: int = 8192,
+        apps: tuple = (),
+        rc: int = 0,
+    ) -> None:
+        """What the next calls answer (atomically, so a poll never reads half a file)."""
+        log = self.base / "calls.jsonl"
+        since = log.read_text().count("--query-gpu=") if log.exists() else 0
+        state = {"util": list(util), "free": free, "total": total, "apps": list(apps), "rc": rc}
+        tmp = self.base / "smi.tmp"
+        tmp.write_text(json.dumps({**state, "since": since}))
+        os.replace(tmp, self.base / "smi.json")
+
+
+# The host's own GPU tool and heavy-job lock, which no test may open (P129).
+REAL_SMI = "/usr/bin/nvidia-smi"
+REAL_LOCK_DIR = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".local", "state", "hacf")
+_GUARD: dict = {"on": False, "seen": []}
+
+
+def _guard_hook(event: str, args: tuple) -> None:
+    """Refuse and record this process opening or running what no test may (audit hooks stay)."""
+    if not _GUARD["on"] or event not in ("open", "subprocess.Popen", "os.exec", "os.posix_spawn"):
+        return
+    target = args[0]
+    if not isinstance(target, (str, bytes, os.PathLike)):
+        return
+    path = os.fsdecode(target)
+    if path == REAL_SMI or path.startswith(os.path.join(REAL_LOCK_DIR, "heavy-job")):
+        _GUARD["seen"].append(f"{event} {path}")
+        raise RuntimeError(f"P129: a test reached {path}")
+
+
+sys.addaudithook(_guard_hook)
+
+
+@pytest.fixture(autouse=True)
+def real_host_guard(host: "Host", tmp_path: Path):
+    """Fail a test that reaches the host's `nvidia-smi` or real heavy-job lock (P129)."""
+    assert shutil.which("nvidia-smi").startswith(str(tmp_path))
+    assert os.environ["HACF_HEAVY_LOCK_PATH"].startswith(str(tmp_path))
+    _GUARD.update(on=True, seen=[])
+    yield
+    _GUARD["on"] = False
+    assert _GUARD["seen"] == []
+
+
 class Host:
-    """One isolated host: its dirs, its config file, its fake `rig` and fake `systemctl`."""
+    """One isolated host: its dirs, its config file, its fake `rig`, `systemctl` and GPU tool."""
 
     def __init__(self, base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """Point every seam under `base`."""
@@ -149,7 +242,10 @@ class Host:
         self.rig = FakeRig(base / "fake-rig")
         self.rig.running()
         self.systemctl = FakeSystemctl(base / "fake-systemctl")
-        path = f"{self.systemctl.base}{os.pathsep}{os.environ.get('PATH', '')}"
+        self.smi = FakeSmi(base / "fake-smi")
+        path = os.pathsep.join(
+            (str(self.systemctl.base), str(self.smi.base), os.environ.get("PATH", ""))
+        )
         monkeypatch.setenv("PATH", path)
         for name in ("OPENRIG_SESSION_NAME", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"):
             monkeypatch.delenv(name, raising=False)

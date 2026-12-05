@@ -143,6 +143,14 @@ def test_readme_template_pitch_references_and_comment_block() -> None:
     assert "Fixed by the standard" in comment and "Set per project" in comment
 
 
+def test_readme_template_keeps_citations_with_a_built_item() -> None:
+    """The comment states that citations move with the item; the Built example shows one."""
+    text = template("README.md")
+    assert "citations move with the item" in text[: text.index("-->")]
+    built = text.split("\n### Built\n")[1].split("\n### Planned\n")[0]
+    assert "  - {{CITATION" in built
+
+
 def test_readme_template_badges_use_the_slug_and_add_none() -> None:
     """The three existing badges, rewritten with the slug."""
     text = template("README.md")
