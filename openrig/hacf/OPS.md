@@ -475,6 +475,132 @@ python3 <Rig spec>/bin/hacf-host.py job status
 - **Reading the lanes.** `job status` and `status` show whether the lanes are on and, with them
   on, each lane's holder, the queue by lane, the budget for a second job and the guard.
 
+### Remote runners
+
+A runner is another machine that runs one allow-listed job for this host over `ssh`, so a heavy
+check does not take this host's heavy slot. It is **opt-in, per job**: nothing runs remotely unless
+the job is started with `--runner` or `--runner-tier` and the host config allows it. Remove the
+`remote:` section and every job runs here again (the rollback).
+
+**What runs remotely, and what never does.** Only a job that matches `remote_jobs`, from a rig in
+`remote_rigs`; never a `--gpu` job, and never one whose rig, or any directory of whose work tree's
+path, starts with an entry of `never_remote` (default `oin` and `kernel`). A job that matches `verdict_jobs` (default `^check$`) goes to a Linux runner only,
+unless the tree being shipped marks it macOS-supported (see "The macOS mark"). A job that may not
+leave this host is refused with exit 2 before any ticket is written.
+
+**The config.** `remote:` in `host.yml` (`host.example.yml` shows it commented out):
+
+| key | meaning |
+|---|---|
+| `runners` | name to `{ssh, os, slots, tiers, max_job_s}`: `ssh` is an alias of your `ssh_config` (no `user@`, no flags), `os` is `linux` or `macos`, `slots` 1 to 4 (default 1), `tiers` among `linux`, `macos`, `any` (default the OS and `any`), `max_job_s` 60 to 86400 (default 3600) |
+| `remote_rigs` | the rigs that may use a runner |
+| `remote_jobs` | regular expressions over the job name; a job must match one |
+| `verdict_jobs` | regular expressions of the jobs whose result is a gate verdict (default `^check$`) |
+| `busy_fallback_min` | minutes a job waits for a busy runner before it joins the local queue; 0 turns that off (default 20) |
+| `never_remote` | name prefixes of a rig or of a directory of the work tree's path that never go (default `oin`, `kernel`) |
+
+Runner names are synthetic (lowercase letters, digits and `-`); the real host name, address and key
+live in the person's `ssh_config` and never in a tracked file. `python3 hacf-host.py config check`
+reports each `remote:` value it cannot use as `host.yml: remote.<path>: <reason>`. A kit older than
+v0.6.11 does not know the section: its `config check` reports `remote: unknown key`, which is
+harmless, because such a kit never reads it.
+
+**Asking for a runner.**
+
+```sh
+python3 <Rig spec>/bin/hacf-host.py job run --runner <name> --job <name> [--rig <r>] [--wait-s N] -- <command>
+python3 <Rig spec>/bin/hacf-host.py job run --runner-tier linux|macos|any --job <name> -- <command>
+python3 <Rig spec>/bin/hacf-host.py runner check <name> [--json]
+```
+
+- **Placement.** The job waits as a ticket in `queue-remote/`, which no older kit's queue ever
+  reads, first come first served per runner, and holds one runner slot (not the host's heavy lock
+  or a lane, and no host memory is counted for it). `runner check` asks a runner for its state
+  (`up`, `blocked`, `down`) and writes nothing.
+- **Fallback.** Only a tier that includes this host's OS (`any`, or the local one) may run here
+  instead. It joins the local queue, keeping its enqueue time, when its runners are `down` or
+  `blocked`, when the pre-ship scan cannot answer (`scan-unknown`), or, as the last in line, when
+  they have taken nothing for `busy_fallback_min` minutes (`busy`). A job named to one runner, or
+  to a tier without this host's OS, waits and ends 75. The decision is made only before the job is
+  sent.
+- **After dispatch (P200).** Once the job has been sent, its code is `job run`'s exit code
+  (75 `caller gone`, `interrupted`, `transport`, `transport timeout`, and so on) and it **never
+  runs here as well**. The client gives up on a silent link at the runner's `max_job_s` plus 120
+  seconds: it closes ssh's stdin, waits up to 15 seconds for the runner's answer, kills ssh and
+  exits 75 `transport timeout`. Set `ServerAliveInterval` and `ServerAliveCountMax` on the runner's
+  `ssh_config` alias so a dead link is noticed sooner; that is a host step for the person or the
+  operator, and the client's `ssh` arguments do not change.
+- **Exit 75** is never a verdict on the command: re-queue it.
+
+**The payload and the scan (P194, P196).** The client ships a one-commit copy of the tree, built
+from git, never the working directory: HEAD's tree, or the index's when a change is staged. A rig with an export profile (HACF) ships only the paths
+its export publishes, plus `spec/compiled/architecture.yml` and the public `v*` history bundle; a
+rig with no profile ships the tracked tree. An unstaged change or an untracked file is refused ("stage them or commit"), so the audit stages
+its file list before a remote `check.sh`. Before anything
+leaves, the payload is scanned: the generic scan rules apply to the published paths only, while
+digest literals and private addresses apply everywhere. A hit is refused (exit 2); a scan that
+cannot answer runs the job here (`scan-unknown`). The runner's `check.sh` reports that result as
+its fifth leg (`pre-ship scan clean`, or `base` for a rig with no profile) and does not scan again.
+
+**The macOS mark (T4).** A macOS run is a gate verdict only for a job the shipped tree marks:
+
+```toml
+[tool.hacf.runners.macos_verdict]
+jobs = ['^check$']
+max_linux_only_skips = 0
+evidence = "<parity record>"
+```
+
+It is read from the tree being judged, not from `host.yml`. HACF's own `check` is **not** marked: a
+mark needs a parity record and the person's approval. Without it a macOS `check.sh` prints a final
+line starting `[macos] ` and `not a verdict (no macOS mark)` and exits 75; with it, the number of
+`linux_only` skips is printed on every macOS run and above `max_linux_only_skips` the run exits 75
+`linux_only skips <n> > <max>`. A 75 is re-run on Linux. The `linux_only` and `needs_git_history`
+pytest markers exist for this; neither is applied to any test yet.
+
+**What `check.sh` reads on a runner.** `HACF_MEM_RESERVE_MB` (default 0) is kept back from the
+available memory before the worker budget; `HACF_RESULTS_DIR` receives the run's junit XML and
+logs at the end; `HACF_RUNNER_OS` and `HACF_PRESHIP_SCAN` come from the entry. On macOS it counts
+CPUs with `getconf` or `sysctl` and reads memory from `vm_stat` when `nproc` and `/proc/meminfo`
+are absent.
+
+**Reading it.** `job status` (text and `--json`) gains, only with a `remote:` section:
+`runners` (per runner: `os`, `slots`, `free_slots`, `state`, `reason`, `blocked_until`,
+`probed_at`, and the `holders` of its slots), `remote_queue` (the tickets of `queue-remote/`: `job`,
+`rig`, `runner`, `runner_tier`, `enqueued`, `waited_s`) and `fallbacks` (counts of `down`,
+`blocked`, `busy` and `scan-unknown` over the last 24 hours, from `heavy-job.log`). It reads the
+probe cache and the holder records only and never runs `ssh`: a runner not probed yet reads
+`unknown`. Without `remote:` the output is what it was. `heavy-job.log` marks a placed job's
+acquire and release lines with `runner=`, `slot=`, `os=`, `sha=` and `scan=`, and a local fallback's
+acquire line with `fallback=local reason=<reason>`.
+
+**A known limit: the idle point and B4 do not see remote jobs.** A remote job holds a runner slot
+and no host heavy lock, so `idle-point request` can report `holder: none` (and a boundary's B4 can
+pass) while a remote job of a rig is still running. It matters to whoever upgrades or parks the
+host at an idle point: look at `job status` (`runners`, `remote_queue`) first, because a remote job
+that loses its caller ends 75 and is re-queued, never lost.
+
+**The runner entry** (`bin/hacf-runner-exec.py`, below) runs only under its installed config. Its
+sweep of every other process of the entry's user happens only under that config, when no other slot
+is held, and never for uid 0 (P197).
+
+**Host steps, for the person or the operator.** No tool and no seat does these:
+
+1. *S1, restrict the key:* an `sshd` `Match` block for the runner's own user: forced command, the
+   key accepted only from the client's source addresses and only by public key, no tty, no
+   forwarding.
+2. *S2, install the entry and its config* (again at each release that changes the entry's
+   protocol), from a clean checkout of the release.
+3. *S3, check what the runner's user cannot read* on a shared machine: other people's project
+   roots must answer `Permission denied`.
+4. *S4, close the person's home* to the runner's user (mode 700 on macOS).
+5. *S5, the interpreters:* `uv`, `git`, and a Python 3.10 with `pytest`, `pyyaml` and
+   `pytest-xdist` at the versions of `uv.lock`.
+6. *S6, the block file* of a runner with a block window, written by the window's owner.
+
+Roll back by removing `remote:` from `host.yml`; the client then never opens `ssh`. To retire a
+runner, remove its key line (S1).
+
 ### The host config
 
 The file is `${XDG_CONFIG_HOME:-~/.config}/hacf/host.yml`. It is the person's: HACF never writes
@@ -673,6 +799,45 @@ machine is idle.
   A seat never parks, pauses, resumes or restores a rig.
 - **The person, or the operator on the person's word,** runs `pause`, `resume`, `park`, `restore`, `idle-point request|release`, `supervise` and `supervisor`.
   A seat of a mapped rig is refused.
+
+### Runner entry
+
+`bin/hacf-runner-exec.py` is what runs a job on a remote runner (standard library, Python 3.9 or
+later, Linux and macOS). The person installs it on the runner as
+`/usr/local/libexec/hacf-runner/entry`, behind a forced-command ssh key, with its config beside it;
+no tool installs it and no seat does. `job run --runner` places jobs on it (see "Remote runners" above).
+
+The config is `/usr/local/libexec/hacf-runner/config.json`:
+
+| key | value |
+|---|---|
+| `jobs_root` | an existing dir, absolute: the workdirs, slot locks, `peaks.json` and uv caches |
+| `slots` | 1 to 4 jobs at a time |
+| `py310` | absolute path of the Python 3.10 the job gets as `HACF_PY310` |
+| `uv` | absolute path of `uv` |
+| `block_file` | absolute path, or `null` for a runner with no block window |
+| `block_lead_min` | minutes before a window at which it already blocks (default 15) |
+| `min_free_mb` | the memory floor in MB |
+
+The block file is JSON with `from` and `until` in ISO-8601 UTC. To clear a window, write a past
+one: a missing, unreadable or inverted block file **blocks**.
+
+What the entry enforces, whatever the caller asks:
+
+- **Slots:** a job holds one slot lock until it is gone; with none free it is refused.
+- **Block window:** nothing starts inside the window or its lead, or when `max_job_s` would reach
+  it, and a running job is stopped when the window opens.
+- **Memory:** a job starts only with `min_free_mb` plus its last peak (else 2048 MB) available, and
+  is stopped after two samples under `min_free_mb`.
+- **Stop:** also when the caller goes away or `max_job_s` passes: SIGTERM, 10 s, SIGKILL. When no
+  other slot is held, every other process of the entry's user is then killed. So the entry runs
+  **only as a user of its own**. That last sweep happens only under the installed config.
+- **Workdir:** the payload is unpacked member by member (no absolute name, `..`, hard link, device,
+  fifo or escaping link) into a fresh `job.*` dir, committed as a one-commit repository, and the dir
+  is removed when the job ends. Dirs older than 24 hours are swept at the next start.
+- **Environment:** a fixed list only; nothing of the ssh session's is passed on. The uv cache and
+  uv's Pythons persist in `jobs_root`.
+- Every refusal and stop is exit 75; a `uv.lock` that needs an update is exit 1.
 
 ## The Herdr team view (herdr-view.py)
 

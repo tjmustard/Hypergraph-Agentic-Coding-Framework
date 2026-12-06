@@ -261,6 +261,7 @@ def test_missing_config_is_all_defaults(tool, host) -> None:
             "restore_timeout_s": 900,
         },
         "state": {},
+        "remote": None,
     }
     done = cli("config", "check")
     assert done.returncode == 0, done.stderr
@@ -669,7 +670,7 @@ def test_example_config(tool, host) -> None:
     data = yaml.safe_load(text)
     assert data.pop("schema") == "hacf.host-config/v1"
     defaults = tool.load_config(host.config)[0]
-    commented = ("heavy_lanes", "swapin_max_kbps")
+    commented = ("heavy_lanes", "swapin_max_kbps", "remote")
     shown = {key: value for key, value in defaults.items() if key not in commented}
     assert data == shown  # every other key, at its default
     assert all(f"\n#   {key}: " in text for key in commented)

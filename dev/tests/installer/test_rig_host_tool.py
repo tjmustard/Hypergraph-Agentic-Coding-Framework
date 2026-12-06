@@ -49,10 +49,11 @@ def test_rig_install_carries_the_host_tool_and_writes_no_host_config(
 
     assert run.returncode == 0, run.output
     copy = project / "openrig" / "hacf"
-    for rel in ("bin/hacf-host.py", "host.example.yml"):
+    for rel in ("bin/hacf-host.py", "bin/hacf-payload-scan.py", "host.example.yml"):
         assert (copy / rel).is_file(), rel
         assert (copy / rel).read_bytes() == (src / "openrig" / "hacf" / rel).read_bytes(), rel
-    assert stat.S_IMODE((copy / "bin" / "hacf-host.py").stat().st_mode) == 0o755
+    for rel in ("bin/hacf-host.py", "bin/hacf-payload-scan.py"):
+        assert stat.S_IMODE((copy / rel).stat().st_mode) == 0o755, rel
     for root in (config, home, project):
         assert list(root.rglob("host.yml")) == [], root
 

@@ -49,6 +49,19 @@ measured GPU utilisation (gpu_busy_util_pct) and free VRAM (gpu_min_free_mb). Du
 HACF_HEAVY_LOCK_HELD) argv runs in place. A wait that runs out is `host busy`, exit 75.
 dev/scripts/host_gate.py of the HACF repository is a client of this code.
 
+`job run --runner <name>` or `--runner-tier linux|macos|any` places an allow-listed job on a
+slot of a `remote:` runner and exits with its code. It first refuses (exit 2) what may not leave
+this host; a scan that cannot answer runs the job here. The job waits as a ticket in
+`queue-remote/`, which the local queue never reads, first come first served per runner, then holds
+`heavy-job.runner.<name>.<n>.lock` and its record beside the heavy lock: no host lock and no host
+memory budget. A tier that includes this OS falls back to the local queue when its runners are
+down or blocked (keeping the enqueue time) or have taken nothing for busy_fallback_min minutes (at
+the back); a named runner or a tier without this OS waits and ends 75. Once a job is sent, its
+code is the answer and it never runs here as well.
+With such a `remote:` section, `job status` adds `runners`, `remote_queue` and `fallbacks` (the
+local fallbacks of the last 24 h by reason), read from the probe cache, the slot records,
+`queue-remote/` and heavy-job.log; it never runs ssh.
+
 With `heavy_lanes: 2` a GPU job and a CPU job may hold together, and each lane applies the order,
 backfill and reservation above to its own tickets (an older kit's ticket is in both). A reserved
 head short of RAM or swap holds both lanes, and a job started inside a holder never reserves.
@@ -118,6 +131,11 @@ reached`, 75 naming what is still in flight, or 1 when no idle point is in force
 verb stops, parks, installs or upgrades anything. A seat of a mapped rig never runs request or
 release.
 
+`runner check <name> [--json]` asks a runner of host.yml's `remote:` section for its state and
+prints it; neither end writes anything, and a cached block window is answered without a call. It
+runs `ssh` with a fixed command (no remote command, no forwarding, no agent) and five variables of
+the environment. Exit 0 `up`; 1 `blocked` or `down`; 2 an unknown runner or no `remote:`.
+
 State dir: HACF_HOST_STATE_DIR, else ${XDG_STATE_HOME:-~/.local/state}/hacf/host/
 (XDG_STATE_HOME only when absolute). Every project's copy of this script shares it. Each JSON
 file carries `"schema": "hacf.host/v1"` and is replaced atomically under a flock on state.lock;
@@ -159,18 +177,25 @@ import argparse
 import contextlib
 import copy
 import fcntl
+import fnmatch
+import hashlib
+import io
 import json
 import math
 import os
 import pwd
 import re
 import secrets
+import select
 import shutil
 import signal
 import stat
+import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
+import threading
 import time
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -237,7 +262,7 @@ AT_REST = frozenset({"compiled", "audited", "superseded"})
 FRONTMATTER_RE = re.compile(r"^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?=\r?\n|$)")
 SESSION_RE = re.compile(r"[A-Za-z0-9._-]+@[A-Za-z0-9._-]+")
 STATE_SCHEMA_RE = re.compile(r"hacf\.host/v([0-9]+)")
-HACF_HOST_VERSION = "0.6.10"  # the release bumps it with HACF_VERSION; guards the installed copy
+HACF_HOST_VERSION = "0.6.11"  # the release bumps it with HACF_VERSION; guards the installed copy
 TICK_INTERVAL_S = 120  # the timer's period
 TIMEOUT_PARK_S = 300  # TimeoutStartSec's share for a park: its snapshot and `rig down` (P75 a)
 TIMEOUT_MARGIN_S = 60
@@ -295,7 +320,22 @@ FIT_POLLS = 2  # the fitting polls an unfit head needs before it is reserved aga
 UNFIT_FYI_MIN = 30  # minutes unfit before the rig gets its one FYI row
 INTERPRETER_RE = re.compile(r"(python[0-9.]*|bash|sh|dash|zsh)\Z")
 # The state dir's JSON files, as globs relative to it.
-STATE_GLOBS = ("*.json", "queue/*.json", "rigs/*.json")
+STATE_GLOBS = ("*.json", "queue/*.json", "rigs/*.json", "queue-remote/*.json")
+
+# The optional `remote:` section: remote CPU runners. Absent, every job runs on this host.
+RUNNER_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+SSH_ALIAS_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # no user@, no leading -, no spaces
+RUNNER_OSES = ("linux", "macos")
+RUNNER_TIERS = ("linux", "macos", "any")
+RUNNER_KEYS = ("ssh", "os", "slots", "tiers", "max_job_s")
+REMOTE_DEFAULTS: dict = {  # `remote:` present: what each absent or invalid key is
+    "runners": {},
+    "remote_rigs": [],
+    "remote_jobs": [],
+    "verdict_jobs": ["^check$"],
+    "busy_fallback_min": 20,
+    "never_remote": ["oin", "kernel"],
+}
 
 DEFAULT_CONFIG: dict = {
     "priority": [],
@@ -322,6 +362,7 @@ DEFAULT_CONFIG: dict = {
         "restore_timeout_s": 900,
     },
     "state": {},
+    "remote": None,
 }
 
 
@@ -648,6 +689,115 @@ class _Check:
             if checked is not None:
                 resolved[key] = checked
 
+    def remote(self, value: object) -> dict | None:
+        """The normalized `remote:` section; None when it is not a mapping.
+
+        An empty or null section is every default with no runner. A runner with a problem is
+        left out. A faulty `remote_rigs` or `remote_jobs` allows nothing; a faulty
+        `verdict_jobs` or `never_remote` keeps the default and its own good entries, so a
+        typo never loosens either list.
+        """
+        if value is not None and not self.mapping("remote", value):
+            return None
+        resolved = copy.deepcopy(REMOTE_DEFAULTS)
+        for key, item in (value or {}).items():
+            path = f"remote.{key}"
+            if key not in resolved:
+                self.add(path, "unknown key")
+            elif key == "runners":
+                if self.mapping(path, item):
+                    resolved[key] = self.runners(item)
+            elif key == "busy_fallback_min":
+                if self.ranged(path, item, 0, None) is not None:
+                    resolved[key] = item
+            else:
+                fault = {
+                    "remote_rigs": _string_fault,
+                    "never_remote": _entry_fault,
+                }.get(key, _regex_fault)
+                good, clean = self.each(path, item, fault)
+                if clean:
+                    resolved[key] = good
+                elif key in ("verdict_jobs", "never_remote"):
+                    resolved[key] += [entry for entry in good if entry not in resolved[key]]
+        return resolved
+
+    def each(
+        self, key: str, value: object, fault: Callable[[object], str | None]
+    ) -> tuple[list, bool]:
+        """The items of a list that pass `fault`, and whether the whole value did."""
+        if not isinstance(value, list):
+            self.add(key, "expected a list")
+            return [], False
+        good = []
+        for i, item in enumerate(value):
+            reason = fault(item)
+            if reason is None:
+                good.append(item)
+            else:
+                self.add(f"{key}[{i}]", reason)
+        return good, len(good) == len(value)
+
+    def runners(self, value: Mapping) -> dict[str, dict]:
+        """The runners without a problem, each with every key."""
+        found: dict[str, dict] = {}
+        for name, spec in value.items():
+            path = f"remote.runners.{name}"
+            if not isinstance(name, str) or not RUNNER_NAME_RE.fullmatch(name):
+                self.add(path, "not a runner name")
+                continue
+            if not self.mapping(path, spec):
+                continue
+            before = len(self.problems)
+            for key in spec:
+                if key not in RUNNER_KEYS:
+                    self.add(f"{path}.{key}", "unknown key")
+            for key in ("ssh", "os"):
+                if key not in spec:
+                    self.add(f"{path}.{key}", "required")
+            alias = spec.get("ssh")
+            if "ssh" in spec and not (isinstance(alias, str) and SSH_ALIAS_RE.fullmatch(alias)):
+                self.add(f"{path}.ssh", "not a plain ssh alias")
+            system = spec.get("os")
+            if "os" in spec and system not in RUNNER_OSES:
+                self.add(f"{path}.os", "expected linux or macos")
+            slots = self.ranged(f"{path}.slots", spec.get("slots", 1), 1, 4)
+            limit = self.ranged(f"{path}.max_job_s", spec.get("max_job_s", 3600), 60, 86400)
+            tiers = [system, "any"]
+            if "tiers" in spec:
+                tiers, _ = self.each(f"{path}.tiers", spec["tiers"], _tier_fault)
+            if len(self.problems) == before:
+                found[name] = {
+                    "ssh": alias,
+                    "os": system,
+                    "slots": slots,
+                    "tiers": tiers,
+                    "max_job_s": limit,
+                }
+        return found
+
+
+def _string_fault(item: object) -> str | None:
+    return None if isinstance(item, str) else "expected a string"
+
+
+def _entry_fault(item: object) -> str | None:
+    return None if isinstance(item, str) and item else "expected a non-empty string"
+
+
+def _tier_fault(item: object) -> str | None:
+    return None if item in RUNNER_TIERS else "expected linux, macos or any"
+
+
+def _regex_fault(item: object) -> str | None:
+    if not isinstance(item, str):
+        return "expected a string"
+    try:
+        re.compile(item)
+    except (re.error, RecursionError, OverflowError):
+        return "not a valid regex"
+    return None
+
 
 def check_config(data: Mapping) -> tuple[dict, list[str]]:
     """Check a parsed host config.
@@ -669,7 +819,9 @@ def check_config(data: Mapping) -> tuple[dict, list[str]]:
         if key in ("human", "autopark"):
             check.section(key, value, config[key])
             continue
-        if key == "priority":
+        if key == "remote":
+            checked = check.remote(value)
+        elif key == "priority":
             checked = check.priority(value)
         elif key == "projects":
             checked = check.projects(value)
@@ -722,6 +874,1054 @@ def load_config(path: Path | None = None) -> tuple[dict, list[str]]:
     if not isinstance(data, dict):
         return check_config({})[0], ["host.yml: (top level): expected a mapping"]
     return check_config(data)
+
+
+# ------------------------------------------------------------------------------- remote refusal
+
+
+def remote_refusal(
+    *,
+    config: Mapping,
+    runner: str | None,
+    runner_tier: str | None,
+    gpu: bool,
+    rig: str | None,
+    job: str,
+    work_tree_root: str | os.PathLike | None,
+) -> str | None:
+    """Why this job may not run on a remote runner: the first reason that applies, else None.
+
+    It reads nothing but its arguments.
+
+    Args:
+        config: The checked host config.
+        runner: The runner asked for by name, else None.
+        runner_tier: The tier asked for, else None.
+        gpu: Whether the job is a `--gpu` job.
+        rig: The job's rig, else None.
+        job: The job's name.
+        work_tree_root: The top of the git work tree holding the job's cwd, else None.
+
+    Returns:
+        The reason. A `never_remote` reason names the configured entry, never a path.
+    """
+    if gpu:
+        return "--gpu jobs never run remotely"
+    if work_tree_root is None:
+        return "not inside a git work tree"
+    remote = config.get("remote")
+    if not remote or not remote["runners"]:
+        return "no remote runners configured"
+    if runner is not None and runner not in remote["runners"]:
+        return f"unknown runner {runner}"
+    if runner_tier is not None:
+        if runner_tier not in RUNNER_TIERS:
+            return f"unknown runner tier {runner_tier}"
+        if not any(runner_tier in spec["tiers"] for spec in remote["runners"].values()):
+            return f"no runner offers tier {runner_tier}"
+    if rig is None:
+        return "no rig: remote placement needs a rig on remote.remote_rigs"
+    if rig not in remote["remote_rigs"]:
+        return f"rig {rig} is not on remote.remote_rigs"
+    if not any(re.search(pattern, job) for pattern in remote["remote_jobs"]):
+        return f"job {job} is not on remote.remote_jobs"
+    names = [name.casefold() for name in (rig, *Path(work_tree_root).parts)]
+    for entry in remote["never_remote"]:
+        if any(name.startswith(entry.casefold()) for name in names):
+            return f"never_remote: {entry}"
+    return None
+
+
+# ------------------------------------------------------------------------------- remote payload
+#
+# What a remote job ships: its cwd work tree as an exact git tree, packed as a tar, plus HACF's
+# untracked ledger and, where the shipped tree declares one, a bundle of its public history. A
+# tree holding a release export profile ships only what that export would publish. The source
+# repository is only read: no object, ref or index of it is written.
+
+PRIVATE_PATHS = ("dev/tests/private_records", "dev/tests/fixtures/recorded-raw")  # never shipped
+LEDGER_EXTRA = "spec/compiled/architecture.yml"  # untracked in HACF, shipped as an extra
+HACF_PROFILE = "dev/release_export.yml"  # a payload holding it is scanned by it
+RUNNER_DIR = ".hacf-runner"  # the payload's reserved top-level path
+HISTORY_MEMBER = f"{RUNNER_DIR}/history.bundle"
+HISTORY_TABLE = "tool.hacf.runners.history"
+PAYLOAD_GIT_TIMEOUT_S = 600
+SCAN_TIMEOUT_S = 900
+SCAN_RESULTS = {0: "clean", 1: "hit", 3: "unknown"}
+
+
+class Payload(NamedTuple):
+    """A built payload tar and what it holds."""
+
+    path: Path
+    repo: str  # the work tree root's basename
+    sha: str | None  # HEAD, if any
+    tree: str
+    extra_sha: str | None  # sha256 of the ledger extra
+    files: int  # the tar's members
+    history_sha: str | None = None  # sha256 of the history bundle member
+    history_blobs: Path | None = None  # every blob of the bundled history, for the scan
+
+
+def _payload_env(tmp: Path | None = None, **extra: str) -> dict[str, str]:
+    """The environment of a payload git call: no inherited GIT_ variable, no replaced object.
+
+    With a tree written into `tmp`, objects are read from there too, falling back on the source.
+    """
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_NO_REPLACE_OBJECTS="1", GIT_GRAFT_FILE=os.devnull)
+    if tmp is not None and (tmp / "objects").is_dir():
+        env["GIT_OBJECT_DIRECTORY"] = str(tmp / "objects")
+        env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = (tmp / "alternates").read_text(encoding="utf-8")
+    env.update(extra)
+    return env
+
+
+def _git_run(
+    root: Path, *args: str, env: dict[str, str] | None = None, stdin: bytes = b""
+) -> subprocess.CompletedProcess:
+    """`git -C <root> <args>`, never refreshing the index on disk."""
+    try:
+        return subprocess.run(
+            ["git", "-C", str(root), "--no-optional-locks", *args],
+            input=stdin,
+            capture_output=True,
+            env=env if env is not None else _payload_env(),
+            timeout=PAYLOAD_GIT_TIMEOUT_S,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise Refused(f"git {args[0]} could not run") from None
+
+
+def _git_out(
+    root: Path, *args: str, env: dict[str, str] | None = None, stdin: bytes = b""
+) -> bytes:
+    """A payload git call that must succeed; its stdout."""
+    done = _git_run(root, *args, env=env, stdin=stdin)
+    if done.returncode != 0:
+        raise Refused(f"git {args[0]} failed")
+    return done.stdout
+
+
+def _git_line(root: Path, *args: str, env: dict[str, str] | None = None) -> str:
+    return os.fsdecode(_git_out(root, *args, env=env)).rstrip("\n")
+
+
+def source_root(cwd: str | os.PathLike) -> Path | None:
+    """The top of the git work tree holding `cwd`; None when there is none."""
+    try:
+        done = _git_run(Path(cwd), "rev-parse", "--show-toplevel")
+    except Refused:
+        return None
+    top = os.fsdecode(done.stdout).rstrip("\n")
+    return Path(top) if done.returncode == 0 and top else None
+
+
+def _dirty_paths(status: bytes) -> int:
+    """The entries of `status --porcelain=v1 -z` that the index does not hold as on disk."""
+    fields = iter(status.split(b"\0"))
+    dirty = 0
+    for entry in fields:
+        if not entry:
+            continue
+        if entry[0:1] in (b"R", b"C") or entry[1:2] in (b"R", b"C"):
+            next(fields, None)  # a rename or copy is followed by its origin
+        if entry[1:2] != b" ":  # includes `??`, an untracked file
+            dirty += 1
+    return dirty
+
+
+def payload_tree(root: Path, tmp: Path, *, dirty_ok: bool = False) -> tuple[str, str | None]:
+    """The tree a remote job ships, and HEAD's sha if there is one.
+
+    A clean index ships HEAD's tree. A staged change ships the index's tree, which is written
+    into `tmp`: later reads of it need `_payload_env(tmp)`.
+
+    Args:
+        root: The top of the work tree.
+        tmp: The caller's private directory.
+        dirty_ok: Answer for a work tree that differs from the index too: the index's tree.
+
+    Raises:
+        Refused: The work tree differs from the index, or git cannot answer.
+    """
+    root, tmp = Path(root), Path(tmp).resolve()
+    status = _git_out(
+        root, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none", "-z"
+    )
+    dirty = _dirty_paths(status)
+    if dirty and not dirty_ok:
+        raise Refused(f"unstaged change or untracked file ({dirty} paths); stage them or commit")
+    found = _git_run(root, "rev-parse", "-q", "--verify", "HEAD^{commit}")
+    head = os.fsdecode(found.stdout).strip() if found.returncode == 0 else None
+    if head is not None:
+        staged = _git_run(root, "diff", "--cached", "--quiet", "--ignore-submodules=none")
+        if staged.returncode == 0:
+            return _git_line(root, "rev-parse", f"{head}^{{tree}}"), head
+        if staged.returncode != 1:
+            raise Refused("git diff failed")
+    index = root / _git_line(root, "rev-parse", "--git-path", "index")
+    if not index.is_file():
+        raise Refused("nothing to ship: no commit and no staged file")
+    objects = root / _git_line(root, "rev-parse", "--git-path", "objects")
+    # `write-tree` also saves its cache into the index it reads, so it gets a copy: the real
+    # index must neither change nor name a tree that exists only in `tmp`.
+    shutil.copyfile(index, tmp / "index")
+    (tmp / "objects").mkdir(exist_ok=True)
+    (tmp / "alternates").write_text(str(objects.resolve()), encoding="utf-8")
+    env = _payload_env(
+        tmp,
+        GIT_INDEX_FILE=str(tmp / "index"),
+        GIT_CONFIG_COUNT="1",
+        GIT_CONFIG_KEY_0="core.splitIndex",  # a split index would write beside the real one
+        GIT_CONFIG_VALUE_0="false",
+    )
+    return _git_line(root, "write-tree", env=env), head
+
+
+def _tree_has(root: Path, tree: str, path: str, env: dict[str, str]) -> bool:
+    return _git_run(root, "cat-file", "-e", f"{tree}:{path}", env=env).returncode == 0
+
+
+def _ledger_extra(root: Path, tree: str, env: dict[str, str]) -> bytes | None:
+    """HACF's ledger when the shipped tree is HACF's and does not hold it, else None."""
+    if not _tree_has(root, tree, HACF_PROFILE, env) or _tree_has(root, tree, LEDGER_EXTRA, env):
+        return None
+    path = root / LEDGER_EXTRA
+    if not os.path.lexists(path):
+        return None
+    # A link, the file's or a parent's, would ship something from outside the work tree.
+    plain = os.path.join(os.path.realpath(root), *LEDGER_EXTRA.split("/"))
+    if os.path.realpath(path) != plain or not path.is_file():
+        raise Refused(f"{LEDGER_EXTRA} is not a plain file in the work tree")
+    return path.read_bytes()
+
+
+def _release_version(value: str) -> tuple[int, int, int]:
+    major, minor, patch = value.split(".")
+    return int(major), int(minor), int(patch)
+
+
+def _selector_covers(selector: str, latest: tuple[int, int, int]) -> bool:
+    """Whether a profile's `versions:` selector (`all`, `<v>`, `<=<v>`, `>=<v>`) covers it."""
+    if selector == "all":
+        return True
+    operator = selector[:2] if selector[:2] in ("<=", ">=") else ""
+    bound = _release_version(selector[len(operator) :])
+    return {"<=": latest <= bound, ">=": latest >= bound}.get(operator, latest == bound)
+
+
+def _export_excludes(root: Path, tree: str, env: dict[str, str]) -> list[str]:
+    """What the shipped tree's release export leaves out of its latest release; [] without one.
+
+    Raises:
+        Refused: The tree holds a profile whose exclude rows cannot be read, so what is
+            private is unknown.
+    """
+    if not _tree_has(root, tree, HACF_PROFILE, env):
+        return []
+    unreadable = f"{HACF_PROFILE}: its exclude rows cannot be read"
+    if yaml is None:
+        raise Refused(unreadable)
+    text = _git_out(root, "cat-file", "blob", f"{tree}:{HACF_PROFILE}", env=env)
+    try:
+        document = yaml.safe_load(text.decode("utf-8"))
+        latest = max(_release_version(release["version"]) for release in document["releases"])
+        paths = [
+            row["path"] for row in document["exclude"] if _selector_covers(row["versions"], latest)
+        ]
+    except (yaml.YAMLError, AttributeError, KeyError, TypeError, ValueError):
+        raise Refused(unreadable) from None
+    if not all(isinstance(path, str) and path for path in paths):
+        raise Refused(unreadable)
+    return paths
+
+
+def _tar_dir(tar: tarfile.TarFile, name: str) -> None:
+    info = tarfile.TarInfo(name)
+    info.type, info.mode, info.mtime = tarfile.DIRTYPE, 0o755, 0
+    tar.addfile(info)
+
+
+def _tar_file(tar: tarfile.TarFile, name: str, data: bytes) -> None:
+    info = tarfile.TarInfo(name)
+    info.size, info.mode, info.mtime = len(data), 0o644, 0
+    tar.addfile(info, io.BytesIO(data))
+
+
+def build_payload(root: Path, tmp: Path) -> Payload:
+    """The payload tar of the work tree at `root`, built in the private directory `tmp`.
+
+    The private test records never ship. A tree holding a release export profile also ships
+    nothing the profile's exclude rows cover; any other ships the rest of its tree.
+
+    Raises:
+        Refused: The work tree is not shippable, or its export profile or history declaration
+            does not hold.
+    """
+    root, tmp = Path(root).resolve(), Path(tmp).resolve()
+    tree, head = payload_tree(root, tmp)
+    env = _payload_env(tmp)
+    top = _git_out(root, "ls-tree", "--name-only", "--full-tree", "-z", tree, env=env)
+    if any(os.fsdecode(name).casefold() == RUNNER_DIR for name in top.split(b"\0")):
+        raise Refused(f"the tree uses the reserved path {RUNNER_DIR}/")
+    ledger = _ledger_extra(root, tree, env)
+    path = tmp / "payload.tar"
+    excluded = [f":(exclude){private}" for private in PRIVATE_PATHS]
+    excluded += [f":(exclude,literal){path}" for path in _export_excludes(root, tree, env)]
+    _git_out(
+        root, "archive", "--format=tar", f"--output={path}", tree, "--", ".", *excluded, env=env
+    )
+    history = history_bundle(root, tree, tmp)
+    try:
+        with tarfile.open(path) as tar:
+            names = set(tar.getnames())
+        with tarfile.open(path, "a") as tar:
+            if ledger is not None:
+                for parent in ("spec", "spec/compiled"):  # `git archive` skips untracked dirs
+                    if parent not in names:
+                        _tar_dir(tar, parent)
+                _tar_file(tar, LEDGER_EXTRA, ledger)
+            if history is not None:
+                _tar_dir(tar, RUNNER_DIR)
+                _tar_file(tar, HISTORY_MEMBER, history[0].read_bytes())
+        with tarfile.open(path) as tar:
+            files = len(tar.getmembers())
+    except tarfile.TarError:
+        raise Refused("the payload tar could not be written") from None
+    return Payload(
+        path=path,
+        repo=root.name,
+        sha=head,
+        tree=tree,
+        extra_sha=None if ledger is None else hashlib.sha256(ledger).hexdigest(),
+        files=files,
+        history_sha=None if history is None else history[1],
+        history_blobs=None if history is None else tmp / "history-blobs.tar",
+    )
+
+
+# Python 3.10 has no tomllib. This reads the one table of `key = value` lines asked for, whose
+# values are strings or lists of strings.
+_TOML_SKIP = re.compile(r"(?:\s|#[^\n]*)*")
+_TOML_KEY = re.compile(r"([A-Za-z0-9_-]+)[ \t]*=[ \t]*")
+_TOML_STRING = re.compile(r""""(?:[^"\\\n]|\\.)*"|'[^'\n]*'""")
+_TOML_INTEGER = re.compile(r"[+-]?(?:0|[1-9](?:_?[0-9])*)(?![0-9A-Za-z_.:-])")
+_TOML_LINE_END = re.compile(r"[ \t]*(?:#[^\n]*)?(?:\r?\n|\Z)")
+
+
+def _toml_string(text: str, pos: int) -> tuple[str, int]:
+    match = _TOML_STRING.match(text, pos)
+    if not match:
+        raise ValueError("not valid TOML")
+    raw = match[0]
+    value = raw[1:-1] if raw.startswith("'") else json.loads(raw)
+    return value, match.end()
+
+
+def _mini_toml_table(text: str, name: str, *, ints: bool = False) -> dict | None:
+    """The table `[name]` of a TOML text, None when it has no such header.
+
+    A value is a string or a list of strings, and with `ints` also a decimal integer.
+    """
+    head = re.search(rf"(?m)^[ \t]*\[[ \t]*{re.escape(name)}[ \t]*\][ \t]*(?:#.*)?$", text)
+    if head is None:
+        return None
+    table: dict = {}
+    pos = head.end()
+    while True:
+        pos = _TOML_SKIP.match(text, pos).end()
+        if pos == len(text) or text[pos] == "[":
+            return table
+        key = _TOML_KEY.match(text, pos)
+        if not key or key[1] in table:
+            raise ValueError("not valid TOML")
+        pos = key.end()
+        if text.startswith("[", pos):
+            items: list[str] = []
+            pos = _TOML_SKIP.match(text, pos + 1).end()
+            while not text.startswith("]", pos):
+                item, pos = _toml_string(text, pos)
+                items.append(item)
+                pos = _TOML_SKIP.match(text, pos).end()
+                if text.startswith(",", pos):
+                    pos = _TOML_SKIP.match(text, pos + 1).end()
+                elif not text.startswith("]", pos):
+                    raise ValueError("not valid TOML")
+            table[key[1]], pos = items, pos + 1
+        elif ints and (number := _TOML_INTEGER.match(text, pos)):
+            table[key[1]], pos = int(number[0]), number.end()
+        else:
+            table[key[1]], pos = _toml_string(text, pos)
+        end = _TOML_LINE_END.match(text, pos)
+        if not end:
+            raise ValueError("not valid TOML")
+        pos = end.end()
+
+
+def _toml_table(text: str, name: str, *, ints: bool = False) -> dict | None:
+    """The table `[name]` of a pyproject.toml, None when absent.
+
+    Raises:
+        ValueError: The text cannot be read, or `name` is not a table.
+    """
+    try:
+        import tomllib
+    except ImportError:
+        return _mini_toml_table(text, name, ints=ints)
+    try:
+        node: object = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        raise ValueError("not valid TOML") from None
+    for part in name.split("."):
+        if not isinstance(node, dict):
+            raise ValueError("not a table")
+        if part not in node:
+            return None
+        node = node[part]
+    if not isinstance(node, dict):
+        raise ValueError("not a table")
+    return node
+
+
+def _history_declaration(root: Path, tree: str, env: dict[str, str]) -> tuple[list, str] | None:
+    """`(refs, published)` of the shipped tree's history table, None without one."""
+    if not _tree_has(root, tree, "pyproject.toml", env):
+        return None
+    where = f"pyproject.toml: {HISTORY_TABLE}"
+    try:
+        text = _git_out(root, "cat-file", "blob", f"{tree}:pyproject.toml", env=env)
+        table = _toml_table(text.decode("utf-8"), HISTORY_TABLE)
+    except UnicodeDecodeError:
+        raise Refused(f"{where}: not UTF-8") from None
+    except ValueError as error:
+        raise Refused(f"{where}: {error}") from None
+    if table is None:
+        return None
+    for key in table:
+        if key not in ("refs", "published"):
+            raise Refused(f"{where}: {key}: unknown key")
+    refs, published = table.get("refs"), table.get("published")
+    if not (isinstance(refs, list) and refs and all(isinstance(r, str) and r for r in refs)):
+        raise Refused(f"{where}: refs: expected a non-empty list of strings")
+    if not (isinstance(published, str) and published.startswith("refs/")):
+        raise Refused(f"{where}: published: expected a full ref name")
+    return refs, published
+
+
+def _published_refs(
+    root: Path, patterns: list[str], published: str, env: dict[str, str]
+) -> list[tuple[str, str]]:
+    """`(ref, object id)` of every matching ref, each proven to lie on the published ref."""
+    if _git_run(root, "show-ref", "--verify", "-q", published, env=env).returncode != 0:
+        raise Refused(f"history: {published} not found")
+    tip = _git_run(root, "rev-parse", "-q", "--verify", f"{published}^{{commit}}", env=env)
+    if tip.returncode != 0:
+        raise Refused(f"history: {published} not found")
+    tip_sha = os.fsdecode(tip.stdout).strip()
+    listing = _git_line(root, "for-each-ref", "--format=%(objectname) %(refname)", env=env)
+    matched = []
+    for line in listing.split("\n") if listing else []:
+        sha, ref = line.split(" ", 1)
+        if not any(fnmatch.fnmatchcase(ref, pattern) for pattern in patterns):
+            continue
+        off = f"history: {ref} is not on {published}"
+        commit = _git_run(root, "rev-parse", "-q", "--verify", f"{sha}^{{commit}}", env=env)
+        if commit.returncode != 0:
+            raise Refused(off)
+        code = _git_run(
+            root,
+            "merge-base",
+            "--is-ancestor",
+            os.fsdecode(commit.stdout).strip(),
+            tip_sha,
+            env=env,
+        ).returncode
+        if code == 1:
+            raise Refused(off)
+        if code != 0:
+            raise Refused("git merge-base failed")
+        matched.append((ref, sha))
+    if not matched:
+        raise Refused("history: no ref matches")
+    return matched
+
+
+def _blob_tar(repo: Path, path: Path, env: dict[str, str]) -> None:
+    """Every blob reachable in `repo`, once, under the first path that names it."""
+    names: dict[bytes, bytes] = {}
+    for line in _git_out(repo, "rev-list", "--objects", "--all", env=env).split(b"\n"):
+        if line:
+            sha, _, name = line.partition(b" ")
+            names.setdefault(sha, name)
+    wanted = b"".join(sha + b"\n" for sha in names)
+    kinds = _git_out(repo, "cat-file", "--batch-check", env=env, stdin=wanted)
+    blobs = [row.split()[0] for row in kinds.split(b"\n") if row.split()[1:2] == [b"blob"]]
+    wanted = b"".join(sha + b"\n" for sha in blobs)
+    out = _git_out(repo, "cat-file", "--batch", env=env, stdin=wanted)
+    pos = 0
+    with tarfile.open(path, "w", format=tarfile.PAX_FORMAT) as tar:
+        for sha in blobs:
+            end = out.index(b"\n", pos)
+            size = int(out[pos:end].split()[2])
+            _tar_file(tar, os.fsdecode(names[sha] or sha), out[end + 1 : end + 1 + size])
+            pos = end + 1 + size + 1
+
+
+def history_bundle(root: Path, tree_id: str, tmp: Path) -> tuple[Path, str, int] | None:
+    """The public history the shipped tree declares, bundled in `tmp`.
+
+    Every blob of that history is also written to `<tmp>/history-blobs.tar` for the scan.
+
+    Args:
+        root: The top of the work tree.
+        tree_id: The shipped tree, whose pyproject.toml declares the history.
+        tmp: The caller's private directory.
+
+    Returns:
+        `(bundle, sha256, commits)`, or None when the tree declares no history.
+
+    Raises:
+        Refused: The declaration is malformed, or a ref is not on the published one.
+    """
+    root, tmp = Path(root).resolve(), Path(tmp).resolve()
+    env = _payload_env(tmp)
+    declared = _history_declaration(root, tree_id, env)
+    if declared is None:
+        return None
+    matched = _published_refs(root, *declared, env=env)
+    # A throwaway repository that borrows the source's objects holds just the matched refs, so
+    # the bundle is built with nothing written into the source.
+    scratch, plain = tmp / "history", _payload_env()
+    objects = (root / _git_line(root, "rev-parse", "--git-path", "objects")).resolve()
+    form = _git_line(root, "rev-parse", "--show-object-format")
+    _git_out(tmp, "init", "-q", f"--object-format={form}", str(scratch), env=plain)
+    alternates = scratch / ".git" / "objects" / "info" / "alternates"
+    alternates.parent.mkdir(parents=True, exist_ok=True)
+    alternates.write_bytes(os.fsencode(objects) + b"\n")
+    updates = "".join(f"create {ref} {sha}\n" for ref, sha in matched)
+    _git_out(scratch, "update-ref", "--stdin", env=plain, stdin=os.fsencode(updates))
+    bundle = tmp / "history.bundle"
+    _git_out(scratch, "bundle", "create", "-q", str(bundle), "--all", env=plain)
+    commits = int(_git_line(scratch, "rev-list", "--count", "--all", env=plain))
+    _blob_tar(scratch, tmp / "history-blobs.tar", plain)
+    return bundle, hashlib.sha256(bundle.read_bytes()).hexdigest(), commits
+
+
+def scan_payload(payload: Payload, root: Path) -> dict:
+    """The scanner's report of a payload; what it cannot answer is `unknown`.
+
+    The scanner is the script beside this one. A payload holding HACF's profile is scanned by
+    it, any other by the base rules.
+    """
+    try:
+        with tarfile.open(payload.path) as tar:
+            hacf = HACF_PROFILE in tar.getnames()
+    except (OSError, tarfile.TarError):
+        hacf = False
+    unknown = {"result": "unknown", "profile": "hacf" if hacf else "base", "files": 0, "labels": []}
+    script = Path(__file__).resolve().parent / "hacf-payload-scan.py"
+    argv = [sys.executable, str(script), "--tar", str(payload.path)]
+    if payload.history_blobs is not None:
+        argv += ["--tar", str(payload.history_blobs)]
+    if hacf:
+        argv += ["--profile", str(Path(root) / HACF_PROFILE)]
+    try:
+        done = subprocess.run(
+            [*argv, "--json"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=SCAN_TIMEOUT_S,
+            check=False,
+        )
+        report = json.loads(done.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return unknown
+    result = SCAN_RESULTS.get(done.returncode)
+    if result is None or not isinstance(report, dict) or report.get("result") != result:
+        return unknown
+    labels = report.get("labels")
+    if not isinstance(labels, list) or not all(isinstance(label, str) for label in labels):
+        return unknown
+    return {**unknown, "result": result, "files": report.get("files", 0), "labels": labels}
+
+
+# ------------------------------------------------------------------------------- remote transport
+#
+# The client side of the runner protocol. A request is the line `HACF-RUNNER 1`, one line of JSON
+# and, for a run, the payload's length on a line and its bytes; stdin then stays open, and closing
+# it means stop. A response is frames of one channel byte, a 4-byte big-endian length and the
+# bytes: `O` the job's stdout, `E` its stderr, `R` the results tar, `X` the final JSON, after which
+# nothing follows. Every failure of the transport is exit 75 with a reason, never a verdict.
+
+RUNNER_PROTO = 1
+RUNNER_FRAME_MAX = 1 << 20
+RUNNER_RESULTS_MAX = 256 << 20
+RUNNER_RESULTS_KEPT = 20  # result dirs under the results root
+RUNNER_EOF_WAIT_S = 15.0  # after stdin closes, and after ssh exits with its output still open
+RUNNER_PROBE_TIMEOUT_S = 60.0
+RUNNER_DEADLINE_SLACK_S = 120  # past the runner's max_job_s, the client gives up on the link
+RUNNER_PROBE_AGE_S = 60  # a cached probe younger than this is used
+RUNNER_CACHE = "heavy-job.runners.json"  # beside the heavy lock
+# No remote command: the runner's key forces the entry. No agent, forwarding or `SendEnv`.
+SSH_OPTIONS = (
+    "-a",
+    "-x",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ClearAllForwardings=yes",
+    "-o",
+    "ConnectTimeout=10",
+)
+SSH_ENV_KEYS = ("PATH", "HOME", "USER", "LOGNAME", "LANG")
+
+
+class RemoteResult(NamedTuple):
+    """What a remote run came to."""
+
+    code: int  # the job's exit code, or 75 with a reason
+    reason: str | None  # why there is no verdict; None for a job that ran to its end
+    results_dir: Path | None  # where its results were extracted
+    peak_mb: int | None
+
+
+def runner_results_root(env: Mapping[str, str] | None = None) -> Path:
+    """${XDG_STATE_HOME:-~/.local/state}/hacf/runner-results."""
+    env = os.environ if env is None else env
+    return _xdg(env, "XDG_STATE_HOME", ".local", "state") / "hacf" / "runner-results"
+
+
+def _send_request(
+    fd: int, head: bytes, payload: io.BufferedIOBase | None, length: int, stop: threading.Event
+) -> None:
+    """Write the request to `fd`, keep it open until `stop`, then close it (the writer thread).
+
+    A payload shorter than the length announced closes it at once: the far end must not wait.
+    """
+
+    def put(data: bytes) -> bool:
+        view = memoryview(data)
+        while view and not stop.is_set():
+            if select.select([], [fd], [], 0.1)[1]:
+                with contextlib.suppress(BlockingIOError):
+                    view = view[os.write(fd, view) :]
+        return not view
+
+    try:
+        os.set_blocking(fd, False)
+        if not put(head):
+            return
+        while length:
+            chunk = payload.read(min(length, 1 << 16))
+            if not chunk or not put(chunk):
+                return
+            length -= len(chunk)
+        stop.wait()
+    except OSError:
+        pass  # the far end stopped reading: its answer says why
+    finally:
+        os.close(fd)
+
+
+def _ssh_exchange(
+    alias: str,
+    head: bytes,
+    payload: io.BufferedIOBase | None,
+    length: int,
+    sinks: Mapping[bytes, Callable[[bytes], object]],
+    timeout: float | None = None,
+    deadline_s: float | None = None,
+) -> tuple[dict | None, str]:
+    """One request over ssh: `(the X frame's object, "")`, or `(None, why there is none)`.
+
+    Each frame before `X` goes to its channel's sink; a channel with no sink is a fault. SIGINT or
+    SIGTERM closes ssh's stdin and gives `X` RUNNER_EOF_WAIT_S to arrive. ssh runs in its own
+    session, so a terminal's Ctrl-C reaches it only through that close; its stderr is the caller's.
+    The reasons are `ssh`, `transport`, `results too large` and `interrupted`. `timeout` ends the
+    exchange at once. `deadline_s` closes stdin when it passes, gives `X` RUNNER_EOF_WAIT_S and
+    then kills ssh: `transport timeout`, whatever arrived meanwhile.
+    """
+    received: list[int] = []
+    stop = threading.Event()
+    previous = {}
+    if threading.current_thread() is threading.main_thread():
+        for number in (signal.SIGINT, signal.SIGTERM):
+            if signal.getsignal(number) not in (signal.SIG_IGN, None):
+                previous[number] = signal.signal(number, lambda got, _frame: received.append(got))
+    proc = writer = None
+    try:
+        env = {key: os.environ[key] for key in SSH_ENV_KEYS if key in os.environ}
+        read_end, write_end = os.pipe()
+        try:
+            proc = subprocess.Popen(
+                ["ssh", *SSH_OPTIONS, alias],
+                stdin=read_end,
+                stdout=subprocess.PIPE,
+                env=env,
+                start_new_session=True,
+            )
+        except OSError:
+            os.close(write_end)
+            return None, "ssh"
+        finally:
+            os.close(read_end)
+        writer = threading.Thread(
+            target=_send_request, args=(write_end, head, payload, length, stop), daemon=True
+        )
+        writer.start()
+        overdue: list[bool] = []
+        answer, why = _read_frames(proc, sinks, stop, received, timeout, deadline_s, overdue)
+        stop.set()
+        if overdue:
+            return None, "transport timeout"  # ssh is killed below
+        if answer is None and why:
+            if received:
+                return None, "interrupted"
+            return None, why
+        try:
+            code = proc.wait(timeout=RUNNER_EOF_WAIT_S)
+        except subprocess.TimeoutExpired:
+            code = None
+        if answer is not None:
+            return answer, ""
+        if received:
+            return None, "interrupted"
+        return None, "ssh" if code == 255 else "transport"
+    finally:
+        stop.set()
+        if proc is not None:
+            if proc.poll() is None:
+                _killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+            proc.stdout.close()
+        if writer is not None:
+            writer.join()
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+
+
+def _read_frames(
+    proc: subprocess.Popen,
+    sinks: Mapping[bytes, Callable[[bytes], object]],
+    stop: threading.Event,
+    received: list[int],
+    timeout: float | None,
+    deadline_s: float | None,
+    overdue: list[bool],
+) -> tuple[dict | None, str]:
+    """Demultiplex ssh's stdout up to `X`.
+
+    Returns `(X's object, "")`; `(None, why)` for a fault, a timeout or a wait that ran out; and
+    `(None, "")` at the end of the stream, where ssh's exit code says which fault it was. Once
+    `deadline_s` passes, `overdue` is filled and stdin closed; the stream is read on for
+    RUNNER_EOF_WAIT_S.
+    """
+    fd = proc.stdout.fileno()
+    buffer, results = bytearray(), 0
+    deadline = math.inf if timeout is None else time.monotonic() + timeout
+    limit = math.inf if deadline_s is None else time.monotonic() + deadline_s
+    told = exited = False
+    quiet = math.inf  # once ssh has exited: how long its open stdout may stay silent
+    while True:
+        now = time.monotonic()
+        if received and not told:
+            told = True
+            stop.set()  # closes ssh's stdin: the entry stops its job and answers
+            deadline = min(deadline, now + RUNNER_EOF_WAIT_S)
+        if now >= limit:
+            overdue.append(True)
+            limit = math.inf
+            stop.set()
+            deadline = min(deadline, now + RUNNER_EOF_WAIT_S)
+        if not exited and proc.poll() is not None:
+            exited, quiet = True, now + RUNNER_EOF_WAIT_S
+        if now >= deadline:
+            return None, "transport"
+        if not select.select([fd], [], [], 0.1)[0]:
+            if time.monotonic() >= quiet:
+                return None, ""
+            continue
+        chunk = os.read(fd, 1 << 16)
+        if not chunk:
+            return None, ""
+        buffer += chunk
+        while len(buffer) >= 5:
+            channel, size = bytes(buffer[:1]), struct.unpack_from(">I", buffer, 1)[0]
+            if size > RUNNER_FRAME_MAX or (channel != b"X" and channel not in sinks):
+                return None, "transport"
+            if len(buffer) < 5 + size:
+                break
+            data = bytes(buffer[5 : 5 + size])
+            del buffer[: 5 + size]
+            if channel == b"X":
+                try:
+                    answer = json.loads(data.decode("utf-8"))
+                except (ValueError, RecursionError):
+                    return None, "transport"
+                if buffer or not isinstance(answer, dict):
+                    return None, "transport"
+                return answer, ""
+            if channel == b"R":
+                results += size
+                if results > RUNNER_RESULTS_MAX:
+                    return None, "results too large"
+            sinks[channel](data)
+        if exited:  # slow sinks are not silence: the wait starts again after them
+            quiet = time.monotonic() + RUNNER_EOF_WAIT_S
+
+
+def _request_head(meta: Mapping) -> bytes:
+    line = json.dumps(meta, separators=(",", ":")).encode()
+    return b"HACF-RUNNER %d\n%s\n" % (RUNNER_PROTO, line)
+
+
+def _runner_reason(reason: object) -> str:
+    """A reason the far end gave, as one bounded line."""
+    if reason == "protocol":
+        return f"runner entry outdated: install {HACF_HOST_VERSION}"
+    return _one_line(reason)[:300]
+
+
+def _relay(stream: object) -> Callable[[bytes], None]:
+    """A sink writing to `stream`'s bytes, flushed; a reader that went away ends the relaying."""
+    broken: list[bool] = []
+
+    def write(data: bytes) -> None:
+        if broken:
+            return
+        try:
+            stream.flush()  # text written before these bytes goes first
+            stream.buffer.write(data)
+            stream.buffer.flush()
+        except (OSError, ValueError):
+            broken.append(True)
+
+    return write
+
+
+def remote_exec(
+    runner: Mapping,
+    meta: Mapping,
+    payload_path: Path,
+    results_root: Path,
+    *,
+    deadline_s: float | None = None,
+) -> RemoteResult:
+    """Run one job on a runner and bring back its output, exit code and results.
+
+    The job's stdout and stderr are relayed as they arrive. Results are verified against their
+    length and sha256, checked member by member and extracted into `results_root/<job-id>/`,
+    where the newest RUNNER_RESULTS_KEPT dirs are kept.
+
+    Args:
+        runner: One runner of the checked config's `remote.runners`.
+        meta: The request's meta, as the protocol names its keys.
+        payload_path: The payload tar.
+        results_root: Where job results are kept (see `runner_results_root`).
+        deadline_s: The seconds the whole exchange may take; None for no limit.
+
+    Returns:
+        The job's code with no reason; else the runner's refusal, or 75 with `ssh`, `transport`,
+        `transport timeout`, `interrupted`, `results too large`, `results` or `payload`.
+    """
+
+    def failed(reason: str) -> RemoteResult:
+        return RemoteResult(EXIT_BUSY, reason, None, None)
+
+    try:
+        payload = open(payload_path, "rb")
+    except OSError:
+        return failed("payload")
+    with payload:
+        length = os.fstat(payload.fileno()).st_size
+        head = _request_head(meta) + b"%d\n" % length
+        digest, received = hashlib.sha256(), [0]
+        try:
+            with tempfile.TemporaryFile() as tar_file:
+
+                def keep(data: bytes) -> None:
+                    tar_file.write(data)
+                    digest.update(data)
+                    received[0] += len(data)
+
+                sinks = {b"O": _relay(sys.stdout), b"E": _relay(sys.stderr), b"R": keep}
+                answer, why = _ssh_exchange(
+                    runner["ssh"], head, payload, length, sinks, deadline_s=deadline_s
+                )
+                if answer is None:
+                    return failed(why)
+                code, reason = answer.get("code"), answer.get("reason")
+                if type(code) is not int or not 0 <= code <= 255:
+                    return failed("transport")
+                peak = answer.get("peak_mb") if type(answer.get("peak_mb")) is int else None
+                if reason is not None:  # a refusal or a stop: there are no results to take
+                    if code == 0:
+                        return failed("transport")
+                    return RemoteResult(code, _runner_reason(reason), None, peak)
+                size, sha = answer.get("results_len"), answer.get("results_sha256")
+                if type(size) is not int or size != received[0] or sha != digest.hexdigest():
+                    return failed("transport")
+                tar_file.seek(0)
+                results_dir = _extract_results(tar_file, Path(results_root), str(meta.get("job")))
+        except (tarfile.TarError, ValueError, EOFError):
+            return failed("transport")
+        except OSError:
+            return failed("results")  # this host could not keep them
+    if results_dir is None:
+        return failed("transport")
+    _prune_results(Path(results_root), results_dir)
+    return RemoteResult(code, None, results_dir, peak)
+
+
+def _result_members(tar: tarfile.TarFile) -> list[tuple[tarfile.TarInfo, tuple[str, ...]]] | None:
+    """Each member with its path parts; None when one may not be extracted.
+
+    Only dirs and regular files, relative names with no `..`, no name twice, and no file where
+    another member needs a dir.
+    """
+    found: list[tuple[tarfile.TarInfo, tuple[str, ...]]] = []
+    dirs: set[tuple[str, ...]] = set()
+    files: set[tuple[str, ...]] = set()
+    total = 0
+    for info in tar:
+        parts = tuple(part for part in info.name.split("/") if part not in ("", "."))
+        if info.name.startswith("/") or ".." in parts or "\0" in info.name:
+            return None
+        regular = info.isreg() and info.sparse is None and bool(parts)
+        if not (info.isdir() or regular):
+            return None
+        total += info.size if info.isreg() else 0
+        if total > RUNNER_RESULTS_MAX or parts in files or (info.isreg() and parts in dirs):
+            return None
+        dirs.update(parts[:end] for end in range(1, len(parts)))
+        (files if info.isreg() else dirs).add(parts)
+        found.append((info, parts))
+    return None if files & dirs else found
+
+
+def _extract_results(tar_file: io.BufferedIOBase, root: Path, job: str) -> Path | None:
+    """Extract the results tar into a new `<job-id>` dir under `root`; None, and nothing, if unsafe.
+
+    Raises:
+        tarfile.TarError: It is no tar.
+        OSError: This host cannot write it; the dir is removed.
+    """
+    with tarfile.open(fileobj=tar_file, mode="r:") as tar:
+        members = _result_members(tar)
+        if members is None:
+            return None
+        name = re.sub(r"[^A-Za-z0-9._-]", "_", job).lstrip(".")[:100] or "job"
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        target = root / f"{name}-{utcnow():%Y%m%dT%H%M%SZ}-{secrets.token_hex(3)}"
+        target.mkdir(mode=0o700)
+        try:
+            for info, parts in members:
+                path = target.joinpath(*parts)
+                if info.isdir():
+                    path.mkdir(mode=0o755, parents=True, exist_ok=True)
+                    continue
+                path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+                with os.fdopen(fd, "wb") as out:
+                    source = tar.extractfile(info)
+                    shutil.copyfileobj(source, out)
+                    if out.tell() != info.size:
+                        raise tarfile.ReadError("short member")
+        except BaseException:
+            shutil.rmtree(target, ignore_errors=True)
+            raise
+    return target
+
+
+def _prune_results(root: Path, newest: Path) -> None:
+    """Keep the RUNNER_RESULTS_KEPT newest dirs directly under `root`, `newest` among them."""
+    with contextlib.suppress(OSError):
+        top = os.path.realpath(root)
+        found = []
+        for entry in os.scandir(top):
+            if entry.is_dir(follow_symlinks=False) and entry.name != newest.name:
+                found.append((entry.stat(follow_symlinks=False).st_mtime_ns, entry.name))
+        for _, name in sorted(found, reverse=True)[RUNNER_RESULTS_KEPT - 1 :]:
+            path = os.path.join(top, name)
+            if os.path.realpath(path) == path:
+                shutil.rmtree(path, ignore_errors=True)
+
+
+def _probe_cache(path: Path) -> dict:
+    """The cache's content; {} when it cannot be read."""
+    try:
+        return read_state(path) or {}
+    except StateError:
+        return {}
+
+
+def _ask_runner(runner: Mapping) -> dict:
+    """One `op: probe` and what it says now, as a cache entry; any failure is `down`."""
+    entry: dict = dict.fromkeys(
+        ("reason", "blocked_until", "free_slots", "slots", "os", "entry_version", "proto",
+         "mem_avail_mb", "min_free_mb")
+    )  # fmt: skip
+    entry.update(state="down", at=_utc())
+    answer, why = _ssh_exchange(
+        runner["ssh"], _request_head({"op": "probe"}), None, 0, {}, RUNNER_PROBE_TIMEOUT_S
+    )
+    if answer is None:
+        return {**entry, "reason": why}
+    code, state, reason = answer.get("code"), answer.get("state"), answer.get("reason")
+    if code != 0 or state not in ("up", "blocked") or not isinstance(answer.get("os"), str):
+        refused = reason is not None and code != 0
+        return {**entry, "reason": _runner_reason(reason) if refused else "transport"}
+    for key in ("free_slots", "slots", "proto", "mem_avail_mb", "min_free_mb"):
+        entry[key] = answer.get(key) if type(answer.get(key)) is int else None
+    for key in ("blocked_until", "os", "entry_version"):
+        value = answer.get(key)
+        entry[key] = _one_line(value)[:100] if isinstance(value, str) else None
+    entry.update(state=state, reason=None if reason is None else _runner_reason(reason))
+    if entry["os"] != runner["os"]:
+        entry.update(state="down", reason="os mismatch", blocked_until=None)
+    return entry
+
+
+def probe(
+    name: str, runner: Mapping, *, max_age_s: float = RUNNER_PROBE_AGE_S, store: bool = True
+) -> dict:
+    """The state of a runner: `up`, `blocked` or `down`, from the cache or a fresh probe.
+
+    A cached entry younger than `max_age_s` is returned as it is, and a `blocked` one whose
+    `blocked_until` is still ahead is returned whatever its age, with no ssh.
+
+    Args:
+        name: The runner's name in the config.
+        runner: Its checked config.
+        max_age_s: How old an entry may be.
+        store: Keep a fresh answer in the cache; False writes nothing.
+
+    Raises:
+        NewerSchema: The answer cannot be stored under a newer HACF's state.
+    """
+    path = heavy_lock_path().parent / RUNNER_CACHE
+    known = _probe_cache(path).get("runners")
+    entry = known.get(name) if isinstance(known, dict) else None
+    if isinstance(entry, dict) and entry.get("state") in ("up", "blocked", "down"):
+        now, at = utcnow(), _parse_utc(entry.get("at"))
+        until = _parse_utc(entry.get("blocked_until"))
+        if entry["state"] == "blocked" and until is not None and now < until:
+            return entry
+        if at is not None and 0 <= (now - at).total_seconds() < max_age_s:
+            return entry
+    entry = _ask_runner(runner)
+    if store and entry["reason"] != "interrupted":  # the caller's signal says nothing of it
+        with state_lock(state_dir()):
+            data = _probe_cache(path)
+            if (schema_major(data) or STATE_MAJOR) <= STATE_MAJOR:
+                if not isinstance(data.get("runners"), dict):
+                    data["runners"] = {}
+                data["runners"][name] = entry
+                data["schema"] = STATE_SCHEMA
+                _write_atomic(path, json.dumps(data, indent=2, sort_keys=True) + "\n")
+    return entry
 
 
 # ------------------------------------------------------------------------------- tiers, tickets
@@ -2561,6 +3761,8 @@ def _log(lease: Lease, event: str, seconds: float) -> None:
     A second lane's acquire line ends with `concurrent=<other ticket> need=<n> available=<a>`,
     where `need` is this job's RAM plus the other job's unused RAM. A release line ends with
     `peak_mb=` when the job's tree was sampled, then `over-budget` when it passed its declaration.
+    A lease's note follows: where a remote job runs, on both lines; why a job fell back to this
+    host, on its acquire line.
     """
     what = "waited" if event == "acquire" else "held"
     line = (
@@ -2576,6 +3778,8 @@ def _log(lease: Lease, event: str, seconds: float) -> None:
         line += f" peak_mb={lease.peak_mb}"
         if _over_budget(lease.ram_mb, lease.peak_mb):
             line += " over-budget"
+    if lease.note and (event == "acquire" or lease.remote):
+        line += f" {lease.note}"
     line += "\n"
     flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC
     fd = os.open(log_path(lease.lock), flags, 0o600)
@@ -3720,6 +4924,7 @@ class _Waiter:
         self.root = state_dir().absolute()
         self.path = self.root / "queue" / self.name
         self.unfit_line: str | None = None  # set while this ticket is an unfit head
+        self.note: str | None = None  # for the acquire line: why a job fell back to this host
 
     def publish(self, blocked: dict | None, config: Mapping) -> None:
         """Write the ticket, or its changed `blocked` verdict; keys added by others are kept.
@@ -3793,6 +4998,8 @@ class Lease:
         self.lane: str | None = None  # "cpu" or "gpu" with two lanes
         self.lane_fd: int | None = None
         self.concurrent: tuple[str, int, int] | None = None  # (other ticket, need, available)
+        self.note: str | None = None  # ends its log lines
+        self.remote = False  # a runner slot: the note is on the release line too
 
     @property
     def reentrant(self) -> bool:
@@ -3907,7 +5114,7 @@ def _take(
 def _hold(lease: Lease, waiter: _Waiter) -> Lease:
     """Write the holder record of a lease that has its locks, and log the acquire."""
     lease.rig, lease.ram_mb, lease.gpu = waiter.rig, waiter.ram_mb, waiter.gpu
-    lease.ticket = waiter
+    lease.ticket, lease.note = waiter, waiter.note
     record = {
         "schema": JOB_SCHEMA,
         "pid": os.getpid(),
@@ -3993,12 +5200,15 @@ def acquire(
     out=None,
     prog: str = "hacf-host",
     lock_word: str = "lock ",
+    waiter: _Waiter | None = None,
+    note: str | None = None,
 ) -> Lease:
     """Take the heavy-job lock for `job` through the ticket queue.
 
     A valid inherited token returns a re-entrant Lease at once, with no ticket. Messages go to
     `out` (stderr). `mem` replaces the MemAvailable reader, `prog` names the caller and
-    `lock_word` starts the reason that names the holder.
+    `lock_word` starts the reason that names the holder. `waiter` is a ticket the caller already
+    has in `queue/`; `note` ends the acquire line.
 
     Raises:
         HostBusy: The bounded wait ran out.
@@ -4014,7 +5224,8 @@ def acquire(
             print(f"{prog}: ignoring an invalid {TOKEN_VAR}; acquiring", file=out, flush=True)
     wait_s = _env_number("HACF_HEAVY_WAIT_S", DEFAULT_WAIT_S) if wait_s is None else wait_s
     poll = max(0.01, _env_number("HACF_HEAVY_POLL_S", DEFAULT_POLL_S))
-    waiter = _Waiter(job, rig_name, ram_mb, gpu)
+    waiter = _Waiter(job, rig_name, ram_mb, gpu) if waiter is None else waiter
+    waiter.note = note or waiter.note
     lock.parent.mkdir(parents=True, exist_ok=True)
     start = time.monotonic()
     last_report: float | None = None
@@ -4188,6 +5399,483 @@ def run_job(argv: list[str], take: Callable[[], Lease]) -> int:
         for sig, handler in previous.items():
             if handler is not None:
                 signal.signal(sig, handler)
+
+
+# ------------------------------------------------------------------- the heavy job: on a runner
+#
+# `job run --runner` and `--runner-tier`. A remote job waits as a ticket in `queue-remote/`, which
+# no reader of `queue/` opens, and holds one runner slot's lock beside the heavy lock: never the
+# heavy lock or a lane's, and no host memory is counted for it. Whether it may fall back to this
+# host is decided only before it is sent.
+
+REMOTE_QUEUE = "queue-remote"
+REMOTE_TICKET_KEYS = ("remote", "runner", "runner_tier", "payload", "candidates", "blocked")
+MACOS_MARK_TABLE = "tool.hacf.runners.macos_verdict"
+
+
+class _Placed(NamedTuple):
+    """Where placement ended: an exit code, or a run on this host."""
+
+    code: int | None = None  # the exit code of `job run`; None: run here
+    waiter: _Waiter | None = None  # the ticket now in `queue/`
+    note: str | None = None  # for the acquire line
+    wait_s: float | None = None  # what is left of the bounded wait
+
+
+class _Slot(NamedTuple):
+    """A held runner slot."""
+
+    runner: str
+    number: int
+    fd: int
+
+
+def local_os() -> str:
+    """`macos` or `linux`: this host's."""
+    return "macos" if sys.platform == "darwin" else "linux"
+
+
+def _macos_mark(root: Path, tree: str, env: dict[str, str], job: str) -> bool:
+    """Whether the tree's pyproject.toml marks `job` as a verdict job macOS may run.
+
+    Whatever cannot be read or is out of shape marks nothing.
+    """
+    try:
+        blob = _git_out(root, "cat-file", "blob", f"{tree}:pyproject.toml", env=env)
+        table = _toml_table(blob.decode("utf-8"), MACOS_MARK_TABLE, ints=True)
+        if table is None:
+            return False
+        jobs, skips = table.get("jobs"), table.get("max_linux_only_skips")
+        evidence = table.get("evidence")
+        if not (isinstance(jobs, list) and all(isinstance(p, str) for p in jobs)):
+            return False
+        if not (_is_count(skips) and isinstance(evidence, str) and evidence.strip()):
+            return False
+        return any([re.compile(pattern).search(job) for pattern in jobs])
+    except (Refused, ValueError, re.error, RecursionError, OverflowError):
+        return False
+
+
+def _candidates(
+    config: Mapping, wanted: Mapping, root: Path, rig_name: str | None, job: str, no_mac: bool
+) -> list[str]:
+    """The runners this job may be placed on now, in config order.
+
+    None once the config no longer allows the job; never a macOS one when `no_mac`.
+    """
+    if remote_refusal(
+        config=config, **wanted, gpu=False, rig=rig_name, job=job, work_tree_root=root
+    ):
+        return []
+    runners = config["remote"]["runners"]
+    if wanted["runner"] is not None:
+        names = [wanted["runner"]]
+    else:
+        names = [n for n, spec in runners.items() if wanted["runner_tier"] in spec["tiers"]]
+    return [n for n in names if not (no_mac and runners[n]["os"] == "macos")]
+
+
+def _remote_tickets(root: Path) -> list[tuple[datetime, str, dict]]:
+    """The live tickets of `queue-remote/`, oldest first; a dead process's file is dropped.
+
+    The caller holds the state lock.
+    """
+    found = []
+    for path in (root / REMOTE_QUEUE).glob("*.json"):
+        try:
+            data = read_state(path)
+        except StateError:
+            continue
+        if data is None or schema_major(data) != STATE_MAJOR or not _usable_pid(data.get("pid")):
+            continue
+        if not pid_alive(data["pid"]):
+            path.unlink(missing_ok=True)
+            continue
+        enqueued = _parse_utc(data.get("enqueued_at"))
+        if enqueued is not None:
+            found.append((enqueued, path.name, data))
+    return sorted(found, key=lambda t: t[:2])
+
+
+def _slot_path(lock: Path, runner: str, number: int, kind: str) -> Path:
+    """`heavy-job.runner.<name>.<n>.lock` or `.json`, beside the heavy lock."""
+    return lock.parent / f"heavy-job.runner.{runner}.{number}.{kind}"
+
+
+def _take_slot(
+    lock: Path, waiter: _Waiter, name: str, slots: int, holder: Mapping, taken: list[_Slot]
+) -> bool:
+    """Take a free slot of `name` unless an older ticket may use that runner.
+
+    The slot goes into `taken` as soon as it is locked, its record is written and the ticket
+    leaves `queue-remote/`.
+    """
+    with state_lock(waiter.root):
+        for _, other, data in _remote_tickets(waiter.root):
+            if other == waiter.name:
+                break
+            wanted = data.get("candidates")
+            if isinstance(wanted, list) and name in wanted:
+                return False
+        for number in range(1, slots + 1):
+            fd = _try_lock(_slot_path(lock, name, number, "lock"), fcntl.LOCK_EX)
+            if fd is None:
+                continue
+            taken.append(_Slot(name, number, fd))
+            record = {
+                **holder,
+                "schema": JOB_SCHEMA,
+                "token": waiter.token,
+                "pid": os.getpid(),
+                "runner": name,
+                "slot": number,
+                "started": _utc(),
+                "remote": True,
+            }
+            text = json.dumps(record, sort_keys=True) + "\n"
+            _write_atomic(_slot_path(lock, name, number, "json"), text)
+            waiter.path.unlink(missing_ok=True)
+            return True
+    return False
+
+
+def _free_slot(lock: Path, slot: _Slot) -> None:
+    """Remove a held slot's record and unlock it."""
+    try:
+        _slot_path(lock, slot.runner, slot.number, "json").unlink(missing_ok=True)
+    finally:
+        os.close(slot.fd)  # closing the descriptor releases the lock
+
+
+def _publish_remote(waiter: _Waiter, ticket: Mapping) -> None:
+    """Write the remote ticket; keys added by others, and a changed enqueue time, are kept."""
+
+    def mutate(data: dict) -> None:
+        for key, value in ticket.items():
+            if key in ("candidates", "blocked"):
+                data[key] = value
+            else:
+                data.setdefault(key, value)
+
+    update_state(f"{REMOTE_QUEUE}/{waiter.name}", mutate)
+
+
+def _ticket_time(waiter: _Waiter) -> datetime:
+    """The remote ticket's enqueue time, from its file where that can be read."""
+    try:
+        data = read_state(waiter.path) or {}
+    except StateError:
+        data = {}
+    return _parse_utc(data.get("enqueued_at")) or _parse_utc(waiter.enqueued_at)
+
+
+def _move_to_local(waiter: _Waiter, enqueued_at: str | None) -> None:
+    """Make the remote ticket a local one: rewrite it and rename it into `queue/`.
+
+    Args:
+        waiter: The ticket's owner; its path moves too.
+        enqueued_at: The new enqueue time; None keeps the first one.
+    """
+    target = waiter.root / "queue" / waiter.name
+    with state_lock(waiter.root):
+        try:
+            data = read_state(waiter.path)
+        except StateError:
+            data = None
+        if data is not None:
+            for key in REMOTE_TICKET_KEYS:
+                data.pop(key, None)
+            if enqueued_at is not None:
+                data["enqueued_at"] = enqueued_at
+            _write_atomic(waiter.path, json.dumps(data, indent=2, sort_keys=True) + "\n")
+            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            os.replace(waiter.path, target)
+    waiter.path = target
+    waiter.enqueued_at = enqueued_at or waiter.enqueued_at
+
+
+def _dispatch(
+    lock: Path,
+    waiter: _Waiter,
+    slot: _Slot,
+    runner: Mapping,
+    payload: Payload,
+    meta: dict,
+    waited: float,
+) -> int:
+    """Send the job to the runner of the held slot; its code is `job run`'s."""
+    lease = Lease(lock, None, waiter.token, waiter.job, waited)
+    lease.rig, lease.ram_mb, lease.remote = waiter.rig, waiter.ram_mb, True
+    short = [(value or "-")[:12] for value in
+             (payload.sha, payload.tree, payload.extra_sha, payload.history_sha)]  # fmt: skip
+    lease.note = (
+        f"runner={slot.runner} slot={slot.number} os={runner['os']} sha={short[0]} "
+        f"tree={short[1]} extra_sha={short[2]} history_sha={short[3]} "
+        f"repo={'_'.join(payload.repo.split()) or '-'} scan={meta['scan']}"
+    )
+    _log(lease, "acquire", waited)
+    began = time.monotonic()
+    try:
+        done = remote_exec(
+            runner,
+            {**meta, "max_job_s": runner["max_job_s"]},
+            payload.path,
+            runner_results_root(),
+            deadline_s=runner["max_job_s"] + RUNNER_DEADLINE_SLACK_S,
+        )
+        lease.peak_mb = done.peak_mb
+    finally:
+        _free_slot(lock, slot)
+        _log(lease, "release", time.monotonic() - began)
+    if done.reason is not None:
+        print(
+            f"hacf-host.py job run: runner {slot.runner}: {done.reason} (exit {done.code})",
+            file=sys.stderr,
+        )
+    return done.code
+
+
+def _wait_for_slot(
+    waiter: _Waiter,
+    wanted: Mapping,
+    root: Path,
+    payload: Payload,
+    meta: dict,
+    no_mac: bool,
+    wait_s: float | None,
+) -> _Placed:
+    """Queue the built payload until a runner takes it, it falls back, or the wait runs out.
+
+    Args:
+        waiter: The job's ticket, not yet written.
+        wanted: `runner` and `runner_tier` as asked.
+        root: The top of the work tree.
+        payload: The scanned payload.
+        meta: The request's meta, without `max_job_s`.
+        no_mac: An unmarked verdict job: no macOS runner.
+        wait_s: The bound of the whole wait; None for the default.
+    """
+    start = time.monotonic()
+    total = _env_number("HACF_HEAVY_WAIT_S", DEFAULT_WAIT_S) if wait_s is None else wait_s
+    poll = max(0.01, _env_number("HACF_HEAVY_POLL_S", DEFAULT_POLL_S))
+    lock = heavy_lock_path()
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    waiter.path = waiter.root / REMOTE_QUEUE / waiter.name
+    named, tier = wanted["runner"], wanted["runner_tier"]
+    may_fall_back = named is None and tier in ("any", local_os())
+    holder = {"job": waiter.job, "rig": waiter.rig, "sha": payload.sha, "tree": payload.tree}
+    ticket = {
+        "job": waiter.job,
+        "rig": waiter.rig,
+        "pid": os.getpid(),
+        "token": waiter.token,
+        "needs": {"ram_mb": waiter.ram_mb, "gpu": False},
+        "lane": "cpu",
+        "enqueued_at": waiter.enqueued_at,
+        "remote": True,
+        "runner": named,
+        "runner_tier": tier,
+        "payload": {
+            "repo": payload.repo,
+            "sha": payload.sha,
+            "tree": payload.tree,
+            "extra_sha": payload.extra_sha,
+            "scan": meta["scan"],
+        },
+    }
+    published = last_report = None
+    taken: list[_Slot] = []
+    try:
+        while True:
+            config, _ = load_config()
+            ticket["tier"] = tier_of(waiter.rig, config["priority"])
+            names = _candidates(config, wanted, root, waiter.rig, waiter.job, no_mac)
+            runners = config["remote"]["runners"] if names else {}
+            ticket["candidates"] = names
+            if published is None:
+                ticket["blocked"] = None
+                _publish_remote(waiter, ticket)
+                published = (names, None)
+            states: dict[str, dict] = {}
+            for name in names:
+                entry = states[name] = probe(name, runners[name])
+                if entry["reason"] == "interrupted":
+                    return _Placed(code=_gave_up("interrupted"))
+                if entry["state"] != "up" or entry.get("free_slots") == 0:
+                    continue
+                if _take_slot(lock, waiter, name, runners[name]["slots"], holder, taken):
+                    waited = time.monotonic() - start
+                    code = _dispatch(
+                        lock, waiter, taken.pop(), runners[name], payload, meta, waited
+                    )
+                    return _Placed(code=code)
+            up = any(s["state"] == "up" for s in states.values())
+            if names:
+                down = all(s["state"] == "down" for s in states.values())
+                why = "busy" if up else "down" if down else "blocked"
+            else:  # nothing it may use: only the macOS mark, or no runner configured for it
+                marked_out = _candidates(config, wanted, root, waiter.rig, waiter.job, False)
+                why = "blocked" if marked_out else "down"
+            if named in states and states[named]["state"] == "down":
+                if runners[named]["os"] != local_os():
+                    return _Placed(code=_gave_up("runner down"))
+            waited = time.monotonic() - start
+            if may_fall_back:
+                move = None
+                if not up:
+                    move = (why, None)
+                else:
+                    limit = config["remote"]["busy_fallback_min"]
+                    queued = (utcnow() - _ticket_time(waiter)).total_seconds()
+                    if limit and queued > limit * 60:
+                        move = ("busy", utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ"))
+                if move is not None:
+                    note = f"fallback=local reason={move[0]}"
+                    left = max(0.0, total - waited)
+                    if token_valid():  # inside a held lock the job runs in place: no ticket
+                        return _Placed(note=note, wait_s=left)
+                    _move_to_local(waiter, move[1])
+                    return _Placed(waiter=waiter, note=note, wait_s=left)
+            if waited >= total:
+                return _Placed(code=_gave_up("runner busy" if up else "runner down"))
+            if published != (names, why):
+                ticket["blocked"] = {"kind": why, "reason": f"runners: {why}"}
+                _publish_remote(waiter, ticket)
+                published = (names, why)
+            if last_report is None or time.monotonic() - last_report >= REPORT_EVERY_S:
+                print(f"hacf-host: {waiter.job} waiting for a runner: {why}", file=sys.stderr,
+                      flush=True)  # fmt: skip
+                last_report = time.monotonic()
+            time.sleep(min(poll, max(0.0, total - waited)))
+    finally:
+        for slot in taken:  # locked, but never dispatched
+            _free_slot(lock, slot)
+        if waiter.path.parent.name == REMOTE_QUEUE:
+            waiter.remove()
+
+
+def _gave_up(reason: str) -> int:
+    """Say why a remote job ends with no verdict; 75."""
+    print(f"hacf-host.py job run: {reason}; retry later (exit {EXIT_BUSY})", file=sys.stderr)
+    return EXIT_BUSY
+
+
+def _place(args: argparse.Namespace, rig_name: str | None) -> _Placed:
+    """Refuse, ship or keep here the job of `job run --runner` or `--runner-tier`.
+
+    Raises:
+        Refused: The job, or what it would ship, may not leave this host.
+        NewerSchema: The host state is newer.
+    """
+    refusal = dev_copy_refusal(None, runner_results_root())
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return _Placed(code=EXIT_USAGE)
+    config, _ = load_config()
+    wanted = {"runner": args.runner, "runner_tier": args.runner_tier}
+    root = source_root(os.getcwd())
+    refusal = remote_refusal(
+        config=config, **wanted, gpu=args.gpu, rig=rig_name, job=args.job, work_tree_root=root
+    )
+    if refusal:
+        raise Refused(refusal)
+    _refuse_newer(state_dir())
+    remote = config["remote"]
+    verdict = any(re.search(pattern, args.job) for pattern in remote["verdict_jobs"])
+    mac_only = args.runner_tier == "macos" or (
+        args.runner is not None and remote["runners"][args.runner]["os"] == "macos"
+    )
+    unmarked = f"job {args.job} is a verdict job with no macOS mark in pyproject.toml"
+    cwd_rel = _git_line(Path.cwd(), "rev-parse", "--show-prefix").rstrip("/")
+    with tempfile.TemporaryDirectory(prefix="hacf-remote-") as private:
+        tmp = Path(private).resolve()
+        if verdict and mac_only:  # asked before the dirty tree: the mark of what the index holds
+            (tmp / "mark").mkdir()
+            try:
+                tree, _ = payload_tree(root, tmp / "mark", dirty_ok=True)
+                marked = _macos_mark(root, tree, _payload_env(tmp / "mark"), args.job)
+            except (Refused, OSError):
+                marked = False
+            if not marked:
+                raise Refused(unmarked)
+        payload = build_payload(root, tmp)
+        marked = verdict and _macos_mark(root, payload.tree, _payload_env(tmp), args.job)
+        if verdict and mac_only and not marked:  # the tree that ships decides
+            raise Refused(unmarked)
+        report = scan_payload(payload, root)
+        if report["result"] == "hit":
+            raise Refused(f"pre-ship scan hit: {', '.join(report['labels'])}")
+        if report["result"] != "clean":
+            return _Placed(note="fallback=local reason=scan-unknown", wait_s=args.wait_s)
+        meta = {
+            "op": "run",
+            "job": args.job,
+            "rig": rig_name,
+            "argv": args.command,
+            "cwd_rel": cwd_rel,
+            "scan": "clean" if report["profile"] == "hacf" else "base",
+            "client_version": HACF_HOST_VERSION,
+            "history_sha": payload.history_sha,
+        }
+        waiter = _Waiter(args.job, rig_name, args.ram_mb, False)
+        return _wait_for_slot(
+            waiter, wanted, root, payload, meta, verdict and not marked, args.wait_s
+        )
+
+
+def run_remote(args: argparse.Namespace) -> int:
+    """`job run --runner` or `--runner-tier`: on a runner, else here as a local job.
+
+    While it waits or builds, SIGTERM, SIGINT and SIGHUP end it with 128 + signal, leaving no
+    ticket, slot or payload. During an ssh exchange, a probe or the run, each closes ssh's stdin
+    and the job ends 75.
+    """
+    rig_name = job_rig(args, os.environ, checkout_root(Path(__file__)))
+    received: list[int] = []
+
+    def on_signal(signum: int, _frame: object) -> None:
+        if received:
+            return
+        received.append(signum)
+        raise _Stopped
+
+    def hang_up(signum: int, frame: object) -> None:
+        term = signal.getsignal(signal.SIGTERM)
+        if term in (on_signal, signal.SIG_IGN, None):  # no exchange has its own handler
+            on_signal(signum, frame)
+        else:
+            os.kill(os.getpid(), signal.SIGTERM)  # the transport's handler closes ssh's stdin
+
+    previous = {sig: signal.getsignal(sig) for sig in STOP_SIGNALS}
+    try:
+        for sig, handler in previous.items():
+            if handler not in (signal.SIG_IGN, None):
+                signal.signal(sig, hang_up if sig == signal.SIGHUP else on_signal)
+        placed = _place(args, rig_name)
+    except _Stopped:
+        return 128 + received[0]
+    finally:
+        for sig, handler in previous.items():
+            if handler is not None:
+                signal.signal(sig, handler)
+    if placed.code is not None:
+        return placed.code
+
+    def take() -> Lease:
+        return acquire(
+            args.job,
+            placed.wait_s,
+            rig_name=rig_name,
+            ram_mb=args.ram_mb,
+            waiter=placed.waiter,
+            note=placed.note,
+        )
+
+    try:
+        return run_job(args.command, take)
+    finally:
+        if placed.waiter is not None:
+            placed.waiter.remove()
 
 
 # ----------------------------------------------------------------------- the heavy job: status
@@ -4507,6 +6195,165 @@ def _order_lines(data: Mapping, blocked: str | None, reserved: str | None) -> li
     return lines + ([data["lanes_held"]] if data["lanes_held"] else [])
 
 
+FALLBACK_REASONS = ("down", "blocked", "busy", "scan-unknown")
+FALLBACK_WINDOW_S = 24 * 3600
+FALLBACK_LOG_TAIL = 8 << 20  # the part of heavy-job.log `job status` reads, from its end
+FALLBACK_RE = re.compile(r"(?:^|\s)fallback=local reason=([a-z-]+)(?:\s|$)")
+
+
+def _probe_view(entry: object) -> dict:
+    """The cache entry of a runner as status shows it; `unknown` for a missing or odd one."""
+    if not isinstance(entry, dict) or entry.get("state") not in ("up", "blocked", "down"):
+        entry = {}
+    free = entry.get("free_slots")
+    shown = {
+        "state": entry.get("state", "unknown"),
+        "reason": entry.get("reason"),
+        "blocked_until": entry.get("blocked_until"),
+        "probed_at": entry.get("at"),
+        "free_slots": free if type(free) is int else None,
+    }
+    for key in ("reason", "blocked_until", "probed_at"):
+        if not isinstance(shown[key], str):
+            shown[key] = None
+    return shown
+
+
+def _slot_holders(lock: Path, name: str, slots: int) -> list[dict]:
+    """The live jobs holding the runner's slots, from the slot records; nothing is locked."""
+    found = []
+    for number in range(1, slots + 1):
+        try:
+            data = json.loads(_slot_path(lock, name, number, "json").read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            continue
+        if not isinstance(data, dict) or data.get("schema") != JOB_SCHEMA:
+            continue
+        if not pid_alive(data.get("pid")):
+            continue
+        found.append(
+            {
+                "slot": number,
+                "job": data.get("job"),
+                "rig": data.get("rig"),
+                "sha": data.get("sha"),
+                "started": data.get("started"),
+            }
+        )
+    return found
+
+
+def _remote_queue_view(root: Path) -> list[dict]:
+    """The live tickets of `queue-remote/`, oldest first. Unlike placement, it removes nothing."""
+    now, found = utcnow(), []
+    for path in sorted((root / REMOTE_QUEUE).glob("*.json")):
+        try:
+            data = read_state(path)
+        except StateError:
+            continue
+        if data is None or schema_major(data) != STATE_MAJOR or not pid_alive(data.get("pid")):
+            continue
+        enqueued = _parse_utc(data.get("enqueued_at"))
+        if enqueued is None:
+            continue
+        found.append(
+            (
+                enqueued,
+                path.name,
+                {
+                    "job": data.get("job"),
+                    "rig": data.get("rig"),
+                    "runner": data.get("runner"),
+                    "runner_tier": data.get("runner_tier"),
+                    "enqueued": enqueued.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "waited_s": max(0, int((now - enqueued).total_seconds())),
+                },
+            )
+        )
+    return [entry for _, _, entry in sorted(found, key=lambda t: t[:2])]
+
+
+def _fallback_counts(lock: Path) -> dict[str, int]:
+    """Local fallbacks of the last 24 h by reason, from the acquire lines of heavy-job.log (M6)."""
+    counts = dict.fromkeys(FALLBACK_REASONS, 0)
+    try:
+        with open(log_path(lock), "rb") as log:
+            size = log.seek(0, os.SEEK_END)
+            log.seek(max(0, size - FALLBACK_LOG_TAIL))
+            text = log.read().decode("utf-8", errors="replace")
+    except OSError:
+        return counts
+    since = utcnow() - timedelta(seconds=FALLBACK_WINDOW_S)
+    for line in text.splitlines():
+        match = FALLBACK_RE.search(line)
+        if match is None or match[1] not in counts:
+            continue
+        at = _parse_utc(line.split(" ", 1)[0])
+        if at is not None and at > since:
+            counts[match[1]] += 1
+    return counts
+
+
+def remote_status(config: Mapping, lock: Path, root: Path) -> dict:
+    """The optional keys of `job status` for a host with `remote:` runners; {} without them.
+
+    `runners`, `remote_queue` and `fallbacks` come from the probe cache, the slot records,
+    `queue-remote/` and heavy-job.log. Nothing is probed and nothing is written.
+    """
+    remote = config.get("remote")  # None without a `remote:` section
+    runners = remote["runners"] if remote else {}
+    if not runners:
+        return {}
+    cached = _probe_cache(lock.parent / RUNNER_CACHE).get("runners")
+    cached = cached if isinstance(cached, dict) else {}
+    return {
+        "runners": [
+            {
+                "name": name,
+                "os": spec["os"],
+                "slots": spec["slots"],
+                **_probe_view(cached.get(name)),
+                "holders": _slot_holders(lock, name, spec["slots"]),
+            }
+            for name, spec in runners.items()
+        ],
+        "remote_queue": _remote_queue_view(root),
+        "fallbacks": _fallback_counts(lock),
+    }
+
+
+def _runner_lines(data: Mapping) -> list[str]:
+    """The text of `runners`, `remote_queue` and `fallbacks`, when the status has them."""
+    if "runners" not in data:
+        return []
+    lines = [f"runners: {len(data['runners'])}"]
+    for runner in data["runners"]:
+        free = "" if runner["free_slots"] is None else f", {runner['free_slots']} free"
+        state = runner["state"]
+        if runner["blocked_until"]:
+            state += f" until {runner['blocked_until']}"
+        if runner["reason"]:
+            state += f" ({runner['reason']})"
+        probed = f", probed {runner['probed_at']}" if runner["probed_at"] else ""
+        slots = f"{runner['slots']} slot{'' if runner['slots'] == 1 else 's'}"
+        lines.append(f"  {runner['name']} ({runner['os']}, {slots}{free}): {state}{probed}")
+        for holder in runner["holders"]:
+            lines.append(
+                f"    slot {holder['slot']}: {holder['job']} ({holder['rig'] or 'no rig'}, "
+                f"sha {str(holder['sha'] or 'unknown')[:12]}) since {holder['started']}"
+            )
+    lines.append(f"remote queue: {len(data['remote_queue'])}")
+    for place, entry in enumerate(data["remote_queue"], 1):
+        where = f"runner {entry['runner']}" if entry["runner"] else f"tier {entry['runner_tier']}"
+        lines.append(
+            f"  {place}. {entry['job']} ({entry['rig'] or 'no rig'}, {where}) "
+            f"waiting {entry['waited_s']} s"
+        )
+    counts = ", ".join(f"{reason} {data['fallbacks'][reason]}" for reason in FALLBACK_REASONS)
+    lines.append(f"fallbacks to local (24 h): {counts}")
+    return lines
+
+
 def job_status() -> dict:
     """The holder, the queue, the head's block or reservation, heavy processes and memory."""
     config, _ = load_config()
@@ -4535,6 +6382,7 @@ def job_status() -> dict:
     apps = gpu_apps()
     if apps is not None:
         data["gpu_apps"] = apps
+    data.update(remote_status(config, lock, root))
     return data
 
 
@@ -4613,6 +6461,7 @@ def _job_status_lines(data: Mapping) -> list[str]:
         lines.append(f"swap-in: {data['swapin_kbps']} kB/s (60 s)")
     point = data["idle_point"]
     lines.append(f"idle point: {point['purpose'] if point else 'none'}")
+    lines += _runner_lines(data)
     return [_one_line(line) for line in lines]
 
 
@@ -6092,6 +7941,33 @@ def cmd_config_check(args: argparse.Namespace) -> int:
     return EXIT_FAIL if problems else EXIT_OK
 
 
+def cmd_runner(args: argparse.Namespace) -> int:
+    """`runner check <name>`: ask the runner, write nothing, and print its state."""
+    config, problems = load_config(config_path())
+    remote = config["remote"]
+    runners = remote["runners"] if remote else {}
+    if args.name not in runners:
+        for line in problems:
+            print(line, file=sys.stderr)
+        why = f"unknown runner {args.name}" if runners else "no remote runners configured"
+        print(f"hacf-host.py runner check: {_one_line(why)}", file=sys.stderr)
+        return EXIT_USAGE
+    found = probe(args.name, runners[args.name], max_age_s=0, store=False)
+    if args.json:
+        print(json.dumps(found, indent=2))
+    else:
+        value = {key: _or(found.get(key)) for key in found}
+        reason = f" ({value['reason']})" if found.get("reason") else ""
+        print(
+            f"runner {args.name}: {value['state']}{reason}, "
+            f"entry {value.get('entry_version', '-')}, proto {value.get('proto', '-')}, "
+            f"os {value.get('os', '-')}, "
+            f"slots {value.get('free_slots', '-')}/{value.get('slots', '-')}, "
+            f"memory {value.get('mem_avail_mb', '-')} MB (floor {value.get('min_free_mb', '-')})"
+        )
+    return EXIT_OK if found["state"] == "up" else EXIT_FAIL
+
+
 def cmd_boundary(args: argparse.Namespace) -> int:
     """`boundary <rig>`: exit 0 at a boundary, 1 not, 2 when the rig is not mapped."""
     config, notes = load_config()
@@ -6135,6 +8011,9 @@ def cmd_job(args: argparse.Namespace) -> int:
     if not command:
         print("hacf-host.py job run: needs a command after --", file=sys.stderr)
         return EXIT_USAGE
+    if args.runner is not None or args.runner_tier is not None:
+        args.command = command
+        return run_remote(args)
 
     def take() -> Lease:
         return acquire(
@@ -6384,12 +8263,14 @@ HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "supervisor": cmd_supervisor,
     "idle-point": cmd_idle_point,
     "config": cmd_config_check,
+    "runner": cmd_runner,
 }
 SUB_VERBS = {
     "job": ("run", "status"),
     "supervisor": ("install", "remove", "status"),
     "idle-point": ("request", "wait", "release", "status"),
     "config": ("check",),
+    "runner": ("check",),
 }
 VERB_HELP = {
     "job": "run a heavy job through the scheduler, or show it",
@@ -6403,6 +8284,7 @@ VERB_HELP = {
     "supervisor": "install, remove or show the auto-park timer",
     "idle-point": "drain the host before maintenance",
     "config": "check the host config",
+    "runner": "ask a remote runner for its state",
 }
 
 
@@ -6438,6 +8320,9 @@ def build_parser() -> argparse.ArgumentParser:
                 leaf = actions.add_parser(action, allow_abbrev=False)
                 if verb == "config" or (verb, action) == ("job", "status"):
                     leaf.add_argument("--json", action="store_true", help="print a JSON report")
+                if verb == "runner":
+                    leaf.add_argument("name", help="a runner of host.yml's remote.runners")
+                    leaf.add_argument("--json", action="store_true", help="print a JSON report")
                 if (verb, action) == ("idle-point", "status"):
                     leaf.add_argument("--json", action="store_true", help="print a JSON report")
                 if (verb, action) == ("idle-point", "request"):
@@ -6463,6 +8348,11 @@ def build_parser() -> argparse.ArgumentParser:
                         "--rig", help="else OPENRIG_SESSION_NAME's, else this checkout's rig"
                     )
                     leaf.add_argument("--wait-s", type=float, metavar="N")
+                    where = leaf.add_mutually_exclusive_group()
+                    where.add_argument("--runner", metavar="NAME", help="run on this runner")
+                    where.add_argument(
+                        "--runner-tier", metavar="TIER", help="run on a runner: linux, macos, any"
+                    )
                     leaf.add_argument("argv", nargs=argparse.REMAINDER, help="-- then the command")
     return parser
 

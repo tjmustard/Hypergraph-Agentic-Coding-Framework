@@ -138,6 +138,29 @@ def pytest_configure(config: pytest.Config) -> None:
     os.environ.update(lease.env())
 
 
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Skip, with a reason, the tests a remote runner cannot run (OPR.99.0.24.6, F13).
+
+    HACF_RUNNER_OS is set by the runner entry. `linux_only` tests are skipped when it is `macos`;
+    `needs_git_history` tests whenever it is set, since a runner holds a one-commit payload. With
+    it unset (this host, a developer's machine) nothing is skipped. No test carries either marker
+    yet (mission D12); check.sh counts the `linux_only` skips on a macOS run.
+    """
+    runner_os = os.environ.get("HACF_RUNNER_OS", "")
+    if not runner_os:
+        return
+    linux = pytest.mark.skip(reason="linux_only: needs Linux; skipped on a macOS runner")
+    history = pytest.mark.skip(
+        reason="needs_git_history: needs the repository's history; skipped on a runner's "
+        "one-commit payload"
+    )
+    for item in items:
+        if runner_os == "macos" and item.get_closest_marker("linux_only"):
+            item.add_marker(linux)
+        if item.get_closest_marker("needs_git_history"):
+            item.add_marker(history)
+
+
 def pytest_unconfigure(config: pytest.Config) -> None:
     """Release the lease pytest_configure took, restore the token variable, drop the runtime dir."""
     runtime = getattr(config, "hacf_cbm_runtime", None)

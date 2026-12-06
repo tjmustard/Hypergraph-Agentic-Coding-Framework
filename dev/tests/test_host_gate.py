@@ -720,3 +720,36 @@ def test_the_probe_script_runs_under_the_lock(lock: Path, tmp_path: Path) -> Non
     assert proc.returncode == 2, proc.stderr
     assert "npm i @openrig/cli@0.7.21 failed" in proc.stderr
     assert log_events(lock) == [("acquire", "openrig_probe"), ("release", "openrig_probe")]
+
+
+@pytest.mark.parametrize(("flag", "value"), [("--runner", "runner-a"), ("--runner-tier", "linux")])
+def test_run_passes_the_runner_flags_to_job_run(
+    lock: Path, monkeypatch: pytest.MonkeyPatch, flag: str, value: str
+) -> None:
+    """OPR.99.0.24.5 MR 1: with a runner flag, `hacf-host.py job run` gets it unchanged."""
+    seen = []
+    monkeypatch.setattr(hg._host, "main", lambda argv: seen.append(argv) or 7)
+    monkeypatch.setattr(hg._host, "run_job", lambda *_: pytest.fail("not through job run"))
+    argv = ["run", flag, value, "--job", "j", "--rig", "x", "--wait-s", "2.5", "--"]
+    assert hg.main([*argv, "pytest", "-k", "--runner"]) == 7
+    assert seen == [
+        ["job", "run", f"{flag}={value}", "--job=j", "--rig=x", "--wait-s=2.5", "--", "pytest",
+         "-k", "--runner"]
+    ]  # fmt: skip
+
+
+def test_run_refuses_a_runner_and_a_tier(lock: Path) -> None:
+    """The two flags are mutually exclusive."""
+    argv = ["run", "--runner", "a", "--runner-tier", "linux", "--job", "j", "--", "true"]
+    code, _, err = finish(gate(*argv))
+    assert code == 2 and "not allowed with argument" in err
+
+
+def test_run_with_a_runner_flag_is_refused_by_job_run(lock: Path) -> None:
+    """End to end: with no `remote:` config the scheduler refuses, and nothing runs."""
+    config = str(lock.parent / "config")
+    argv = ["run", "--runner", "runner-a", "--job", "j", "--rig", "x", "--", "echo", "ran"]
+    code, out, err = finish(gate(*argv, XDG_CONFIG_HOME=config))
+    assert (code, out) == (2, "")
+    assert "refused: no remote runners configured" in err
+    assert log_events(lock) == []

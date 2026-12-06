@@ -8,7 +8,9 @@
 # The fifth leg is the privacy scan of the work tree, `python3 dev/release_export.py scan --tree
 # worktree` (the release gate's rules on the would-be export set; v064-upgrade-path R31). Its
 # exit 3 (no digest file) is "unknown": named in the summary and the final line, neither a pass
-# nor a failure.
+# nor a failure. On a remote runner the host has already scanned what it shipped: with
+# HACF_PRESHIP_SCAN set, leg 5 prints that result (`clean` and `base` pass, any other value is
+# unknown) and does not scan, and the final line says `pre-ship scan` instead of `privacy scan`.
 #
 #   bash dev/scripts/check.sh
 #
@@ -18,6 +20,19 @@
 #                  budget (dev/scripts/check_env.sh), a positive integer, `auto`, or 0 (serial).
 #                  Unset while another (non-cooperating) heavy run is on the host, it is
 #                  HACF_TEST_WORKERS_SHARED (default 4) instead.
+# HACF_MEM_RESERVE_MB  memory in MB kept free for other work, taken off the available memory
+#                  before the worker budget (default 0). A run that sets it prints a `memory:` line.
+# HACF_RESULTS_DIR  when set, the run dir's junit XML and logs are also copied there when
+#                  check.sh ends, whatever its exit code (a runner returns them from there).
+# HACF_RUNNER_OS   `macos` on a macOS runner (the runner entry sets it): the final line is prefixed
+#                  `[macos] `, the `linux_only` skips of the junit XML are counted and printed, and
+#                  unless the shipped pyproject.toml marks this job (`[tool.hacf.runners.
+#                  macos_verdict]`, the job being $HACF_JOB, default `check`) the run says
+#                  `not a verdict (no macOS mark)` and exits 75 instead of 0; a marked run with
+#                  more skips than `max_linux_only_skips` exits 75 too. A failed leg is still 1.
+# HACF_PRESHIP_SCAN  see the fifth leg, above.
+# Test seams (not for use): HACF_CHECK_MEMINFO (the meminfo file), HACF_VM_STAT_CMD (macOS
+#                  `vm_stat`), HACF_CHECK_PYPROJECT (the pyproject.toml the mark is read from).
 # HACF_TEST_TMPDIR the test temp dir. Unset: an inherited TMPDIR is honoured unless it is /tmp
 #                  itself or on a tmpfs; otherwise ${XDG_CACHE_HOME:-~/.cache}/hacf-tmp/check.
 #                  A temp dir inside the work tree is refused.
@@ -104,8 +119,14 @@ if [[ ${#leftover[@]} -gt 0 ]]; then
 fi
 
 # --- Workers: the memory-headroom budget unless HACF_TEST_WORKERS overrides it ---
-ncpu=$(nproc)
-mem_mb=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo 2>/dev/null || true)
+ncpu=$(hacf_cpu_count || echo 1)
+mem_raw=$(hacf_mem_available_mb)
+if ! mem_mb=$(hacf_mem_after_reserve "$mem_raw"); then
+    exit 2
+fi
+if [[ -n ${HACF_MEM_RESERVE_MB-} && ${HACF_MEM_RESERVE_MB} != 0 ]]; then
+    echo "==> memory: MemAvailable ${mem_raw:-unknown} MB, reserve ${HACF_MEM_RESERVE_MB} MB, usable ${mem_mb:-unknown} MB"
+fi
 # Another heavy run that does not take the lock (another project's pytest) only lowers the count.
 hint="" others=""
 if [[ -z ${HACF_TEST_WORKERS-} ]]; then
@@ -155,6 +176,20 @@ for ((i = 0; i < ${#runs[@]} - 10; i++)); do
     rm -rf -- "${LOGROOT:?}/${runs[i]}"
 done
 echo "==> logs: $RUN_DIR"
+# HACF_RESULTS_DIR: the run dir's junit XML and logs are also copied there when check.sh ends,
+# whatever its exit code. A copy that fails is said on stderr and changes no exit code.
+copy_results() {
+    local status=$? file
+    if [[ -n ${HACF_RESULTS_DIR-} ]]; then
+        mkdir -p -- "$HACF_RESULTS_DIR" || true
+        while IFS= read -r -d '' file; do
+            cp -- "$file" "$HACF_RESULTS_DIR/" ||
+                echo "check.sh: could not copy $file to $HACF_RESULTS_DIR" >&2
+        done < <(find "$RUN_DIR" -maxdepth 1 -type f \( -name '*.xml' -o -name '*.log' \) -print0)
+    fi
+    return "$status"
+}
+trap copy_results EXIT
 
 SUMMARIZE=(python3 "$ROOT/dev/scripts/summarize_pytest.py")
 failed=()
@@ -249,32 +284,70 @@ if [[ $ruff_rc -ne 0 ]]; then
     failed+=("[4/5] ruff")
 fi
 
-# --- 5. privacy scan of the work tree: exit 0 pass, 1 or 2 fail, 3 unknown (no digest file) ---
-echo "==> [5/5] privacy scan of the work tree"
+# --- 5. privacy scan of the work tree: exit 0 pass, 1 or 2 fail, 3 unknown (no digest file).
+# On a runner (HACF_PRESHIP_SCAN set) the host scanned what it shipped: its result is this leg. ---
+scan_unknown=""
+scan_name="privacy scan"
 SCAN_LOG=$RUN_DIR/5-privacy-scan.log
 : >"$SCAN_LOG"
-run_leg "$SCAN_LOG" python3 "$ROOT/dev/release_export.py" scan --tree worktree
-scan_unknown=""
-if [[ $LEG_RC -eq 3 ]]; then
-    scan_unknown=1
-    echo "    [5/5] privacy scan: unknown (no digest file)"
-    echo "      log: $SCAN_LOG"
+if [[ -n ${HACF_PRESHIP_SCAN-} ]]; then
+    scan_name="pre-ship scan"
+    echo "==> [5/5] pre-ship scan (the host's, run before shipping)"
+    preship="    [5/5] privacy scan: pre-ship scan $HACF_PRESHIP_SCAN (on the host, before shipping)"
+    echo "$preship"
+    echo "$preship" >>"$SCAN_LOG"
+    if [[ $HACF_PRESHIP_SCAN != clean && $HACF_PRESHIP_SCAN != base ]]; then
+        scan_unknown=1
+    fi
 else
-    scan_note=$(grep -m1 '^scan worktree: ' "$SCAN_LOG" || true)
-    "${SUMMARIZE[@]}" --raw --label "[5/5] privacy scan" --exit "$LEG_RC" --note "$scan_note" \
-        --log "$SCAN_LOG" || true
-    if [[ $LEG_RC -ne 0 ]]; then
-        failed+=("[5/5] privacy scan")
+    echo "==> [5/5] privacy scan of the work tree"
+    run_leg "$SCAN_LOG" python3 "$ROOT/dev/release_export.py" scan --tree worktree
+    if [[ $LEG_RC -eq 3 ]]; then
+        scan_unknown=1
+        echo "    [5/5] privacy scan: unknown (no digest file)"
+        echo "      log: $SCAN_LOG"
+    else
+        scan_note=$(grep -m1 '^scan worktree: ' "$SCAN_LOG" || true)
+        "${SUMMARIZE[@]}" --raw --label "[5/5] privacy scan" --exit "$LEG_RC" --note "$scan_note" \
+            --log "$SCAN_LOG" || true
+        if [[ $LEG_RC -ne 0 ]]; then
+            failed+=("[5/5] privacy scan")
+        fi
+    fi
+fi
+
+# --- The T4 label: a macOS run's final line says what it is (HACF_RUNNER_OS=macos) ---
+label=""
+mac_verdict=""  # empty: not a macOS run; `yes`, or why the run is not a verdict
+if [[ ${HACF_RUNNER_OS-} == macos ]]; then
+    label="[macos] "
+    mac_skips=$(hacf_linux_only_skips "$RUN_DIR/2-pytest-uv.xml" "$RUN_DIR/3-pytest-py310.xml")
+    if mac_max=$(hacf_macos_mark "${HACF_CHECK_PYPROJECT:-$ROOT/pyproject.toml}" "${HACF_JOB:-check}"); then
+        echo "    linux_only skips: $mac_skips (at most $mac_max)"
+        if [[ $mac_skips -gt $mac_max ]]; then
+            mac_verdict="not a verdict (linux_only skips $mac_skips > $mac_max)"
+        else
+            mac_verdict=yes
+        fi
+    else
+        echo "    linux_only skips: $mac_skips"
+        mac_verdict="not a verdict (no macOS mark)"
     fi
 fi
 
 if [[ ${#failed[@]} -gt 0 ]]; then
     joined=$(printf '%s, ' "${failed[@]}")
-    echo "❌  check.sh failed: ${joined%, }" >&2
+    echo "${label}❌  check.sh failed: ${joined%, }" >&2
     exit 1
 fi
 if [[ -n $scan_unknown ]]; then
-    echo "✅  check.sh passed (uv venv and $PY310 legs, ruff; privacy scan unknown)."
+    passed="uv venv and $PY310 legs, ruff; $scan_name unknown"
 else
-    echo "✅  check.sh passed (uv venv and $PY310 legs, ruff, privacy scan)."
+    passed="uv venv and $PY310 legs, ruff, $scan_name"
 fi
+if [[ -n $mac_verdict && $mac_verdict != yes ]]; then
+    # The legs passed, but a macOS run that is not a verdict is never relayed as a PASS.
+    echo "${label}check.sh legs passed ($passed): $mac_verdict; retry on Linux." >&2
+    exit 75
+fi
+echo "${label}✅  check.sh passed ($passed)."

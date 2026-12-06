@@ -63,6 +63,23 @@ undeclared_ram_mb: 6144
 # Files that list rigs you have paused, one name per line (absolute paths; ~ is allowed).
 paused_files: []
 
+# Remote CPU runners and which rigs and jobs may use them; absent, every job runs on this host:
+#   remote: {}
+# A job goes to a runner only when it is started with `job run --runner <name>` or
+# `--runner-tier linux|macos|any`, and only if its rig and job name are listed. Runner names are
+# your own labels; `ssh` is an alias of your ssh_config (no user@, no flags). To use runners,
+# replace the `{}` with the keys you need, as below (OPS.md, "Remote runners"); to roll back,
+# remove the section. `config check` checks it.
+#   remote:
+#     runners:
+#       runner-a: {ssh: runner-a-alias, os: linux, slots: 1, tiers: [linux, any], max_job_s: 3600}
+#       runner-b: {ssh: runner-b-alias, os: macos, slots: 1, tiers: [macos]}
+#     remote_rigs: [example-rig]        # the rigs whose jobs may go
+#     remote_jobs: ['^pytest']          # regular expressions over the job name
+#     verdict_jobs: ['^check$']         # Linux runners only, unless the tree marks a job for macOS
+#     busy_fallback_min: 20             # minutes a job waits for a busy runner before running here
+#     never_remote: [oin, kernel]       # rig or path-directory prefixes that never go
+
 # Where your questions go, in addition to each project's own routing.
 human:
   # More queue destinations that reach you.

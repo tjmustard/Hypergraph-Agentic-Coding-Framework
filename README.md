@@ -21,11 +21,12 @@
 - per-seat config v2, seat presets and a progress report (v0.6.7);
 - host operations: a heavy-job scheduler, pause, resume, park and restore across rigs (v0.6.8);
 - a README standard with its checker, safety guards and procedural bulk lore approval (v0.6.9);
-- rig state continuity, two-lane host scheduling with memory measurement, and fixes to the watcher and context guard (v0.6.10).
+- rig state continuity, two-lane host scheduling with memory measurement, and fixes to the watcher and context guard (v0.6.10);
+- remote CPU test runners: allow-listed jobs run on a machine you set up, with local fallback (v0.6.11).
 <!-- /hacf:pitch -->
 
 <p align="center">
-    <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/releases/latest"><img src="https://img.shields.io/badge/release-v0.6.10-blue" alt="Latest Release"/></a>
+    <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/releases/latest"><img src="https://img.shields.io/badge/release-v0.6.11-blue" alt="Latest Release"/></a>
     <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/stargazers"><img src="https://img.shields.io/github/stars/tjmustard/Hypergraph-Agentic-Coding-Framework?style=social" alt="GitHub stars"/></a>
     <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/blob/main/LICENSE"><img src="https://img.shields.io/github/license/tjmustard/Hypergraph-Agentic-Coding-Framework" alt="License"/></a>
 </p>
@@ -183,6 +184,14 @@ What each release added or changed, oldest first. [CHANGELOG.md](CHANGELOG.md) h
 - The scheduler records each job's peak memory over its whole process tree, and measures GPU use instead of treating any listed GPU process as busy.
 - Kit findings: the README kit's project files are created only when you opt in (`--readme-kit`), and a roadmap item keeps its citation when it moves from Planned to Built.
 - Watcher and context-guard fixes: no duplicate upgrade request after an upgrade made during the watcher's run, no false checker break from an older baseline, and a Claude seat with no context sample since its launch is reported.
+
+### Remote CPU test runners (v0.6.11)
+
+- Allow-listed CPU jobs can run on a machine you set up, with `hacf-host.py job run --runner <name>` or `--runner-tier linux|macos|any`. HACF's own `check` stays local, and a verdict job goes to macOS only when the shipped `pyproject.toml` marks it.
+- You set the runner up first: install `hacf-runner-exec.py` and its config on it (`openrig/hacf/OPS.md`, "Remote runners"), then add a `remote:` section to `host.yml`. Until then nothing changes.
+- A job's payload is an exact tree of the work tree, scanned before it ships, with the public `v*` history bundled where the project declares it; a hit refuses the job (exit 2), and a scan that cannot answer runs it here.
+- When a runner is down, blocked or busy too long, the job falls back to the local queue; a job that was sent never also runs here.
+- `hacf-host.py runner check <name>` is a read-only look at a runner, and `job status` shows runners, the remote queue and the last 24 hours' local fallbacks.
 
 ## ⚡ Get Started
 
@@ -621,9 +630,21 @@ The engine caps spending per phase (`autonomy.max_budget_usd_per_phase`) and per
 - Host operations: Changes to host scripts outside HACF are not made, and the advisor experiment's run is not part of this release.
 - State continuity: a plain `restore` clone has no `boundaries` branch and no hooks, so `sync` and `push` exit 2 there; `restore --take-lease` leaves a ready checkout.
 - State continuity: a SIGTERM or an `age` failure is tested only through `restore`; in `sync` it is untested.
-- Host operations: a `--gpu` job queued by an older kit that fits in memory, and is held only by that kit's own GPU check, still holds a reservation until every rig on the host has upgraded to this release.
+- Host operations: a `--gpu` job queued by an older kit that fits in memory, and is held only by that kit's own GPU check, still holds a reservation until every rig on the host runs a rig spec that carries the measured GPU check.
 - Host operations: two lanes are off by default and have not been observed on a real workload. With them on, a memory or swap freeze also holds a nested job that carries no lane token, and a job that could be admitted can be judged unfit.
 - Host operations: `host_gate.py status --json` prints the legacy holder record, including its token.
+- Host operations: the idle point and slice boundaries do not see a job running on a remote runner, so a remote job can still be running when the host reads as idle.
+- Host operations: the commit and tag messages of the published history that a remote job carries are not scanned; every bundled commit is already on the published branch.
+- Host operations: no job has run on a real runner yet; the first run is a host step, and the macOS test failures, wall times and peak memory of a runner are not yet measured.
+- Host operations: a runner's block file, its 15-minute lead and the stop it causes are tested only against fake block files.
+- Host operations: a remote job's payload follows `git archive`, so it honours `export-ignore` and ships a submodule as an empty directory, and a file marked assume-unchanged or skip-worktree can hide an edit from the clean-tree check.
+- Host operations: a SIGKILL of the runner entry itself leaves its job running past the slot lock until the next host action, and a process that leaves the job's process group survives unless the installed sweep runs.
+- Host operations: the runner's one-commit repository follows the payload's `.gitignore`, so a file that is tracked but ignored is on disk and not committed.
+- Host operations: a caller that stops reading a remote job's output blocks the relay, and Ctrl-C waits behind it.
+- Host operations: the runner entry is checked against Python 3.9 by syntax only, because no 3.9 interpreter was available.
+- Host operations: HACF's own `check` is not a verdict on macOS, and the `linux_only` and `needs_git_history` markers are applied to no test.
+- Host operations: `runner check` and remote placement honour a cached `blocked_until`, so a block lifted early reads `blocked` until the stored time.
+- Host operations: a remote job from a clone whose `origin` is not the published repository is refused (exit 2); run it from the main checkout or a public clone.
 - `--readme-kit` with `--files=`, `--mode=skills`, `--mode=ide` or `--mode=repair` writes no kit file and does not say so.
 - **Per-seat models** (v0.6.6): build-execute (`claude-sonnet-5-5`, medium) and desk-scribe (`claude-haiku-5-5`) ship as tiered defaults because they held in the H5 experiment; every other seat, including orch-lead, stays on `claude-opus-5-5`. The result is directional, in API list-price dollars, not the bill (`dev/telemetry/h5-v066.md`). The shipped model ids age while HACF is parked: override a retired id in `overrides.yml`. A fresh `rig up` runs each seat on the harness default until the commands seat-config-upgrade prints are run, and restoring to v0.6.5 leaves `overrides.yml`, which v0.6.5 does not read.
 - **Live seats' first-turn context** (about 48.7k-50.4k tokens) is above the headless probe's 36.9k-41.9k; not re-measured in v0.6.6.
@@ -659,6 +680,7 @@ The plan is kept in [docs/ROADMAP.md](docs/ROADMAP.md).
   After this release HACF was paused while later versions were planned.
 - v0.6.9: the README standard (`hyper_readme.py check`, `/hyper-readme-kit`), safety guards (the lore origin gate, stricter git hooks, a grant lint, seat-rule merging, never-read denies, per-role git ban lists), procedural bulk lore approval, language-aware rules, OpenRig 0.7.26 accepted, and fixes to the park re-check and the host log
 - v0.6.10: rig state continuity (`hacf-state.py`), two-lane heavy-job scheduling with memory and GPU measurement (off by default), the opt-in README kit and other kit fixes, and fixes to the watcher and context guard
+- v0.6.11: remote CPU test runners (`job run --runner`, the pre-ship scan, the runner entry, `runner check`, local fallback, and `check.sh` on macOS)
 
 ### Planned
 

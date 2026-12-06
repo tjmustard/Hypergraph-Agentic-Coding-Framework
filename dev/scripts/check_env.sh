@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Test-environment helpers for dev/scripts/check.sh, which sources this file.
 #
-# Sourcing it has no side effects: it defines three constants and six functions, and the
+# Sourcing it has no side effects: it defines three constants and eleven functions, and the
 # functions only print or return non-zero. They never create a directory, export a variable or
 # change the working directory; check.sh does that with what they print.
 
@@ -133,4 +133,144 @@ hacf_ruff_files() {
         fi
         git ls-files --others --exclude-standard -z
     } | sort -zu)
+}
+
+# hacf_cpu_count
+# Print the CPU count: `nproc`, else `getconf _NPROCESSORS_ONLN`, else `sysctl -n hw.ncpu` (macOS).
+# Status 1 and nothing printed when none of them gives a positive integer.
+hacf_cpu_count() {
+    local n
+    for n in "$(nproc 2>/dev/null || true)" "$(getconf _NPROCESSORS_ONLN 2>/dev/null || true)" \
+        "$(sysctl -n hw.ncpu 2>/dev/null || true)"; do
+        if [[ $n =~ ^[1-9][0-9]*$ ]]; then
+            printf '%s\n' "$n"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# hacf_vm_stat_available_mb
+# Print the memory macOS can give a job, in MB: (free + inactive + purgeable) pages x the page
+# size, from `vm_stat`. The command is ${HACF_VM_STAT_CMD:-vm_stat} (a test feeds it fixed text).
+# Nothing is printed when the text has no page size or no page count.
+hacf_vm_stat_available_mb() {
+    local text
+    # shellcheck disable=SC2086  # HACF_VM_STAT_CMD is a command with arguments
+    text=$(${HACF_VM_STAT_CMD:-vm_stat} 2>/dev/null || true)
+    awk '
+        /page size of/ { for (i = 1; i <= NF; i++) if ($i == "of") size = $(i + 1) + 0 }
+        /^Pages free:/ { free = $3 + 0; seen = 1 }
+        /^Pages inactive:/ { inactive = $3 + 0; seen = 1 }
+        /^Pages purgeable:/ { purgeable = $3 + 0; seen = 1 }
+        END { if (size > 0 && seen) print int((free + inactive + purgeable) * size / 1048576) }
+    ' <<<"$text"
+}
+
+# hacf_mem_available_mb
+# Print the available memory in MB: MemAvailable of ${HACF_CHECK_MEMINFO:-/proc/meminfo} (the
+# variable is a test seam), else hacf_vm_stat_available_mb. Nothing is printed when neither reads.
+hacf_mem_available_mb() {
+    local mb
+    mb=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' "${HACF_CHECK_MEMINFO:-/proc/meminfo}" 2>/dev/null || true)
+    if [[ -z $mb ]]; then
+        mb=$(hacf_vm_stat_available_mb)
+    fi
+    if [[ -n $mb ]]; then
+        printf '%s\n' "$mb"
+    fi
+}
+
+# hacf_mem_after_reserve <memavail_mb>
+# Print <memavail_mb> less HACF_MEM_RESERVE_MB (unset or empty: 0), never below 0; an empty
+# <memavail_mb> stays empty. HACF_MEM_RESERVE_MB must be 0 or a positive integer without leading
+# zeros: anything else is a message on stderr and status 2.
+hacf_mem_after_reserve() {
+    local mem=${1-} reserve=${HACF_MEM_RESERVE_MB-}
+    if [[ -n $reserve && $reserve != 0 && ! $reserve =~ ^[1-9][0-9]*$ ]]; then
+        printf '❌  check.sh: HACF_MEM_RESERVE_MB=%s is not valid; use 0 or a positive integer (MB kept free for other work).\n' "$reserve" >&2
+        return 2
+    fi
+    if [[ -z $mem ]]; then
+        return 0
+    fi
+    reserve=${reserve:-0}
+    if [[ $((mem - reserve)) -lt 0 ]]; then
+        printf '0\n'
+    else
+        printf '%s\n' "$((mem - reserve))"
+    fi
+}
+
+# hacf_macos_mark <pyproject.toml> <job>
+# The T4 mark: print max_linux_only_skips of `[tool.hacf.runners.macos_verdict]` and return 0 when
+# one of its `jobs` regular expressions matches <job> and the table has an integer count and a
+# non-empty `evidence`. Status 1, nothing printed, for anything else: no file, no table, a value
+# out of shape, a pattern that does not compile (the client reads the mark the same way).
+hacf_macos_mark() {
+    python3 - "$1" "$2" <<'PY' 2>/dev/null
+import re
+import sys
+
+path, job = sys.argv[1:3]
+try:
+    text = open(path, encoding="utf-8").read()
+    try:
+        import tomllib
+    except ImportError:  # Python 3.10: one-line values only, as the shipped table is written
+        tomllib = None
+    if tomllib is not None:
+        table = tomllib.loads(text)
+        for part in "tool.hacf.runners.macos_verdict".split("."):
+            table = table[part]
+    else:
+        head = re.search(r"(?m)^[ \t]*\[[ \t]*tool\.hacf\.runners\.macos_verdict[ \t]*\][ \t]*(?:#.*)?$", text)
+        body = re.split(r"(?m)^[ \t]*\[", text[head.end():], maxsplit=1)[0]
+        quoted = r"""'[^']*'|"(?:[^"\\]|\\.)*\""""
+        table = {}
+        jobs = re.search(r"(?m)^[ \t]*jobs[ \t]*=[ \t]*\[(.*?)\]", body, re.S)
+        table["jobs"] = [m[1:-1] for m in re.findall(quoted, jobs[1])]
+        count = re.search(r"(?m)^[ \t]*max_linux_only_skips[ \t]*=[ \t]*([0-9]+)[ \t]*(?:#.*)?$", body)
+        table["max_linux_only_skips"] = int(count[1])
+        proof = re.search(r"(?m)^[ \t]*evidence[ \t]*=[ \t]*(" + quoted + ")", body)
+        table["evidence"] = proof[1][1:-1]
+    jobs, skips, evidence = table["jobs"], table["max_linux_only_skips"], table["evidence"]
+    ok = (
+        isinstance(jobs, list)
+        and all(isinstance(p, str) for p in jobs)
+        and type(skips) is int
+        and skips >= 0
+        and isinstance(evidence, str)
+        and evidence.strip() != ""
+        and any(re.search(p, job) for p in jobs)
+    )
+except Exception:
+    ok = False
+if not ok:
+    sys.exit(1)
+print(skips)
+PY
+}
+
+# hacf_linux_only_skips <junit.xml>...
+# Print the highest, over the files, of the skipped tests whose reason names `linux_only`.
+# Unreadable or missing files count 0.
+hacf_linux_only_skips() {
+    python3 - "$@" <<'PY' 2>/dev/null || printf '0\n'
+import sys
+import xml.etree.ElementTree as ET
+
+most = 0
+for path in sys.argv[1:]:
+    try:
+        root = ET.parse(path).getroot()
+    except (OSError, ET.ParseError):
+        continue
+    count = 0
+    for skipped in root.iter("skipped"):
+        if "linux_only" in (skipped.get("message") or "") + (skipped.text or ""):
+            count += 1
+    most = max(most, count)
+print(most)
+PY
 }

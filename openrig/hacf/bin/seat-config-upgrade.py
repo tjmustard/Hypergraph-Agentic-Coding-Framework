@@ -119,6 +119,7 @@ ALWAYS = (
     "bin/seat-config.py",
     "bin/progress-report.py",
     "bin/hacf-host.py",
+    "bin/hacf-payload-scan.py",
     "bin/grant-lint.py",
     "host.example.yml",
 )

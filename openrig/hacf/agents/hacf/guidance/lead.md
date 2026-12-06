@@ -173,6 +173,13 @@ dispatched **by slice**, in the order of the mission's execution checklist
 - run each through `python3 "<Rig spec>/bin/hacf-host.py" job run --job <name> [--ram-mb N] [--gpu] -- …`,
   else `python3 "<project root>/openrig/hacf/bin/hacf-host.py" …` when the Rig spec has no `bin/hacf-host.py`;
 - Exit 75 means "busy, retry", never a verdict (OPS.md, "Host operations").
+- A remote runner is opt-in per job: add `--runner <name>` or `--runner-tier linux|macos|any` where
+  `host.yml` has a `remote:` section that allows the rig and the job (OPS.md, "Remote runners").
+  Tell the audit to stage its file list first: an unstaged change or an untracked file is refused,
+  so a remote `check.sh` judges the staged tree. A `check` run on macOS is not a verdict unless
+  the shipped `pyproject.toml` marks it; it ends `[macos] … not a verdict` with exit 75, and a 75
+  from a runner means re-queue (it may run here, if its tier allows). `job status` shows
+  `runners`, `remote_queue` and `fallbacks`.
 
 **Other rigs' records.** A build or plan brief that may touch another rig's records carries a
 content-read limit up front: metadata only (names, sizes, times, hashes), the allowed paths

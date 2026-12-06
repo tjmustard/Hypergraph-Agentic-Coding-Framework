@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -275,10 +276,18 @@ def leg(name):
         bad = mode == "fail"
         case = '<testcase classname="dev.tests.x.test_a" name="test_b"><failure message="m">' \
             'stub traceback\nassert 1 == 2</failure></testcase>' if bad else ""
+        skips = "".join(
+            f'<testcase classname="dev.tests.x.test_s" name="test_s{i}">'
+            '<skipped type="pytest.skip" message="linux_only: needs Linux; skipped on a macOS '
+            'runner"/></testcase>'
+            for i in range(int(os.environ.get("STUB_LINUX_ONLY_SKIPS", "0")))
+        ) + ('<testcase classname="dev.tests.x.test_o" name="test_other"><skipped '
+             'type="pytest.skip" message="needs a GPU"/></testcase>'
+             if os.environ.get("STUB_OTHER_SKIP") else "")
         Path(xml).write_text(
             '<testsuites><testsuite name="pytest" time="1.5">'
             '<testcase classname="dev.tests.x.test_a" name="test_ok"/>'
-            f"{case}</testsuite></testsuites>"
+            f"{case}{skips}</testsuite></testsuites>"
         )
     sys.exit(0 if mode == "pass" else 1)
 
@@ -637,3 +646,424 @@ def test_state_ignored():
     for path in ("dev/tests/conftest.py", "dev/tests/fixtures/ledger_v1_real_broken.yml"):
         proc = _run(["git", "check-ignore", "--no-index", path], **isolated)
         assert proc.returncode == 1, f"{path} must not be ignored"
+
+
+# --- OPR.99.0.24.6: the macOS port, the remote fifth leg, the results dir and the T4 label ------
+
+
+def _fn(call: str, tmp_path: Path, **env: str) -> subprocess.CompletedProcess:
+    """One check_env.sh function call with PATH holding only `tmp_path/fakebin`.
+
+    The directory holds bash, awk, cat, false and python3, then each test's own fakes.
+    """
+    fake = tmp_path / "fakebin"
+    fake.mkdir(exist_ok=True)
+    for name, target in (
+        ("python3", sys.executable),
+        *((n, shutil.which(n)) for n in ("bash", "awk", "cat", "false")),
+    ):
+        if not (fake / name).exists():
+            (fake / name).symlink_to(target)
+    return _env_fn(call, PATH=str(fake), **env)
+
+
+def _fake(tmp_path: Path, name: str, body: str) -> None:
+    """A fake tool `name` in `tmp_path/fakebin`: a sh script with this body."""
+    fake = tmp_path / "fakebin"
+    fake.mkdir(exist_ok=True)
+    (fake / name).write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+    (fake / name).chmod(0o755)
+
+
+@pytest.mark.parametrize(
+    ("tools", "expected", "status"),
+    [
+        ({"nproc": "echo 20"}, "20\n", 0),
+        ({"nproc": "exit 1", "getconf": 'test "$1" = _NPROCESSORS_ONLN && echo 12'}, "12\n", 0),
+        (
+            {"nproc": "exit 1", "getconf": "exit 1", "sysctl": 'test "$2" = hw.ncpu && echo 8'},
+            "8\n",
+            0,
+        ),
+        ({"nproc": "exit 1", "getconf": "exit 1", "sysctl": "exit 1"}, "", 1),
+        ({}, "", 1),
+    ],
+    ids=["nproc", "getconf", "sysctl", "none work", "none exist"],
+)
+def test_the_cpu_count_falls_back_from_nproc_to_getconf_to_sysctl(
+    tmp_path, tools, expected, status
+):
+    """F12: `nproc`, else `getconf _NPROCESSORS_ONLN`, else `sysctl -n hw.ncpu`."""
+    for name, body in tools.items():
+        _fake(tmp_path, name, body)
+    proc = _fn("hacf_cpu_count", tmp_path)
+    assert (proc.stdout, proc.returncode) == (expected, status), proc.stderr
+
+
+VM_STAT = """\
+Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                               65536.
+Pages active:                            999999.
+Pages inactive:                           32768.
+Pages speculative:                         7777.
+Pages throttled:                              0.
+Pages wired down:                        888888.
+Pages purgeable:                          16384.
+"Translation faults":                   1234567.
+"""
+
+
+def _vm_stat_env(tmp_path: Path, text: str = VM_STAT) -> dict[str, str]:
+    """HACF_VM_STAT_CMD feeding `text`, and no /proc/meminfo (an absent file)."""
+    (tmp_path / "vm_stat.txt").write_text(text, encoding="utf-8")
+    return {
+        "HACF_VM_STAT_CMD": f"cat {tmp_path / 'vm_stat.txt'}",
+        "HACF_CHECK_MEMINFO": str(tmp_path / "absent-meminfo"),
+    }
+
+
+def test_memory_reads_meminfo_first(tmp_path):
+    """MemAvailable of /proc/meminfo, in MB; vm_stat is not asked."""
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text("MemTotal: 1 kB\nMemAvailable: 8388608 kB\n", encoding="utf-8")
+    env = {"HACF_CHECK_MEMINFO": str(meminfo), "HACF_VM_STAT_CMD": "false"}
+    proc = _fn("hacf_mem_available_mb", tmp_path, **env)
+    assert (proc.stdout, proc.returncode) == ("8192\n", 0), proc.stderr
+
+
+def test_memory_falls_back_to_vm_stat_free_inactive_and_purgeable(tmp_path):
+    """F12: (free + inactive + purgeable) pages x page size, from fixed vm_stat text."""
+    proc = _fn("hacf_mem_available_mb", tmp_path, **_vm_stat_env(tmp_path))
+    # (65536 + 32768 + 16384) pages x 16384 bytes = 1792 MB; active, wired and speculative not.
+    assert (proc.stdout, proc.returncode) == ("1792\n", 0), proc.stderr
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "Pages free: 10.\n",
+        "Mach Virtual Memory Statistics: (page size of 0 bytes)\nPages free: 1.\n",
+    ],
+    ids=["empty", "no page size", "zero page size"],
+)
+def test_memory_unknown_prints_nothing(tmp_path, text):
+    """A vm_stat text that cannot be read, and no meminfo: nothing is printed."""
+    proc = _fn("hacf_mem_available_mb", tmp_path, **_vm_stat_env(tmp_path, text))
+    assert (proc.stdout, proc.returncode) == ("", 0), proc.stderr
+
+
+@pytest.mark.parametrize(
+    ("reserve", "mem", "expected"),
+    [(None, "8192", "8192"), ("", "8192", "8192"), ("0", "8192", "8192"), ("2048", "8192", "6144"),
+     ("9000", "8192", "0"), ("2048", "", "")],
+)  # fmt: skip
+def test_the_memory_reserve_is_subtracted_before_the_budget(tmp_path, reserve, mem, expected):
+    """HACF_MEM_RESERVE_MB (default 0) comes off the available memory, never below 0."""
+    env = {} if reserve is None else {"HACF_MEM_RESERVE_MB": reserve}
+    proc = _fn(f'hacf_mem_after_reserve "{mem}"', tmp_path, **env)
+    assert (proc.stdout, proc.returncode) == (f"{expected}\n" if expected else "", 0), proc.stderr
+
+
+@pytest.mark.parametrize("reserve", ["abc", "-1", "1.5", "07"])
+def test_a_bad_memory_reserve_is_refused(tmp_path, reserve):
+    """Anything but 0 or a positive integer without a leading zero: status 2 naming the variable."""
+    proc = _fn('hacf_mem_after_reserve "8192"', tmp_path, HACF_MEM_RESERVE_MB=reserve)
+    assert proc.returncode == 2 and proc.stdout == ""
+    assert "HACF_MEM_RESERVE_MB" in proc.stderr
+
+
+def test_check_sh_refuses_a_bad_memory_reserve(tmp_path):
+    """check.sh exits 2 before any leg."""
+    proc = _run(["bash", str(CHECK_SH)], **_stub_env(tmp_path, HACF_MEM_RESERVE_MB="abc"))
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert "HACF_MEM_RESERVE_MB" in proc.stderr and "[2/5]" not in proc.stdout
+
+
+def test_check_sh_reports_the_memory_it_budgets_with(tmp_path):
+    """With a reserve, one line says what was read, what was kept back and what is left."""
+    meminfo = tmp_path / "budget-meminfo"
+    meminfo.write_text("MemAvailable: 8388608 kB\n", encoding="utf-8")
+    env = _stub_env(tmp_path, HACF_MEM_RESERVE_MB="1000", HACF_CHECK_MEMINFO=str(meminfo))
+    proc = _run(["bash", str(CHECK_SH)], **env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "==> memory: MemAvailable 8192 MB, reserve 1000 MB, usable 7192 MB" in proc.stdout
+
+
+def test_check_sh_says_nothing_of_memory_without_a_reserve(tmp_path):
+    """The default output has no memory line: this host's output does not change."""
+    proc = _run(["bash", str(CHECK_SH)], **_stub_env(tmp_path))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "==> memory:" not in proc.stdout
+
+
+# --- HACF_RESULTS_DIR --------------------------------------------------------------------------
+
+
+def test_results_dir_gets_the_junit_xml_and_logs(tmp_path):
+    """HACF_RESULTS_DIR: every leg's junit XML and log is also copied there."""
+    results = tmp_path / "results"
+    proc = _run(["bash", str(CHECK_SH)], **_stub_env(tmp_path, HACF_RESULTS_DIR=str(results)))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    run = _run_dir(tmp_path)
+    names = sorted(p.name for p in results.iterdir())
+    assert names == sorted(p.name for p in run.iterdir() if p.is_file())
+    assert {"2-pytest-uv.xml", "2-pytest-uv.log", "3-pytest-py310.xml", "4-ruff.log"} <= set(names)
+    assert (results / "2-pytest-uv.log").read_bytes() == (run / "2-pytest-uv.log").read_bytes()
+
+
+def test_results_dir_is_filled_after_a_failed_run_too(tmp_path):
+    """A failing leg ends check.sh with 1, and the results are still returned."""
+    results = tmp_path / "results"
+    env = _stub_env(tmp_path, HACF_RESULTS_DIR=str(results), STUB_UV="fail")
+    proc = _run(["bash", str(CHECK_SH)], **env)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "<failure" in (results / "2-pytest-uv.xml").read_text()
+
+
+def test_no_results_dir_is_made_when_it_is_not_set(tmp_path):
+    """Without HACF_RESULTS_DIR nothing is copied anywhere."""
+    proc = _run(["bash", str(CHECK_SH)], **_stub_env(tmp_path))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith("results")) == []
+
+
+# --- the fifth leg on a runner ------------------------------------------------------------------
+
+REMOTE_LINE = "    [5/5] privacy scan: pre-ship scan {} (on the host, before shipping)"
+
+
+@pytest.mark.parametrize("value", ["clean", "base"])
+def test_remote_leg_5_reports_the_pre_ship_scan_and_does_not_scan(tmp_path, value):
+    """F12: `clean` and `base` pass with the host's label; release_export.py is never run."""
+    env = _stub_env(tmp_path, HACF_PRESHIP_SCAN=value, STUB_SCAN="fail")
+    proc = _run(["bash", str(CHECK_SH)], **env)
+    out = proc.stdout
+    assert proc.returncode == 0, out + proc.stderr
+    assert REMOTE_LINE.format(value) in out.splitlines()
+    assert "stub scan table" not in out + (_run_dir(tmp_path) / "5-privacy-scan.log").read_text()
+    assert "privacy scan: PASS" not in out and "privacy scan: FAIL" not in out
+    assert out.rstrip().endswith("legs, ruff, pre-ship scan).")
+    assert "failed" not in proc.stderr
+
+
+@pytest.mark.parametrize("value", ["unknown", "hit", "clean:hacf", "x"])
+def test_remote_leg_5_with_any_other_value_is_unknown(tmp_path, value):
+    """Neither a pass nor a failure: named in the line and in the final line; exit 0."""
+    proc = _run(["bash", str(CHECK_SH)], **_stub_env(tmp_path, HACF_PRESHIP_SCAN=value))
+    out = proc.stdout
+    assert proc.returncode == 0, out + proc.stderr
+    assert REMOTE_LINE.format(value) in out.splitlines()
+    assert out.rstrip().endswith("legs, ruff; pre-ship scan unknown).")
+    assert "failed" not in proc.stderr
+
+
+def test_an_empty_preship_scan_value_is_the_local_scan(tmp_path):
+    """HACF_PRESHIP_SCAN set to nothing is not set: leg 5 scans the work tree as before."""
+    proc = _run(["bash", str(CHECK_SH)], **_stub_env(tmp_path, HACF_PRESHIP_SCAN=""))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "    [5/5] privacy scan: PASS (exit 0) scan worktree: 3 files" in proc.stdout
+    assert proc.stdout.rstrip().endswith("legs, ruff, privacy scan).")
+
+
+def test_a_remote_failure_still_fails_the_run(tmp_path):
+    """A failed pytest leg fails a run whose fifth leg is the host's."""
+    env = _stub_env(tmp_path, HACF_PRESHIP_SCAN="clean", STUB_UV="fail")
+    proc = _run(["bash", str(CHECK_SH)], **env)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "❌  check.sh failed: [2/5] pytest (uv venv)" in proc.stderr
+
+
+# --- the macOS label (T4) ----------------------------------------------------------------------
+
+MARKED = """\
+[tool.hacf.runners.macos_verdict]
+jobs = ['^check$']            # job names
+max_linux_only_skips = {skips}
+evidence = "parity record synthetic-1"
+"""
+
+
+def _mac(tmp_path: Path, mark: str | None, **env: str) -> subprocess.CompletedProcess:
+    """check.sh as a macOS runner runs it, with `mark` as the shipped pyproject.toml."""
+    pyproject = tmp_path / "shipped-pyproject.toml"
+    pyproject.write_text("[project]\nname = 'x'\n" + (mark or ""), encoding="utf-8")
+    extra = dict(HACF_RUNNER_OS="macos", HACF_JOB="check", HACF_CHECK_PYPROJECT=str(pyproject))
+    return _run(["bash", str(CHECK_SH)], **_stub_env(tmp_path, **{**extra, **env}))
+
+
+def test_an_unmarked_macos_run_is_not_a_verdict(tmp_path):
+    """No mark: the final line is `[macos] `-labelled, says so, and the exit is 75, not 0."""
+    proc = _mac(tmp_path, None)
+    out = proc.stdout + proc.stderr
+    assert proc.returncode == 75, out
+    last = out.rstrip().splitlines()[-1]
+    assert last.startswith("[macos] ") and "not a verdict (no macOS mark)" in last
+    assert "✅" not in out
+    assert "    linux_only skips: 0" in proc.stdout
+
+
+def test_a_marked_macos_run_within_its_skips_is_a_verdict(tmp_path):
+    """A mark for the job and skips <= max: `[macos] ✅  check.sh passed`, exit 0."""
+    proc = _mac(tmp_path, MARKED.format(skips=2), STUB_LINUX_ONLY_SKIPS="2")
+    out = proc.stdout
+    assert proc.returncode == 0, out + proc.stderr
+    last = out.rstrip().splitlines()[-1]
+    assert last.startswith("[macos] ✅  check.sh passed (uv venv and ")
+    assert "    linux_only skips: 2 (at most 2)" in out
+    assert "not a verdict" not in out + proc.stderr
+
+
+def test_a_marked_macos_run_over_its_skips_exits_75(tmp_path):
+    """The count above `max_linux_only_skips` is 75 `linux_only skips <n> > <max>`."""
+    proc = _mac(tmp_path, MARKED.format(skips=2), STUB_LINUX_ONLY_SKIPS="3")
+    out = proc.stdout + proc.stderr
+    assert proc.returncode == 75, out
+    last = out.rstrip().splitlines()[-1]
+    assert last.startswith("[macos] ") and "linux_only skips 3 > 2" in last
+    assert "✅" not in out
+
+
+def test_only_linux_only_skips_are_counted(tmp_path):
+    """A skip with another reason is not a linux_only skip."""
+    proc = _mac(tmp_path, MARKED.format(skips=0), STUB_OTHER_SKIP="1")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "    linux_only skips: 0 (at most 0)" in proc.stdout
+
+
+def test_a_mark_for_another_job_marks_nothing(tmp_path):
+    """The mark's job regex is matched against HACF_JOB."""
+    proc = _mac(tmp_path, MARKED.format(skips=0), HACF_JOB="pytest-x")
+    assert proc.returncode == 75, proc.stdout + proc.stderr
+    assert "not a verdict (no macOS mark)" in proc.stdout + proc.stderr
+
+
+@pytest.mark.parametrize(
+    "mark",
+    [
+        MARKED.format(skips=0).replace("evidence", "proof"),  # no evidence
+        MARKED.format(skips=0).replace("max_linux_only_skips = 0", ""),  # no count
+        MARKED.format(skips=0).replace("^check$", "(["),  # a regex that does not compile
+        MARKED.format(skips="'0'"),  # a count that is not an integer
+        MARKED.format(skips=0).replace("tool.hacf.runners.macos_verdict", "tool.other"),
+    ],
+    ids=["no evidence", "no count", "bad regex", "string count", "another table"],
+)
+def test_a_mark_that_is_out_of_shape_marks_nothing(tmp_path, mark):
+    """As the client reads it: whatever cannot be read marks nothing."""
+    proc = _mac(tmp_path, mark)
+    assert proc.returncode == 75, proc.stdout + proc.stderr
+    assert "not a verdict (no macOS mark)" in proc.stdout + proc.stderr
+
+
+def test_the_macos_label_also_marks_a_failed_run(tmp_path):
+    """A leg that failed is a failure, labelled, with the skip count still printed; exit 1."""
+    proc = _mac(tmp_path, MARKED.format(skips=0), STUB_UV="fail")
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "[macos] ❌  check.sh failed: [2/5] pytest (uv venv)" in proc.stderr
+    assert "    linux_only skips: 0 (at most 0)" in proc.stdout
+
+
+def test_a_linux_runner_has_no_label_and_counts_no_skips(tmp_path):
+    """HACF_RUNNER_OS=linux: the final line and the exit are what they were."""
+    proc = _mac(tmp_path, None, HACF_RUNNER_OS="linux")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert proc.stdout.rstrip().splitlines()[-1].startswith("✅  check.sh passed (")
+    assert "linux_only" not in proc.stdout
+
+
+def test_the_mark_is_read_from_the_shipped_pyproject(tmp_path):
+    """hacf_macos_mark: the count of the table when it marks the job, else status 1."""
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text(MARKED.format(skips=4), encoding="utf-8")
+    call = f'hacf_macos_mark "{pyproject}" check'
+    proc = _env_fn(call)
+    assert (proc.stdout, proc.returncode) == ("4\n", 0), proc.stderr
+    assert _env_fn(f'hacf_macos_mark "{pyproject}" pytest-x').returncode == 1
+    assert _env_fn(f'hacf_macos_mark "{tmp_path}/absent.toml" check').returncode == 1
+
+
+def test_this_repository_marks_no_macos_job():
+    """DO NOT mark HACF's `check` macOS-supported: the shipped table does not exist."""
+    text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert "macos_verdict" not in text
+    assert _env_fn(f'hacf_macos_mark "{REPO_ROOT / "pyproject.toml"}" check').returncode == 1
+
+
+# --- the markers (F13): registered, honoured, applied to nothing -------------------------------
+
+
+def test_the_two_markers_are_registered():
+    """pyproject.toml's `markers` list names both, with their meaning."""
+    text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    block = text.split("markers = [", 1)[1].split("]", 1)[0]
+    assert '"linux_only: needs Linux (procfs, systemd, …); skipped on macOS runners"' in block
+    assert (
+        "\"needs_git_history: needs the repository's history; skipped on a runner's one-commit "
+        'payload"' in block
+    )
+
+
+class _Item:
+    """A collected test, as pytest_collection_modifyitems sees it."""
+
+    def __init__(self, *marks: str) -> None:
+        """The marker names it carries."""
+        self.marks, self.added = set(marks), []
+
+    def get_closest_marker(self, name: str):
+        """The marker, or None."""
+        return object() if name in self.marks else None
+
+    def add_marker(self, marker) -> None:
+        """Record what the hook added."""
+        self.added.append(marker)
+
+
+def _skips(monkeypatch, runner_os: str | None):
+    """What the conftest hook adds to a linux_only, a needs_git_history and a plain item."""
+    import conftest
+
+    if runner_os is None:
+        monkeypatch.delenv("HACF_RUNNER_OS", raising=False)
+    else:
+        monkeypatch.setenv("HACF_RUNNER_OS", runner_os)
+    items = [_Item("linux_only"), _Item("needs_git_history"), _Item()]
+    conftest.pytest_collection_modifyitems(None, items)
+    return [[m.mark.kwargs["reason"] for m in item.added] for item in items]
+
+
+def test_linux_only_is_skipped_on_macos_with_a_reason(monkeypatch):
+    """HACF_RUNNER_OS=macos skips both markers, each with its reason; a plain test is untouched."""
+    linux_only, history, plain = _skips(monkeypatch, "macos")
+    assert (
+        len(linux_only) == 1 and linux_only[0].startswith("linux_only") and "macOS" in linux_only[0]
+    )
+    assert len(history) == 1 and history[0].startswith("needs_git_history")
+    assert plain == []
+
+
+def test_needs_git_history_is_skipped_on_any_runner_and_linux_only_only_on_macos(monkeypatch):
+    """HACF_RUNNER_OS=linux skips `needs_git_history` only."""
+    linux_only, history, plain = _skips(monkeypatch, "linux")
+    assert linux_only == [] and plain == []
+    assert len(history) == 1 and "one-commit" in history[0]
+
+
+def test_no_marker_skips_anything_off_a_runner(monkeypatch):
+    """With HACF_RUNNER_OS unset (this host, a developer's machine) nothing is skipped."""
+    assert _skips(monkeypatch, None) == [[], [], []]
+    assert _skips(monkeypatch, "") == [[], [], []]
+
+
+def test_neither_marker_is_applied_to_any_test():
+    """D12: R0b's 74 functions pass remotely with the history bundle; `linux_only` waits for F3."""
+    names = ("linux_" + "only", "needs_git_" + "history")
+    this = Path(__file__).resolve()
+    for path in sorted((REPO_ROOT / "dev" / "tests").rglob("*.py")):
+        if path.resolve() == this:
+            continue
+        text = path.read_text(encoding="utf-8")
+        for name in names:
+            assert f"mark.{name}" not in text, f"{path}: {name} is applied"
+            assert f"pytest.mark.{name}" not in text

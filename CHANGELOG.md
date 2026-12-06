@@ -7,6 +7,208 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.11] - 2026-12-06
+
+### Added
+- An optional `remote:` section in host.yml for remote CPU runners, checked by `config check`;
+  absent, nothing changes. An older kit's `config check` reports it as one unknown key, which does
+  not affect `job run`.
+- The payload of a remote job: the job's work tree as an exact tree (a clean HEAD, or the staged
+  index, with no object written into the repository). A tree with a release export profile ships
+  only what that export publishes, plus `spec/compiled/architecture.yml` and the public `v*`
+  history bundle; any other tree ships its tracked tree minus `dev/tests/private_records/` and
+  `dev/tests/fixtures/recorded-raw/`. Where `pyproject.toml` declares
+  `[tool.hacf.runners.history]`, the bundle is that published history, and each matched ref must
+  be on `refs/remotes/origin/main`, the published repository's `main`. Every shipped file and
+  bundled blob is scanned. An unstaged change or an untracked file refuses.
+- `hacf-payload-scan.py`, a pre-ship scanner with the failing rules of the release export's scan
+  over every shipped file and bundled blob: clean, hit or unknown.
+- `hacf-runner-exec.py`, the entry a person installs on a runner: one framed request per run, a
+  slot lock, a block window with its lead, a memory floor, a wiped workdir holding the payload
+  as a one-commit repository, an allow-listed environment, output and results returned in frames,
+  and a stop when the caller goes away, a block opens, memory runs low or `max_job_s` passes.
+  It refuses a payload holding a `.git` path, never kills another entry in its sweep, and keeps a
+  stopped job's sampled peak.
+- `hacf-host.py runner check <name> [--json]`, a read-only look at a runner's state over one fixed
+  ssh command with no forwarding. Behind it, the client side of the runner protocol: live output,
+  verified and member-checked results, exit 75 for every transport failure and a probe cache.
+- `job run --runner <name>` and `--runner-tier linux|macos|any` (also on `host_gate.py run`) place
+  an allow-listed job on a remote runner slot and exit with its code. A remote holder takes no
+  host lock and counts no host memory, and its ticket waits in `queue-remote/`, which older kits
+  never read. A tier that includes this host's OS falls back to the local queue when its runners
+  are down or blocked (keeping the enqueue time) or have taken nothing for `busy_fallback_min`
+  minutes (at the back); a named runner, or a tier without this OS, waits and ends 75. A verdict
+  job goes to macOS only when the shipped `pyproject.toml` marks it. A job that was sent never
+  also runs here, and a link silent past the runner's `max_job_s` and 120 s ends 75.
+- `job status` (text and `--json`) gains, when `host.yml` has a `remote:` section, `runners` (each
+  one's state, reason, block time, slots and holders), `remote_queue` and `fallbacks` (local
+  fallbacks of the last 24 h by reason: down, blocked, busy, scan-unknown). It reads the probe
+  cache, the slot records and `heavy-job.log` and never runs ssh; without `remote:` it is unchanged.
+- `check.sh` on a runner: `HACF_MEM_RESERVE_MB` (memory kept free), `HACF_RESULTS_DIR` (junit XML
+  and logs returned), and a fifth leg that reports the host's pre-ship scan (`HACF_PRESHIP_SCAN`)
+  instead of scanning again. On macOS it counts CPUs with `getconf` or `sysctl` and reads memory
+  from `vm_stat`; with `HACF_RUNNER_OS=macos` its final line is labelled `[macos]`, it counts the
+  `linux_only` skips, and it exits 75 `not a verdict` unless the shipped `pyproject.toml` marks the
+  job or when the skips pass the mark's limit. Unset, it behaves as before.
+- The pytest markers `linux_only` and `needs_git_history`, skipped on a runner (`HACF_RUNNER_OS`);
+  neither is applied to any test yet.
+- OPS.md "Remote runners", a commented `remote:` example in `host.example.yml`, and a dispatch note
+  in the lead's guidance.
+
+### Residue
+- Remote CPU test runners are built (`hacf-host.py job run --runner`); no job has run on a real
+  runner yet, which is a host step.
+
+### Known issues
+- Host operations: the idle point and slice boundaries do not see a job running on a remote
+  runner, so a remote job can still be running when the host reads as idle.
+- Host operations: the commit and tag messages of the published history that a remote job carries
+  are not scanned; every bundled commit is already on the published branch.
+- Host operations: no job has run on a real runner yet; the first run is a host step, and the
+  macOS test failures, wall times and peak memory of a runner are not yet measured.
+- Host operations: a runner's block file, its 15-minute lead and the stop it causes are tested only
+  against fake block files.
+- Host operations: a remote job's payload follows `git archive`, so it honours `export-ignore` and
+  ships a submodule as an empty directory, and a file marked assume-unchanged or skip-worktree can
+  hide an edit from the clean-tree check.
+- Host operations: a SIGKILL of the runner entry itself leaves its job running past the slot lock
+  until the next host action, and a process that leaves the job's process group survives unless
+  the installed sweep runs.
+- Host operations: the runner's one-commit repository follows the payload's `.gitignore`, so a
+  file that is tracked but ignored is on disk and not committed.
+- Host operations: the runner entry refuses a payload member under `.git` by case-folded name
+  only, not by HFS+ ignorable-character spellings.
+- Host operations: a caller that stops reading a remote job's output blocks the relay, and Ctrl-C
+  waits behind it.
+- `dev/scripts/check.sh` uses GNU-only `find -printf`, `realpath -m` and `stat -f -c`, so those
+  parts do not run on macOS.
+- Host operations: the runner entry is checked against Python 3.9 by syntax only, because no 3.9
+  interpreter was available.
+- `seat-config-upgrade.py apply` replaces a locally edited `OPS.md` with the release's; back up
+  any local section first.
+- The context guard's cause line says the collector is missing when the status-line wrapper works
+  and its samples land in `<folder>.json`.
+- HACF's own `check` is not a verdict on macOS, and the `linux_only` and `needs_git_history`
+  markers are applied to no test.
+- `runner check` and remote placement honour a cached `blocked_until`, so a block lifted early
+  reads `blocked` until the stored time.
+- On Python 3.10 the TOML fallback reads only the `[tool.hacf.runners.history]` header form.
+- A remote job from a clone whose `origin` is not the published repository is refused (exit 2);
+  run it from the main checkout or a public clone.
+- State continuity: a plain `restore` clone has no `boundaries` branch and no hooks, so `sync` and
+  `push` exit 2 there; `restore --take-lease` leaves a ready checkout.
+- State continuity: a plain `restore` and `restore --show-state` clone an ssh remote with your own
+  ssh config.
+- State continuity: a rejected `push` followed by a move of the remote leaves local `main`
+  diverged; re-clone as `openrig/hacf/OPS.md` describes.
+- A SIGTERM or an `age` failure is tested only through `restore`; in `sync` it is untested.
+- State continuity: a global `core.hooksPath` bypasses the state checkout's hooks, and a second
+  `init` does not rewrite the hooks of an existing checkout. `push` is the gate on what leaves the
+  host.
+- The credential scan misses some shapes, such as the second value of `token = password = <value>`,
+  and does not check the grammar of an age file's header; `openrig/hacf/OPS.md` ("The scan, and
+  what it misses") lists the scan's limits.
+- Not yet observed live: state continuity against a running rig, a real remote, ssh or branch
+  protection; two-lane scheduling and the swap-in guard on a real workload; and the GPU-busy
+  measure against a real `nvidia-smi`, a GPU load or several GPUs.
+- State continuity: `restore --show-state` takes the rig lock and may clone `state-repo/`.
+- A `--gpu` job queued by an older kit that fits in memory, and is held only by that kit's own GPU
+  check, still holds a reservation, so jobs behind it wait. This lasts until every rig on the host
+  runs a rig spec that carries the measured GPU check.
+- `job status` runs `nvidia-smi` on every call, and a busy `--gpu` job at the head of the queue
+  costs about 1 s per evaluation.
+- Memory measurement has limits: the peaks file is not locked against two samplers; a job held
+  in-process has no peak; a job that ends before the first sample (0.2 s) logs no `peak_mb`; shared
+  pages are counted more than once; a double-forked process is neither measured nor stopped; the
+  stop snapshot misses process groups made later; the memory of an older kit's in-process holder is
+  not counted; and the `ps` fallback and the macOS path are untested.
+- With two lanes (off by default), a memory or swap freeze also holds a nested job that carries no
+  lane token, and the cannot-fit rule has no 6,144 MB floor for a second job, so a job that could
+  be admitted can be judged unfit.
+- `host_gate.py status --json` prints the legacy holder record, including its token. The record is
+  a local file of the same user.
+- `--readme-kit` with `--files=`, `--mode=skills`, `--mode=ide` or `--mode=repair` writes no kit
+  file and does not say so.
+- State continuity: `sync` records a rig spec or topology it cannot resolve as `absent` and still
+  commits.
+- State continuity: a SIGKILL leaves the staging directory behind (under `$XDG_RUNTIME_DIR` until
+  logout), and a restore that fails partway through writing leaves the files already written.
+- State continuity: on a new machine, `restore` needs the rig's spec to be listed by
+  `rig specs ls`; the restore order in `openrig/hacf/OPS.md` says to install the spec but does not
+  say this.
+- State continuity: `restore --drill` still clones into `~/.hacf/<rig>/state-repo/`.
+- State continuity: `restore --take-lease` can take the lease and then fail while writing, and the
+  history check does not scan file names for key markers.
+- State continuity: `scan` runs without an approved rules hash, and shares `plan`'s exit 7.
+- Stopping a heavy job signals the process group of every descendant, including a group the
+  descendant joined that is not the job's own.
+- Bulk lore approval is on, and the lore gate is procedural: a record of `apply-review` shows a
+  human-run path and cannot prove that a person chose.
+- The grant lint (`grant-lint.py`) is a consistency check: it cannot prove that a person answered.
+- Seat-rule merging, the never-read file and the git ban lists hold on a seat only after the
+  operator applies the rules and the probe in `openrig/hacf/OPS.md` passes.
+- Bash ban lists are defense in depth only, not a boundary.
+- The context guard still reports some seats as unknown. A running Claude seat with no context
+  sample since its launch is now listed even while it is busy, and the daily alert names the likely
+  cause; fixing that seat's status line is a manual step.
+- Removing a recorded `ask` rule is not supported by `seat-rules.py --merge-from`, because it would
+  loosen a seat.
+- OpenRig's own launch asks are a pinned copy in `seat-rules.py` (`OPENRIG_LAUNCH_ASK`) with no
+  compat capture, so a change upstream is not detected.
+- `seat-rules.py --check --merge-from` takes no `--role`, so it cannot refuse a `--drop` of a role
+  deny; the path that emits the rules does.
+- A bulk apply that fails in one project cannot be run again from the same export once another
+  project marked it used: a new review page is needed.
+- `apply-review` has no mapping for retire or review: a decision on a node that is not PROPOSED is
+  skipped.
+- Some documents still list only the five single-node gated verbs and not `apply-review`:
+  `docs/Whitepaper.md`, the rig's `startup/protocol.md`, `guidance/audit.md` and
+  `guidance/resolve.md`, `GEMINI.md` and its installed template, and
+  `.agents/schemas/autonomy_prompt.md`.
+- `review-check` accepts a hand-built export whose `warrant_source` is `none` while a warrant is
+  present, and records it as `none`.
+- `dev/scripts/check.sh` does not run `hyper_firewall.py check`, so a drift of the rendered
+  settings is caught only by the compat run.
+- A detected project language `none` is sticky, so its `--lang` notice prints once.
+- `--files=python-rules` on an install that has no recorded language is refused until the next
+  full upgrade.
+- The README's `--files` table names the Python rule targets and not the Node ones.
+
+### Carried
+- Carried: many component ledger descriptions are close to the size limit, some nodes list no
+  inputs or outputs, and one gate-text test file is mapped to no node.
+- Carried: the README template's citation placeholder is not part of `hyper-init`'s interview.
+- Carried: no script checks that a DOI cited by a Planned item moved with it to Built.
+- Carried: the lore gate hook refuses some harmless `git` command forms (`git -C <dir> commit`, a
+  `$NAME` message argument), and the never-read file's parser accepts an inline `#`, a named file
+  that is absent and unbalanced parentheses.
+- Carried: the context guard's alert says it does not cap the listed seats, which can be wrong for
+  a seat last sampled before its launch, and the guard's failure path for the no-sample check has
+  no test.
+- Carried: no test replays the OpenRig watcher accepting a new version within the same run.
+- Carried: with an unreadable status-line wrapper, the OpenRig watcher reports that the wrapper
+  names no collector path instead of saying it cannot read it.
+- Carried: a remote job's results directory is not refused when it lies inside a development copy
+  of the repository, a refusal the other scheduler paths apply.
+- Carried: `dev/scripts/check.sh` still relies on GNU-only `find -printf`, `realpath -m` and
+  `stat -f -c`, which are not ported to macOS.
+- Carried: three defects reported from a running project: the README's math citation, a lore note
+  blocked under bypass permissions, and the scribe's `proof/` folder against the mission-close
+  lint.
+- Carried: `seat-config-upgrade.py` replacing a locally edited `OPS.md` instead of keeping it.
+- Carried: the context guard's cause line for samples written to `<folder>.json`.
+- Carried: remote placement and `runner check` ignoring that a cached block was lifted early.
+- Carried: remote placement is not refused when `remote:` has a problem; `config check` only
+  reports it.
+
+### Upgrade note
+- Remote runners stay off until `host.yml` has a `remote:` section.
+- A runner needs the person to install `hacf-runner-exec.py` and its config on it, from the
+  release's files.
+- An older kit's `config check` reports `remote` as one unknown key, and older kits never read
+  `queue-remote/`.
+- The rig spec carries the new scheduler only after `seat-config-upgrade.py apply`.
+
 ## [0.6.10] - 2026-12-05
 
 ### Security

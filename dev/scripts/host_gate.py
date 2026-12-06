@@ -5,14 +5,16 @@ check.sh, every pytest of this repository (dev/tests/conftest.py), the release g
 OpenRig compat and probe runs take the lock through this tool, so at most one HACF heavy job runs on
 a host at a time and none starts below the memory floor:
 
-    python3 dev/scripts/host_gate.py run --job <name> [--wait-s N] [--rig R] -- <argv...>
+    python3 dev/scripts/host_gate.py run --job <name> [--wait-s N] [--rig R]
+        [--runner <name> | --runner-tier linux|macos|any] -- <argv...>
     python3 dev/scripts/host_gate.py status [--json]
 
 This is a client of openrig/hacf/bin/hacf-host.py, the scheduler installed projects run as
 `hacf-host.py job run`, so both share one lock and one ticket queue (OPR.99.0.16.3). A job here
 takes a ticket with no declared RAM or GPU need and is ordered by its rig's priority tier in
 host.yml. The rig is --rig, else OPENRIG_SESSION_NAME's, else the one host.yml `projects` binds to
-the checkout this script sits in (never the cwd).
+the checkout this script sits in (never the cwd). With --runner or --runner-tier the run is
+`hacf-host.py job run` with the same flags, which may place it on a remote runner.
 
 Admission: wait for this ticket's turn and for MemAvailable >= HACF_HOST_MIN_MB (and the host
 config's reserve_mb) without holding the lock; take `flock(LOCK_EX|LOCK_NB)`; re-read MemAvailable
@@ -149,6 +151,19 @@ def run(job: str, argv: list[str], wait_s: float | None = None, rig: str | None 
     return _host.run_job(argv, lambda: acquire(job, wait_s, rig=rig))
 
 
+def run_remote(args: argparse.Namespace, command: list[str]) -> int:
+    """`hacf-host.py job run` with the runner flag unchanged and this checkout's rig."""
+    flags = (("--runner", args.runner), ("--runner-tier", args.runner_tier))
+    named = [f"{flag}={value}" for flag, value in flags if value is not None]
+    named.append(f"--job={args.job}")
+    rig = _rig(args.rig)
+    if rig is not None:
+        named.append(f"--rig={rig}")
+    if args.wait_s is not None:
+        named.append(f"--wait-s={args.wait_s}")
+    return _host.main(["job", "run", *named, "--", *command])
+
+
 def status() -> dict:
     """The lock, its holder (or a stale record), memory, the budget, the queue and heavy runs."""
     lock = lock_path()
@@ -203,6 +218,9 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--job", required=True)
     p_run.add_argument("--wait-s", type=float, default=None)
     p_run.add_argument("--rig", help="else OPENRIG_SESSION_NAME's, else this checkout's rig")
+    where = p_run.add_mutually_exclusive_group()
+    where.add_argument("--runner", metavar="NAME", help="run on this remote runner")
+    where.add_argument("--runner-tier", metavar="TIER", help="on a runner: linux, macos or any")
     p_run.add_argument("argv", nargs=argparse.REMAINDER)
     p_status = sub.add_parser("status", help="show the lock, its holder and the memory budget")
     p_status.add_argument("--json", action="store_true")
@@ -212,6 +230,8 @@ def main(argv: list[str] | None = None) -> int:
         command = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
         if not command:
             parser.error("run needs a command after --")
+        if args.runner is not None or args.runner_tier is not None:
+            return run_remote(args, command)
         return run(args.job, command, args.wait_s, args.rig)
     data = status()
     if args.json:

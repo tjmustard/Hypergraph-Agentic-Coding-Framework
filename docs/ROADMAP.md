@@ -21,10 +21,11 @@ each release.
   After this release HACF was paused while later versions were planned.
 - v0.6.9: the README standard (`hyper_readme.py check`, `/hyper-readme-kit`), safety guards (the lore origin gate, stricter git hooks, a grant lint, seat-rule merging, never-read denies, per-role git ban lists), procedural bulk lore approval, language-aware rules, OpenRig 0.7.26 accepted, and fixes to the park re-check and the host log
 - v0.6.10: rig state continuity (`hacf-state.py`), two-lane heavy-job scheduling with memory and GPU measurement (off by default), the opt-in README kit and other kit fixes, and fixes to the watcher and context guard
+- v0.6.11: remote CPU test runners (`job run --runner`, the pre-ship scan, the runner entry, `runner check`, local fallback, and `check.sh` on macOS)
 
 ## Planned
 
-- v0.6.11: context compaction, a dirty-tree guard and lore consolidation
+- v0.6.12: context compaction, a dirty-tree guard and lore consolidation
   - The component ledger: descriptions close to the size limit, nodes with no inputs or outputs, and one unmapped gate-text test file.
   - The README template's citation placeholder as part of `hyper-init`'s interview.
   - A script check that a DOI cited by a Planned item moved with it to Built.
@@ -32,7 +33,15 @@ each release.
   - The context guard's alert wording for a seat last sampled before its launch, and a test of its no-sample check failure path.
   - A test that replays the OpenRig watcher accepting a new version within the same run.
   - The OpenRig watcher saying so when it cannot read the status-line wrapper.
-  - CPU-only heavy jobs on remote test runners.
+  - A remote job's results directory refused when it lies inside a development copy of the repository.
+  - `check.sh` ported to macOS for the GNU-only `find -printf`, `realpath -m` and `stat -f -c`.
+  - The README's math citation, a defect reported from a running project.
+  - A lore note blocked under bypass permissions, reported from a running project.
+  - The scribe's `proof/` folder against the mission-close lint, reported from a running project.
+  - `seat-config-upgrade.py` keeping a locally edited `OPS.md` instead of replacing it.
+  - The context guard's cause line for samples written to `<folder>.json`.
+  - Remote placement and `runner check` noticing that a cached block was lifted early.
+  - Refusing remote placement when `remote:` has a problem, not only reporting it in `config check`.
 - v0.7.0: the v0.7 series (planned, not scheduled)
   - Legacy flat MiniPRDs are no longer read (no earlier than 2027-01-31).
   - Path-protection hook delivered at the seat layer (needs an OpenRig seat-level hook capability).

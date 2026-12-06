@@ -1,6 +1,6 @@
-"""No document promises a version for an item v0.6.6 to v0.6.10 deferred (OPR.0.6.6.1 to .10.1).
+"""No document promises a version for an item v0.6.6 to v0.6.11 deferred (OPR.0.6.6.1 to .11.1).
 
-The README and the CHANGELOG's `[Unreleased]` and `[0.6.10]` to `[0.6.6]` sections may name a
+The README and the CHANGELOG's `[Unreleased]` and `[0.6.11]` to `[0.6.6]` sections may name a
 deferred item but never pair one with a `v0.6.` or `v0.7.` version as a target.
 A "line" here is one bullet (a bullet and its wrapped continuation lines). Released sections
 (`[0.6.5]` and older) are history and are not scanned. `docs/ROADMAP.md` is deliberately not
@@ -64,7 +64,30 @@ DEFERRED = (
     re.compile(r"alert says it does not cap the listed seats"),  # V49, V50
     re.compile(r"no test replays the OpenRig watcher"),  # V51
     re.compile(r"wrapper\s+names no collector path instead of"),  # V52
-    re.compile(r"remote test runners"),  # V55
+    # v0.6.11's deferrals and carried items (OPR.0.6.11.1)
+    re.compile(r"do not see a job running on a remote runner"),  # U1
+    re.compile(r"commit and tag messages of the published history"),  # U2
+    re.compile(r"no job has run on a real runner yet"),  # U4
+    re.compile(r"tested only against fake block files"),  # U5
+    re.compile(r"honours `export-ignore`"),  # U10
+    re.compile(r"SIGKILL of the runner entry itself"),  # U11
+    re.compile(r"follows the payload's `\.gitignore`"),  # U12
+    re.compile(r"by case-folded name only"),  # U13 residual
+    re.compile(r"stops reading a remote job's output"),  # U19
+    re.compile(r"GNU-only `find -printf`"),  # U23
+    re.compile(r"checked against Python 3\.9 by syntax only"),  # U24
+    re.compile(r"locally edited `OPS\.md`"),  # U32
+    re.compile(r"cause line (says|for samples)"),  # U33
+    re.compile(r"applied to no test"),  # U34
+    re.compile(r"cached `blocked_until`|cached block was lifted early"),  # U35
+    re.compile(r"TOML fallback reads only"),  # U36
+    re.compile(r"whose `origin` is not the published repository"),  # U39
+    re.compile(r"development copy\s+of the repository"),  # U18
+    re.compile(r"README's math citation"),  # U31
+    re.compile(r"lore note\s+blocked under bypass"),  # U31
+    re.compile(r"`proof/` folder against the mission-close"),  # U31
+    re.compile(r"not refused when `remote:` has a problem"),  # U37
+    re.compile(r"runs a rig spec that carries the measured GPU check"),  # V20's new wording
 )
 TARGET = re.compile(r"\bv0\.[67]\.\d+")
 
@@ -88,12 +111,12 @@ def _bullets(text: str) -> list[str]:
 
 
 def _changelog_sections() -> str:
-    """The `[Unreleased]` and `[0.6.10]` to `[0.6.6]` sections of the CHANGELOG."""
+    """The `[Unreleased]` and `[0.6.11]` to `[0.6.6]` sections of the CHANGELOG."""
     text = CHANGELOG.read_text(encoding="utf-8")
     start = text.index("## [Unreleased]")
     end = text.index("## [0.6.5]")
     section = text[start:end]
-    assert all(f"## [0.6.{n}]" in section for n in (10, 9, 8, 7, 6))
+    assert all(f"## [0.6.{n}]" in section for n in (11, 10, 9, 8, 7, 6))
     return section
 
 

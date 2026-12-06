@@ -4,7 +4,8 @@ Every test points the state dir, the XDG dirs, the heavy lock and HACF_HOST_RIG 
 so no test reads the user's host state or config or calls the host's `rig`. A fake `systemctl` is
 first on PATH and the user bus variables are unset, so no test reaches the host's systemd. A fake
 `nvidia-smi` is first on PATH too, and a guard fails any test whose process opens the host's
-`nvidia-smi` or the real heavy-job lock (P129).
+`nvidia-smi` or the real heavy-job lock (P129). A fake `ssh` is first on PATH, and the same guard
+fails any test whose process runs an `ssh`, `scp` or `sftp` outside its tmp_path.
 """
 
 from __future__ import annotations
@@ -198,10 +199,79 @@ class FakeSmi:
         os.replace(tmp, self.base / "smi.json")
 
 
+# The fake `ssh`: it logs each call's argv and environment and answers from ssh.json; until a test
+# says otherwise it fails as an unreachable host does. `exec` replaces it with that argv, so a test
+# can put a local program, the runner entry, at the far end of the pipes.
+FAKE_SSH = """\
+#!{python}
+import json, os, sys, time
+base = {base!r}
+with open(base + "/calls.jsonl", "a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+try:  # what was passed, before this interpreter adds a locale variable of its own
+    with open("/proc/self/environ", "rb") as raw:
+        passed = dict(os.fsdecode(x).split("=", 1) for x in raw.read().split(b"\\0") if x)
+except OSError:
+    added = ("LC_CTYPE", "__CF_USER_TEXT_ENCODING")
+    passed = {{k: v for k, v in os.environ.items() if k not in added}}
+with open(base + "/envs.jsonl", "a") as log:
+    log.write(json.dumps(passed) + "\\n")
+reply = json.load(open(base + "/ssh.json"))
+reply = reply.get("by_alias", {{}}).get(sys.argv[-1], reply)
+if "exec" in reply:
+    os.execv(reply["exec"][0], reply["exec"])
+sys.stdout.buffer.write(bytes.fromhex(reply.get("stdout_hex", "")))
+sys.stdout.write(reply.get("stdout", ""))
+sys.stdout.flush()
+sys.stderr.write(reply.get("stderr", ""))
+sys.stderr.flush()
+time.sleep(reply.get("sleep", 0))
+sys.exit(reply.get("rc", 0))
+"""
+
+
+class FakeSsh:
+    """A fake `ssh` under `base`: no transport by default, and the calls it received."""
+
+    def __init__(self, base: Path) -> None:
+        """Write the executable under `base`."""
+        base.mkdir()
+        self.base = base
+        self.path = base / "ssh"
+        self.path.write_text(FAKE_SSH.format(python=sys.executable, base=str(base)))
+        self.path.chmod(0o755)
+        self.reply(stderr="ssh: fake: no transport configured\n", rc=255)
+
+    def reply(self, **spec: object) -> None:
+        """Every later call: `exec`, or `stdout`, `stdout_hex`, `stderr`, `sleep` and `rc`.
+
+        `by_alias` maps a runner's alias to a reply of its own.
+        """
+        (self.base / "ssh.json").write_text(json.dumps(spec))
+
+    def _log(self, name: str) -> list:
+        log = self.base / name
+        if not log.exists():
+            return []
+        return [json.loads(line) for line in log.read_text().splitlines()]
+
+    @property
+    def calls(self) -> list[list[str]]:
+        """The argv of every call, in order."""
+        return self._log("calls.jsonl")
+
+    @property
+    def envs(self) -> list[dict[str, str]]:
+        """The environment of every call, in order."""
+        return self._log("envs.jsonl")
+
+
 # The host's own GPU tool and heavy-job lock, which no test may open (P129).
 REAL_SMI = "/usr/bin/nvidia-smi"
 REAL_LOCK_DIR = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".local", "state", "hacf")
-_GUARD: dict = {"on": False, "seen": []}
+_GUARD: dict = {"on": False, "seen": [], "tmp": ""}
+# What reaches another host: only a fake under the test's tmp_path may run.
+REMOTE_TOOLS = ("ssh", "scp", "sftp")
 
 
 def _guard_hook(event: str, args: tuple) -> None:
@@ -212,9 +282,33 @@ def _guard_hook(event: str, args: tuple) -> None:
     if not isinstance(target, (str, bytes, os.PathLike)):
         return
     path = os.fsdecode(target)
+    if event != "open" and os.path.basename(path) in REMOTE_TOOLS:
+        if not _is_fake(event, path, args):
+            _GUARD["seen"].append(f"{event} {path}")
+            raise RuntimeError(f"no test reaches a real runner: {path}")
     if path == REAL_SMI or path.startswith(os.path.join(REAL_LOCK_DIR, "heavy-job")):
         _GUARD["seen"].append(f"{event} {path}")
         raise RuntimeError(f"P129: a test reached {path}")
+
+
+def _is_fake(event: str, path: str, args: tuple) -> bool:
+    """Whether running `path` runs a file under the test's tmp_path.
+
+    A bare name is looked up on the PATH of the environment the call passes. A relative path is
+    taken from Popen's cwd. Links are followed, so a link to a real tool is not a fake.
+    """
+    if os.sep not in path:
+        env = args[3 if event == "subprocess.Popen" else 2]
+        env = os.environ if env is None else env
+        key = b"PATH" if env and isinstance(next(iter(env)), bytes) else "PATH"
+        search = os.fsdecode(env.get(key, os.defpath))
+        found = shutil.which(path, path=search)
+        if found is None:
+            return False
+        path = found
+    elif event == "subprocess.Popen" and args[2] is not None:
+        path = os.path.join(os.fsdecode(args[2]), path)
+    return os.path.realpath(path).startswith(_GUARD["tmp"] + os.sep)
 
 
 sys.addaudithook(_guard_hook)
@@ -222,17 +316,18 @@ sys.addaudithook(_guard_hook)
 
 @pytest.fixture(autouse=True)
 def real_host_guard(host: "Host", tmp_path: Path):
-    """Fail a test that reaches the host's `nvidia-smi` or real heavy-job lock (P129)."""
+    """Fail a test that reaches the host's `nvidia-smi`, real heavy-job lock (P129) or `ssh`."""
     assert shutil.which("nvidia-smi").startswith(str(tmp_path))
+    assert shutil.which("ssh").startswith(str(tmp_path))
     assert os.environ["HACF_HEAVY_LOCK_PATH"].startswith(str(tmp_path))
-    _GUARD.update(on=True, seen=[])
+    _GUARD.update(on=True, seen=[], tmp=os.path.realpath(tmp_path))
     yield
     _GUARD["on"] = False
     assert _GUARD["seen"] == []
 
 
 class Host:
-    """One isolated host: its dirs, its config file, its fake `rig`, `systemctl` and GPU tool."""
+    """One isolated host: its dirs, config file and fake `rig`, `systemctl`, GPU tool and `ssh`."""
 
     def __init__(self, base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """Point every seam under `base`."""
@@ -243,9 +338,9 @@ class Host:
         self.rig.running()
         self.systemctl = FakeSystemctl(base / "fake-systemctl")
         self.smi = FakeSmi(base / "fake-smi")
-        path = os.pathsep.join(
-            (str(self.systemctl.base), str(self.smi.base), os.environ.get("PATH", ""))
-        )
+        self.ssh = FakeSsh(base / "fake-ssh")
+        fakes = (self.ssh.base, self.systemctl.base, self.smi.base)
+        path = os.pathsep.join((*map(str, fakes), os.environ.get("PATH", "")))
         monkeypatch.setenv("PATH", path)
         for name in ("OPENRIG_SESSION_NAME", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"):
             monkeypatch.delenv(name, raising=False)

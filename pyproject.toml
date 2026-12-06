@@ -1,8 +1,13 @@
 [project]
 name = "hypergraph-coding-agent-framework"
-version = "0.6.10"
+version = "0.6.11"
 description = "A multi-agent AI coding framework using hypergraph state management."
 requires-python = ">=3.11"
+
+# The public history a remote runner's payload carries (hacf-host.py): refs on the published one.
+[tool.hacf.runners.history]
+refs = ["refs/tags/v*"]
+published = "refs/remotes/origin/main"
 
 [tool.ruff]
 line-length = 100
@@ -49,6 +54,8 @@ markers = [
     "codegraph: live test against codebase-memory-mcp; opt-in, needs consent",
     "claude: live test that runs the claude CLI and spends money; opt-in, needs consent",
     "sandbox: live test of the Claude sandbox; opt-in, needs consent",
+    "linux_only: needs Linux (procfs, systemd, …); skipped on macOS runners",
+    "needs_git_history: needs the repository's history; skipped on a runner's one-commit payload",
 ]
 
 [dependency-groups]
