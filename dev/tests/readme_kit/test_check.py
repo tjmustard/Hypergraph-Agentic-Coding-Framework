@@ -692,3 +692,116 @@ def test_release_bad_version_is_a_usage_error(tmp_path: Path, bad: str) -> None:
     assert result.returncode == 2
     assert "vX.Y.Z" in result.stderr
     assert report(tmp_path, root, "--release", bad)["status"] == "usage"
+
+
+# --- a Planned DOI moves to Built -------------------------------------------------------------
+
+DOI = "10.1234/abc.def"
+CITED = f"  - A. Author, *Journal*, **2026**, 1, 1. https://doi.org/{DOI}"
+TWO = ["v0.1.0", "v0.2.0"]
+
+
+def _planned_then_built(tmp_path: Path, under_built: list[str], tag: bool = True) -> Path:
+    """Tag a roadmap that plans v0.2.0 with a DOI, then move v0.2.0 to Built in the tree."""
+    root = project(
+        tmp_path / "p",
+        {
+            "README.md": readme(["v0.1.0"], ["v0.1.0"], ["v0.1.0"]),
+            "CHANGELOG.md": changelog(["0.1.0"]),
+            "docs/ROADMAP.md": "\n".join(
+                ["# Roadmap", "", "## Built", "- v0.1.0: a title", "", "## Planned"]
+                + ["- v0.2.0: next", "", CITED, "- v1.0.0: later", ""]
+            ),
+        },
+    )
+    _git(tmp_path, root, "init", "-q", "-b", "work")
+    _git(tmp_path, root, "add", "--", "docs/ROADMAP.md")
+    _git(tmp_path, root, "commit", "-qm", "one")
+    if tag:
+        _git(tmp_path, root, "tag", "v0.1.0")
+    listed = readme(TWO, TWO, TWO) + f"\n## References\n\n- https://doi.org/{DOI}\n"
+    built = ["# Roadmap", "", "## Built", "- v0.1.0: a title", "- v0.2.0: a title"]
+    built += under_built + ["", "## Planned", "- v1.0.0: later", ""]
+    return project(
+        root,
+        {
+            "README.md": listed,
+            "CHANGELOG.md": changelog(["0.1.0", "0.2.0"]),
+            "docs/ROADMAP.md": "\n".join(built),
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    "under_built",
+    [
+        [CITED],
+        ["", CITED],
+        [f"  - {DOI}: considered at planning; no data taken from it"],
+        [f"  Removed {DOI.upper()}: not used."],
+    ],
+    ids=["moved", "after-a-blank-line", "marked", "removal-note"],
+)
+def test_a_planned_doi_under_its_built_entry_passes(tmp_path: Path, under_built: list) -> None:
+    """A moved, marked or removal-noted DOI satisfies the rule."""
+    root = _planned_then_built(tmp_path, under_built)
+    data = report(tmp_path, root, "--release", "v0.2.0")
+    assert (data["exit"], data["problems"], data["warnings"]) == (0, [], [])
+
+
+def test_a_dropped_planned_doi_fails(tmp_path: Path) -> None:
+    """A DOI left behind is one problem on the Built entry's line."""
+    root = _planned_then_built(tmp_path, [])
+    data = report(tmp_path, root, "--release", "v0.2.0")
+    assert data["exit"] == 1
+    assert data["problems"] == [
+        {
+            "file": "docs/ROADMAP.md",
+            "line": line_of(root, "docs/ROADMAP.md", "- v0.2.0:"),
+            "text": f"DOI {DOI} was cited under Planned v0.2.0 at v0.1.0 and is not under its "
+            'Built entry: move it, keep it marked "considered at planning; no data taken from '
+            'it", or note its removal there',
+        }
+    ]
+
+
+def test_no_tag_is_a_warning_only(tmp_path: Path) -> None:
+    """Without history the rule warns and never fails the check."""
+    root = _planned_then_built(tmp_path, [], tag=False)
+    data = report(tmp_path, root, "--release", "v0.2.0")
+    assert (data["exit"], data["problems"]) == (0, [])
+    assert len(data["warnings"]) == 1 and "no v* tag" in data["warnings"][0]
+
+
+@pytest.mark.parametrize(
+    "release, rel, needle",
+    [("v0.2.0", "docs/OTHER.md", "did not exist at"), ("v0.1.0", None, "not under Planned")],
+    ids=["file-absent-at-tag", "entry-not-planned"],
+)
+def test_missing_history_is_a_warning_that_says_why(
+    tmp_path: Path, release: str, rel: str | None, needle: str
+) -> None:
+    """Each way of having no history is named, and adds no DOI problem."""
+    root = _planned_then_built(tmp_path, [])
+    if rel:
+        (root / "docs/ROADMAP.md").rename(root / rel)
+        project(root, {".agents/local/hacf.yml": f"readme:\n  roadmap_path: {rel}\n"})
+    data = report(tmp_path, root, "--release", release)
+    assert [p for p in data["problems"] if p["text"].startswith("DOI ")] == []
+    assert len(data["warnings"]) == 1 and needle in data["warnings"][0], data["warnings"]
+
+
+def test_check_without_release_reads_no_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A plain check never runs `git show`; the version source's listing is its only git call."""
+    root = _planned_then_built(tmp_path, [])
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    log = tmp_path / "git.log"
+    (fake / "git").write_text(f'#!/bin/sh\necho "$*" >> "{log}"\nexit 1\n', encoding="utf-8")
+    (fake / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake}{os.pathsep}{os.environ['PATH']}")
+    assert report(tmp_path, root)["exit"] == 0
+    calls = log.read_text(encoding="utf-8").splitlines()
+    assert len(calls) == 1 and "for-each-ref" in calls[0], calls

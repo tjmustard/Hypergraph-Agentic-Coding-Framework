@@ -149,6 +149,7 @@ engine is Linux-only. OS-level enforcement exists only in the engine's sandboxed
 | `hyper-execute` | 2 | Implements one MiniPRD, updates the ledger |
 | `hyper-audit` | 2 | Verifies the build, reconciles the ledger, runs the lore gate |
 | `hyper-lore-approve` | any | Gated review of PROPOSED and stale CANON lore nodes |
+| `hyper-lore-consolidate` | any | Drafts consolidated lore decisions (members move to SUPERSEDED; the person approves) |
 | `hyper-discover` | -1 | Scans the codebase → initializes the ledger |
 | `hyper-baseline` | -1 | Reverse-engineers the system → baseline SuperPRD |
 | `hyper-init` | 0 | Scaffolds standard repository docs |

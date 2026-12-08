@@ -1263,16 +1263,27 @@ remove_leftovers() {
 # HACF-install.sh --rig is the user's: it is not in `files`, and it is never deleted.
 report_rig_specs() {
   [ -f "$MANIFEST_REL" ] || return 0
-  local kind rel sha there
+  local kind rel sha there name self script="<HACF checkout>/openrig/hacf/bin/seat-config-upgrade.py"
+  local hint="to remove HACF's Compact instructions from it first: python3"
+  # P254: name this uninstaller's own folder when it is a HACF checkout; the command is never run.
+  self=$(cd -- "$(dirname -- "${BASH_SOURCE[0]:-.}")" 2>/dev/null && pwd -P) || self=""
+  if [ -n "$self" ] && [ -e "$self/.git" ] && [ -f "$self/openrig/hacf/bin/seat-config-upgrade.py" ] \
+     && grep -q '^name: hacf$' "$self/openrig/hacf/rig.yaml" 2>/dev/null; then
+    script=$(printf '%q' "$self/openrig/hacf/bin/seat-config-upgrade.py")
+  fi
   while IFS=$'\t' read -r kind rel sha there; do
     case "$kind" in
       inside)
         if [ "$there" = "1" ]; then
           report "rig spec copy at $rel (from $sha) left in place; it is yours"
+          name=$(sed -n 's/^name: \([A-Za-z0-9._-]*\)$/\1/p' "$rel/rig.yaml" 2>/dev/null | head -n 1)
+          report "$hint $script remove --live-spec $(printf '%q' "$rel") --rig ${name:-<name>}"
         else
           report "rig spec copy recorded at $rel (from $sha) but no longer there"
         fi ;;
-      outside) report "a rig spec was copied outside this project at $sha; it is yours" ;;
+      outside)
+        report "a rig spec was copied outside this project at $sha; it is yours"
+        report "$hint $script remove --live-spec <path to the copy> --rig <name>" ;;
     esac
   done < <(python3 -c '
 import json, os, sys

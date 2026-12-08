@@ -4,6 +4,9 @@ TJ (03:18Z) allowed per-member rig.yaml keys only where the compat check proves 
 0.7.16 and 0.7.21. This slice adds one rig-level `env:` key that turns off the account's claude.ai
 MCP connectors; no member carries a Claude key, and `claude_mcp: none` (which would also drop
 codebase-memory-mcp) is never shipped.
+
+The Compact instructions' member keys live only in openrig/hacf/compact/members.yml, which OpenRig
+never reads (0.7.21+ only, 2026-11-29): a live spec gets them, the shipped rig.yaml never.
 """
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[3]
 RIG = REPO_ROOT / "openrig" / "hacf" / "rig.yaml"
 MEMBER_KEYS_FORBIDDEN = ("claude_mcp", "env", "append_system_prompt_file", "claude_permissions")
+MEMBERS = REPO_ROOT / "openrig" / "hacf" / "compact" / "members.yml"
 
 
 def spec() -> dict:
@@ -64,3 +68,36 @@ def test_the_env_key_comment_names_the_decision() -> None:
     assert "v0.6.4" in comment and "0.7.16 and 0.7.21" in comment
     assert "codebase-memory-mcp" in comment
     assert "ADR-" not in comment
+
+
+def test_the_shipped_rig_yaml_carries_no_compact_key() -> None:
+    """No member of the shipped rig.yaml carries plugin_dirs either."""
+    for member in members():
+        assert "plugin_dirs" not in member, member["id"]
+
+
+def test_members_yml_holds_only_the_two_compact_keys() -> None:
+    """Per profile: append_system_prompt_file compact/<profile>.md, plugin_dirs [compact/plugin]."""
+    profiles = yaml.safe_load(MEMBERS.read_text(encoding="utf-8"))["profiles"]
+    assert set(profiles) == {m["profile"] for m in members()}
+    for profile, keys in profiles.items():
+        assert keys == {
+            "append_system_prompt_file": f"compact/{profile}.md",
+            "plugin_dirs": ["compact/plugin"],
+        }, profile
+
+
+def test_the_banned_keys_are_nowhere_in_members_yml() -> None:
+    """claude_mcp, env and claude_permissions stay banned at every level."""
+
+    def keys(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                yield key
+                yield from keys(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from keys(value)
+
+    found = set(keys(yaml.safe_load(MEMBERS.read_text(encoding="utf-8"))))
+    assert not found & {"claude_mcp", "env", "claude_permissions"}

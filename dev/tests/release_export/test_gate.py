@@ -1407,3 +1407,11 @@ def test_contract_step_does_not_check_a_row_without_the_field(tmp_path: Path) ->
     """Rows below 0.6.7 declare nothing."""
     out = contract_step(tmp_path, None, None)
     assert (out.verdict, out.note) == ("PASS", "not checked (no openrig_accepted on this row)")
+
+
+def test_the_deliberate_skip_row_covers_0_6_11_only() -> None:
+    """P208: the v0.6.11 tree is still re-checked, and no later version expects the skip."""
+    profile = rx.load_profile(TOOL.with_suffix(".yml"))
+    (row,) = [r for r in profile.expected_skips if r["reason_contains"] == "F16 answers at once"]
+    assert rx.applies(row["versions"], "0.6.11") is True
+    assert rx.applies(row["versions"], "0.6.12") is False

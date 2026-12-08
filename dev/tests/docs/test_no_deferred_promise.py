@@ -1,6 +1,6 @@
-"""No document promises a version for an item v0.6.6 to v0.6.11 deferred (OPR.0.6.6.1 to .11.1).
+"""No document promises a version for an item v0.6.6 to v0.6.12 deferred (OPR.0.6.6.1 to .12.1).
 
-The README and the CHANGELOG's `[Unreleased]` and `[0.6.11]` to `[0.6.6]` sections may name a
+The README and the CHANGELOG's `[Unreleased]` and `[0.6.12]` to `[0.6.6]` sections may name a
 deferred item but never pair one with a `v0.6.` or `v0.7.` version as a target.
 A "line" here is one bullet (a bullet and its wrapped continuation lines). Released sections
 (`[0.6.5]` and older) are history and are not scanned. `docs/ROADMAP.md` is deliberately not
@@ -88,6 +88,27 @@ DEFERRED = (
     re.compile(r"`proof/` folder against the mission-close"),  # U31
     re.compile(r"not refused when `remote:` has a problem"),  # U37
     re.compile(r"runs a rig spec that carries the measured GPU check"),  # V20's new wording
+    # v0.6.12's deferrals and carried items (OPR.0.6.12.1)
+    re.compile(r"near the size limit|descriptions are near"),  # U1
+    re.compile(r"covers a range of versions for a DOI"),  # U3
+    re.compile(r"BSD-like fakes only"),  # U9
+    re.compile(r"gets none of this release's OPS text"),  # U11
+    re.compile(r"honour a cached block time"),  # U13
+    re.compile(r"hid(es|ing) its own members"),  # U21
+    re.compile(r"propos(es no|ing) rounds"),  # U22
+    re.compile(r"raw project path"),  # U23
+    re.compile(r"fixed text in the shipped guidance"),  # U24
+    re.compile(r"does not quiesce"),  # U25
+    re.compile(r"`slice create --order` append"),  # U26
+    re.compile(r"restore(s itself| order) after a compaction"),  # U27
+    re.compile(r"on-demand walk"),  # U28
+    re.compile(r"started outside the scheduler"),  # U29
+    re.compile(r"repeat(s)? (of )?.{0,12}cannot attribute|alert can repeat daily"),  # U30
+    re.compile(r"have not run on a live seat"),  # U31
+    re.compile(r"launch line is judged only"),  # U32
+    re.compile(r"compact record"),  # U33
+    re.compile(r"adds the system-prompt key only"),  # U34
+    re.compile(r"refuses leaves its single-use"),  # U35
 )
 TARGET = re.compile(r"\bv0\.[67]\.\d+")
 
@@ -111,12 +132,12 @@ def _bullets(text: str) -> list[str]:
 
 
 def _changelog_sections() -> str:
-    """The `[Unreleased]` and `[0.6.11]` to `[0.6.6]` sections of the CHANGELOG."""
+    """The `[Unreleased]` and `[0.6.12]` to `[0.6.6]` sections of the CHANGELOG."""
     text = CHANGELOG.read_text(encoding="utf-8")
     start = text.index("## [Unreleased]")
     end = text.index("## [0.6.5]")
     section = text[start:end]
-    assert all(f"## [0.6.{n}]" in section for n in (11, 10, 9, 8, 7, 6))
+    assert all(f"## [0.6.{n}]" in section for n in (12, 11, 10, 9, 8, 7, 6))
     return section
 
 

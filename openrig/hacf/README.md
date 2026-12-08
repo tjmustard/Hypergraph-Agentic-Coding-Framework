@@ -238,8 +238,11 @@ It restarts a seat only at a durable point, and fails closed: any doubt means no
 - It holds no pending, in-progress or blocked queue row (its counts in `rig ps` and
   `rig queue list` both agree).
 - **The roots.** For every `--project-root`, and every worktree git lists for it:
-  - git-visible dirt (`git status`, untracked files included) blocks **every** seat, because the
-    rig's seats work in all of them; so does a root git cannot read;
+  - git-visible dirt (`git status`, untracked files included) is judged per seat: a seat may
+    restart when each dirty worktree's paths all fit one live slice another seat holds, but work it
+    handed off stays its own while that row is live. Unknown means blocked (`OPS.md`, "The context
+    guard and a dirty tree");
+  - a root git cannot read blocks **every** seat;
   - an untracked or ignored file under `spec/active/` blocks only the spec seats (`logicalId`
     `spec.*`): it is Phase-1 work, and a build seat between slices is still at a durable point.
     The top-level `spec/active/FAILED_WORKFLOWS.md` is permanent and blocks nobody; a file of that
@@ -383,6 +386,12 @@ python3 bin/seat-config.py resolve --section routing --json
 A model reaches a running seat only through the commands that `bin/seat-config-upgrade.py` prints
 (`rig seat set-model` / `set-effort`, then a fresh launch); editing these files changes no live
 seat.
+
+**Compact instructions (v0.6.12).** On OpenRig 0.7.21+, `bin/seat-config-upgrade.py apply` can give
+a live spec's seats the team's hard rules and a keep-list for compaction, where they have none. The
+keys reach a seat only when its rig is created. See "Compact instructions per seat (v0.6.12)" in
+[OPS.md](OPS.md). An upgrade keeps an OPS.md edited locally, so that rig's copy lacks the section:
+read it in HACF's own OPS.md (or in `plan`'s diff) and merge it by hand.
 
 ## Permissions
 

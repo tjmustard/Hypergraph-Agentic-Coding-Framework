@@ -113,7 +113,7 @@ USAGE
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
-HACF_VERSION="0.6.11"
+HACF_VERSION="0.6.12"
 DEFAULT_REPO_URL="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework.git"
 DEFAULT_BRANCH="main"
 CBM_VERSION="0.12.1"
@@ -270,6 +270,7 @@ RIG_ABS=""             # the resolved destination (check_rig_dest)
 RIG_REL=""             # its project-relative POSIX path; empty when outside the project
 RIG_SLUG=""            # the project slug; the copy's rig name is <slug>-hacf
 RIG_JSON="[]"          # this run's manifest rig_spec entry, as a JSON list
+RIG_ATTACH=""          # attach's report lines for the new rig spec copy
 RULE_BRIDGES=""        # "rel<TAB>rule file" lines: the upstream IDE files that point at a rule
 
 # ---------------------------------------------------------------------------
@@ -2052,6 +2053,23 @@ rig_rename() {
   python3 -c 'import os,sys; os.rename(sys.argv[1], sys.argv[2])' "$1" "$2" </dev/null
 }
 
+# rig_attach <tmp> <name> <project>: HACF's Compact instructions for the new copy, by the one Python
+# writer in the source checkout (never the copy's own script; P254). Sets RIG_ATTACH to its lines.
+# When it fails, rig.yaml is put back as copied (no key) and the lines give the reason; the install
+# goes on. Fails only when rig.yaml could not be put back.
+rig_attach() {
+  local tmp="$1" name="$2" project="$3" payload="$SRC/$RIG_SRC_REL" out why
+  if out=$(PYTHONDONTWRITEBYTECODE=1 python3 "$payload/bin/seat-config-upgrade.py" attach \
+             --live-spec "$tmp" --final-spec "$RIG_ABS" --rig "$name" --launch-cwd "$project" \
+             2>&1 </dev/null); then
+    RIG_ATTACH="$out"
+    return 0
+  fi
+  why=$(printf '%s\n' "$out" | sed -n '$s/^seat-config-upgrade: //;$p')
+  RIG_ATTACH="Compact instructions: not added (${why:-attach failed})"
+  cp -p -- "$payload/rig.yaml" "$tmp/rig.yaml" && rig_name_copy "$payload" "$tmp" "$name"
+}
+
 # copy_rig_spec: the payload's openrig/hacf/ tree only (never hx sync, never the working tree),
 # into a temp sibling of DEST, its one `name: hacf` line renamed, then one rename. On any
 # failure the temp is removed and DEST does not exist. The copy is the user's from then on.
@@ -2065,6 +2083,7 @@ copy_rig_spec() {
   echo "🧩  OpenRig team spec (--rig):"
   if $DRY_RUN; then
     echo "    [DRY-RUN] would copy $RIG_SRC_REL/ ($n files) to $(q "$shown") as rig $name"
+    echo "    [DRY-RUN] would attach Compact instructions (detection runs at install)"
     echo ""
     return 0
   fi
@@ -2072,6 +2091,7 @@ copy_rig_spec() {
   tmp=$(mktemp -d "$parent/.hacf-rig.XXXXXX") || die "could not create a temp dir in $(q "$parent") for the rig spec copy."
   if ! { cp -R -p -- "$payload/." "$tmp/" \
          && rig_name_copy "$payload" "$tmp" "$name" \
+         && rig_attach "$tmp" "$name" "$project" \
          && [ ! -e "$RIG_ABS" ] && [ ! -L "$RIG_ABS" ]; }; then
     rm -rf -- "$tmp"
     die "could not copy the rig spec to $(q "$shown"); nothing was left there."
@@ -2081,6 +2101,8 @@ copy_rig_spec() {
     die "--rig: $(q "$shown") appeared during install; nothing written there"
   fi
   echo "    ✅  $RIG_SRC_REL/ ($n files) -> $(q "$shown"), rig name $name"
+  local line
+  while IFS= read -r line; do report "Rig spec: $line"; done <<< "$RIG_ATTACH"
   if [ -n "$RIG_REL" ]; then
     next="rig up --plan $(q "$RIG_REL/rig.yaml") --name $name --cwd $(q "$project")"
     RIG_JSON=$(python3 -c 'import json,sys; print(json.dumps([{"path": sys.argv[1], "commit": sys.argv[2]}]))' \

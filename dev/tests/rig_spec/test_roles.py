@@ -956,6 +956,83 @@ def test_flags_that_do_not_belong_together_exit_2(tmp_path: Path, args: tuple) -
     assert result.returncode == 2 and result.stdout == ""
 
 
+# --- OPR.99.0.25.19: --check --merge-from takes --role -------------------------------------------
+
+ROLE_DENY = "NotebookEdit"  # a deny execute renders that is neither the floor nor a git ban
+
+
+def dropped_output(tmp_path: Path, rule: str) -> tuple[str, str]:
+    """(before, out): the before record holds `rule`, and the output omits it."""
+    before = write_json(tmp_path, {"allow": [], "deny": [rule, "Bash(zed *)"]})
+    return before, write_json(tmp_path, {"allow": [], "deny": ["Bash(zed *)"]}, "out.json")
+
+
+@pytest.mark.parametrize("role", [("--role", "execute"), ()], ids=["role", "no role"])
+def test_check_refuses_a_drop_of_a_role_deny(tmp_path: Path, role: tuple) -> None:
+    """With --role, that role's denies; without it, every role's: the emitter's refusal."""
+    assert ROLE_DENY in ROLE_ALONE()["deny"]
+    before, out = dropped_output(tmp_path, ROLE_DENY)
+    result = check_merge(before, out, *role, "--drop", ROLE_DENY)
+    assert (result.returncode, result.stdout) == (2, ""), result.stderr
+    assert (
+        f"{ROLE_DENY} is a floor/role deny and cannot be dropped; "
+        "change the role definition instead"
+    ) in result.stderr
+
+
+def test_check_with_a_role_protects_only_that_roles_denies(tmp_path: Path) -> None:
+    """A deny another role renders: droppable under --role, refused without it."""
+    every = json.loads(run("--all").stdout)
+    role, rule = next(
+        (name, rule)
+        for name in every
+        for other in every.values()
+        for rule in other["deny"]
+        if rule not in every[name]["deny"]
+    )
+    before, out = dropped_output(tmp_path, rule)
+    result = check_merge(before, out, "--role", role, "--drop", rule)
+    assert (result.returncode, result.stdout) == (0, "ok\n"), result.stderr
+    result = check_merge(before, out, "--drop", rule)
+    assert result.returncode == 2 and "floor/role deny" in result.stderr
+
+
+@pytest.mark.parametrize("role", [("--role", "execute"), ()], ids=["role", "no role"])
+def test_check_still_passes_a_dropped_before_only_deny(tmp_path: Path, role: tuple) -> None:
+    """A before-only deny named by --drop may be missing from the output."""
+    before = write_json(tmp_path, {"allow": [], "deny": ["Bash(zed *)", "AskUserQuestion"]})
+    out = write_json(tmp_path, {"allow": [], "deny": ["AskUserQuestion"]}, "out.json")
+    result = check_merge(before, out, *role, "--drop", "Bash(zed *)")
+    assert (result.returncode, result.stdout) == (0, "ok\n"), result.stderr
+
+
+def test_check_with_a_role_needs_merge_from() -> None:
+    """--check --role without --merge-from is a usage error that names the rule."""
+    result = run("--check", "--role", "execute")
+    assert (result.returncode, result.stdout) == (2, "")
+    assert "--role goes with --check only together with --merge-from" in result.stderr
+
+
+def test_check_refuses_an_unknown_role(tmp_path: Path) -> None:
+    """The emit path's message, drop or no drop."""
+    before = write_json(tmp_path, {"allow": [], "deny": []})
+    out = write_json(tmp_path, {"allow": [], "deny": []}, "out.json")
+    result = check_merge(before, out, "--role", "nope")
+    assert (result.returncode, result.stdout) == (2, "")
+    assert "unknown role 'nope'; roles.yml has " in result.stderr
+
+
+def test_ops_md_check_recipes_pass_the_role() -> None:
+    """Every --check --merge-from recipe is the strict one."""
+    recipes = [
+        line
+        for line in OPS.read_text().splitlines()
+        if line.startswith("python3 ") and "--check --merge-from" in line
+    ]
+    assert len(recipes) == 3
+    assert all("--role <role>" in line for line in recipes), recipes
+
+
 def test_ops_md_applies_the_merged_rules_only_after_the_check() -> None:
     """The recipe merges from the before record and checks the superset before set-permissions."""
     text = OPS.read_text()
@@ -1125,6 +1202,11 @@ def never_run(tmp_path: Path, *args: str, **env: str) -> subprocess.CompletedPro
     )
 
 
+def absent_note(listed: str, number: int) -> str:
+    """MR 5's note for a glob-free line naming no existing path (number only, never the text)."""
+    return f"never-read file {listed} line {number}: names no existing path"
+
+
 def never_file(tmp_path: Path, text: str, where: str = "never.txt") -> str:
     """Write a synthetic never-read file under tmp_path and return its path."""
     path = tmp_path / where
@@ -1268,12 +1350,14 @@ def test_check_with_never_read_wants_every_rendered_rule(tmp_path: Path) -> None
     )
     good = write_json(tmp_path, json.loads(merged.stdout), "good.json")
     ok = never_run(tmp_path, *check_args, good)
-    assert (ok.returncode, ok.stdout) == (0, "ok\n"), ok.stderr
+    # P216: MR 5 notes absent glob-free paths; /syn/ never exists.
+    assert (ok.returncode, ok.stdout) == (0, f"{absent_note(listed, 1)}\nok\n"), ok.stderr
     short = write_json(tmp_path, {"allow": [], "deny": ["Bash(zed *)"]}, "short.json")
     bad = never_run(tmp_path, *check_args, short)
     assert bad.returncode == 1
     assert bad.stdout.splitlines() == [
-        f"missing deny {rule}" for rule in sorted(never_rules("/syn/a"))
+        absent_note(listed, 1),  # P216: MR 5 notes absent glob-free paths; /syn/ never exists.
+        *(f"missing deny {rule}" for rule in sorted(never_rules("/syn/a"))),
     ]
     dropped = never_run(tmp_path, *check_args, good, "--drop", "Read(//syn/a)")
     assert (dropped.returncode, dropped.stdout) == (2, "")
@@ -1343,26 +1427,34 @@ def test_probed_line_kinds_carry_no_warning(tmp_path: Path) -> None:
     listed = never_file(tmp_path, "".join(f"{line}\n" for line in PROBED_LINES))
     result = never_run(tmp_path, "--role", "execute", "--never-read", listed)
     assert result.returncode == 0, result.stderr
-    assert result.stderr == MCP_NOTE + "\n"
+    # P216: MR 5 notes absent glob-free paths; /syn/ never exists. Lines 4-5 are globs.
+    notes = [absent_note(listed, n) for n in (1, 2, 3, 6)]
+    assert result.stderr.splitlines() == [MCP_NOTE, *notes]
 
 
 def test_unprobed_line_kinds_are_rendered_and_called_not_a_control(tmp_path: Path) -> None:
     """P117: each is rendered, named by number and kind on stderr and in --check, never by text."""
     listed = never_file(tmp_path, "/syn/ok\n" + "".join(f"{p}\n" for p in UNPROBED_LINES))
-    want = [not_a_control(n, kind) for n, kind in enumerate(UNPROBED_LINES.values(), start=2)]
+    # P216: MR 5 notes absent glob-free paths; /syn/ never exists. Each note precedes its line's
+    # not-a-control line; globs (2-4, 8-9) get none and `/` (line 13) exists.
+    absent = {1, 5, 6, 7, 10, 11, 12}
+    both = [absent_note(listed, 1)]
+    for number, kind in enumerate(UNPROBED_LINES.values(), start=2):
+        both += [absent_note(listed, number)] if number in absent else []
+        both.append(not_a_control(number, kind))
     result = never_run(tmp_path, "--role", "execute", "--never-read", listed)
     rules = added(result)
     for path in UNPROBED_LINES:
         assert set(never_rules(path)) <= set(rules), path
-    assert result.stderr.splitlines() == [MCP_NOTE, *want]
+    assert result.stderr.splitlines() == [MCP_NOTE, *both]
     before = write_json(tmp_path, {"allow": [], "deny": []})
     out = write_json(tmp_path, json.loads(result.stdout), "out.json")
     checked = never_run(
         tmp_path, "--check", "--merge-from", before, "--never-read", listed, "--rules-file", out
     )
     assert checked.returncode == 0, checked.stdout
-    assert checked.stdout.splitlines() == [*want, "ok"]
-    assert checked.stderr.splitlines() == want
+    assert checked.stdout.splitlines() == [*both, "ok"]
+    assert checked.stderr.splitlines() == both
 
 
 def test_never_read_renders_both_head_and_tail_spellings(tmp_path: Path) -> None:
@@ -1650,3 +1742,52 @@ def test_ops_probe_sends_each_spelling_inside_the_throwaway_repo() -> None:
         assert matched(command.removeprefix("cd $R && "), emitted("lead")), command
     for needle in ("2.2a not holding", "2.3a not holding for <spelling>", "Do **not** roll back"):
         assert needle in text, needle
+
+
+# --- OPR.99.0.25.3 (v0612 slice 03): the never-read parser follows the carried note ------------
+
+
+def test_never_read_strips_an_inline_comment_only_after_whitespace(tmp_path: Path) -> None:
+    """`<path> # note` renders the path alone; a `#` inside a path stays part of it."""
+    listed = never_file(tmp_path, "/tmp/x/a.txt # note\n/tmp/x/a#b\n/tmp/x/c\t#tab\n")
+    result = never_run(tmp_path, "--role", "execute", "--never-read", listed)
+    want = sorted(
+        [*never_rules("/tmp/x/a.txt"), *never_rules("/tmp/x/a#b"), *never_rules("/tmp/x/c")]
+    )
+    assert added(result) == want
+
+
+def test_never_read_refuses_unbalanced_parentheses_naming_only_the_line(tmp_path: Path) -> None:
+    """Line 3 `/tmp/x/(a` exits 2 naming the number, never the text, and prints no rules."""
+    listed = never_file(tmp_path, "# c\n/tmp/x/ok\n/tmp/x/(a\n")
+    result = never_run(tmp_path, "--role", "execute", "--never-read", listed)
+    assert (result.returncode, result.stdout) == (2, "")
+    assert (
+        result.stderr == f"seat-rules.py: never-read file {listed} line 3: unbalanced parentheses\n"
+    )
+    assert "/tmp/x/(a" not in result.stderr
+
+
+def test_never_read_accepts_balanced_parentheses_classes_and_spaces(tmp_path: Path) -> None:
+    """Globs with a character class, a space and balanced parentheses are left alone."""
+    lines = ["/tmp/x/[ab].txt", "/tmp/x/a b.txt", "/tmp/x/(a)"]
+    listed = never_file(tmp_path, "\n".join(lines) + "\n")
+    result = never_run(tmp_path, "--role", "execute", "--never-read", listed)
+    assert added(result) == sorted(r for line in lines for r in never_rules(line))
+
+
+def test_never_read_reports_an_absent_named_path_and_still_uses_it(tmp_path: Path) -> None:
+    """A glob-free line naming nothing is a note with its number only; the rules still render."""
+    here = tmp_path / "present.txt"
+    here.write_text("x", encoding="utf-8")
+    absent = f"{tmp_path}/absent"
+    listed = never_file(tmp_path, f"{here}\n{absent}\n{tmp_path}/gl*b\n")
+    result = never_run(tmp_path, "--role", "execute", "--never-read", listed)
+    assert added(result) == sorted(
+        r for line in (str(here), absent, f"{tmp_path}/gl*b") for r in never_rules(line)
+    )
+    want = f"never-read file {listed} line 2: names no existing path"
+    assert want in result.stderr.splitlines()
+    assert absent not in result.stderr
+    assert "line 1: names no existing path" not in result.stderr
+    assert "line 3: names no existing path" not in result.stderr

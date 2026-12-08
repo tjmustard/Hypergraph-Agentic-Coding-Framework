@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""hyper_readme.py: check a project's README standard against its CHANGELOG and roadmap file.
+r"""hyper_readme.py: check a project's README standard against its CHANGELOG and roadmap file.
 
 CLI:
     check [--release vX.Y.Z] [--json] [--root <dir>]
@@ -19,7 +19,8 @@ The formats:
   ` (no user-facing change)`; indented free text is allowed), then `## Planned` lines
   `- vX.Y.Z: <title>`. Indented lines under a Built entry carry the citations that entry had under
   Planned (citations move with the item; the README template and the doc seat's release refresh
-  state the rule).
+  state the rule). `check --release X` reports each DOI that X's Planned item carried in the roadmap
+  file at the highest `v*` tag and that no indented line under X's Built entry names.
 - The README: a pitch block between `<!-- hacf:pitch -->` and `<!-- /hacf:pitch -->` with bullets
   `- <clause> (<entry>);`, the last ending `.`; a `## … Features` heading without a version, with
   `### <title> (<entry>)` subsections; a `## … Roadmap` heading with `### Built` and
@@ -31,8 +32,10 @@ both Built lists may be left out of the pitch and Features lists.
 
 References: README.md and docs/**/*.md (not the roadmap file) are scanned for citations. A DOI
 (`10.NNNN/…`, bare or inside a URL) counts wherever it stands, code and comments included; a
-numbered reference `[n]` counts outside code fences and code spans (a span is read within one
-line). If anything is cited, the README needs a `## … References` heading, and every DOI cited
+numbered reference `[n]` counts outside code fences, code spans and `$…$` and `$$…$$` math
+(pandoc's rule: an opening `$` is followed by a non-space, a closing `$` is preceded by a
+non-space and not followed by a digit; `\$` is literal) (a span is read within one line). If
+anything is cited, the README needs a `## … References` heading, and every DOI cited
 must appear in that section (outside code fences and comments). A DOI ends before whitespace or
 any of `) ] > < , ; ? " '` and a backtick, or at an `&gt;` or `&lt;` entity; in a
 `zenodo.org/badge/DOI/<doi>.svg` URL it ends before the trailing `.svg`. DOIs compare lower-cased,
@@ -507,8 +510,56 @@ def _release(
 # --- references -------------------------------------------------------------------------------
 
 
+def _blank_math(lines: list[str]) -> list[str]:
+    r"""Blank `$...$` and `$$...$$` math in code-blanked lines, one output line per input line.
+
+    `$$` opens display math and the next `$$` closes it, on a later line too; an unclosed one
+    runs to the end. An inline `$` opens only before a non-space and closes at the next `$` that
+    follows a non-space and no digit (pandoc's rule, so `$5 and $10` is no math). `\$` is literal.
+    """
+    out: list[str] = []
+    display = False
+    for line in lines:
+        chars = list(line)
+        i = 0
+        while i < len(line):
+            if display:
+                end = line.find("$$", i)
+                stop = len(line) if end < 0 else end + 2
+                chars[i:stop] = " " * (stop - i)
+                display = end < 0
+                i = stop
+            elif line[i] == "\\":
+                i += 2
+            elif line.startswith("$$", i):
+                display = True
+                chars[i : i + 2] = "  "
+                i += 2
+            elif line[i] == "$" and line[i + 1 : i + 2].strip():
+                end = next(
+                    (
+                        j
+                        for j in range(i + 2, len(line))
+                        if line[j] == "$"
+                        and line[j - 1].strip()
+                        and line[j - 1] != "\\"
+                        and not line[j + 1 : j + 2].isdigit()
+                    ),
+                    -1,
+                )
+                if end < 0:
+                    i += 1
+                else:
+                    chars[i : end + 1] = " " * (end + 1 - i)
+                    i = end + 1
+            else:
+                i += 1
+        out.append("".join(chars))
+    return out
+
+
 def _prose_lines(text: str) -> list[str]:
-    """Blank out fenced code and code spans, keeping comments and line numbers."""
+    """Blank out fenced code, code spans and math, keeping comments and line numbers."""
     lines: list[str] = []
     fence, prefix = "", ""
     for line in text.splitlines():
@@ -528,7 +579,7 @@ def _prose_lines(text: str) -> list[str]:
             lines.append("")
         else:
             lines.append(CODE_SPAN_RE.sub(" ", line))
-    return lines
+    return _blank_math(lines)
 
 
 def _dois(line: str) -> list[str]:
@@ -600,15 +651,20 @@ def _references(report: Report, files: list[tuple[str, str]], readme: list[str])
 # --- the version source -----------------------------------------------------------------------
 
 
-def _highest_tag(root: Path) -> str | None:
-    """Return the highest `vX.Y.Z` tag of the repository at `root`, reachable from HEAD or not."""
+def _git_env() -> dict[str, str]:
+    """Return the environment without the variables that point git at another repository."""
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_DIR")}
     env.pop("GIT_WORK_TREE", None)
     env.pop("GIT_COMMON_DIR", None)
+    return env
+
+
+def _highest_tag(root: Path) -> str | None:
+    """Return the highest `vX.Y.Z` tag of the repository at `root`, reachable from HEAD or not."""
     try:
         result = subprocess.run(
             ["git", "-C", str(root), "for-each-ref", "--format=%(refname:short)", "refs/tags/v*"],
-            env=env,
+            env=_git_env(),
             capture_output=True,
             text=True,
             errors="replace",
@@ -677,6 +733,94 @@ def version_source(root: Path) -> dict:
             version = "v" + version
         return {"version": version, "where": where}
     return {"version": None, "where": None}
+
+
+# --- citations that move from Planned to Built ------------------------------------------------
+
+
+def _indented(lines: list[str], number: int) -> list[str]:
+    """Return the indented and blank lines that follow the list entry on line `number`."""
+    found = []
+    for line in lines[number:]:
+        if line.strip() and not line[0].isspace():
+            break
+        found.append(line)
+    return found
+
+
+def _planned_dois(root: Path, rel: str, version: Version) -> tuple[list[str], str | None]:
+    """Return the DOIs `version` carried under Planned in `rel` at the highest `v*` tag.
+
+    Args:
+        root: The project directory.
+        rel: The roadmap file's path relative to `root`.
+        version: The version whose Planned entry is read.
+
+    Returns:
+        The DOIs in the indented lines under that entry, and None; or no DOI and a note saying
+        why there is no history to read.
+    """
+    tag = _highest_tag(root)
+    if tag is None:
+        return [], "no v* tag"
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "show", f"refs/tags/{tag}:./{rel}"],
+            # C messages to tell a missing file apart; a partial clone must not fetch.
+            env={**_git_env(), "LC_ALL": "C", "GIT_NO_LAZY_FETCH": "1"},
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return [], f"git could not read {rel} at {tag}"
+    if result.returncode != 0:
+        absent = "does not exist" in result.stderr or "exists on disk, but not in" in result.stderr
+        if absent:
+            return [], f"{rel} did not exist at {tag}"
+        return [], f"git could not read {rel} at {tag}"
+    lines = visible_lines(result.stdout.removeprefix("\ufeff"))[0]
+    for start, level, title in _headings(lines):
+        if (level, title) != (2, "Planned"):
+            continue
+        for number, line in _body(lines, start, level):
+            match = PLANNED_RE.fullmatch(line)
+            if match and _version(match.group(1)) == version:
+                under = _indented(lines, number)
+                return [doi for item in under for doi in _dois(item)], None
+    return [], f"{_name(version)} was not under Planned at {tag}"
+
+
+def _moved_citations(
+    report: Report, root: Path, release: Version, built: Section, text: str
+) -> None:
+    """Report each Planned DOI of `release` that is not under its Built entry.
+
+    A missing Built entry is left to the release and coverage rules.
+    """
+    entry = next((e for e in built.entries if e == Entry(release, release, 0)), None)
+    if entry is None:
+        return
+    dois, note = _planned_dois(root, built.rel, release)
+    if note is not None:
+        report.warnings.append(f"DOI move to Built not checked: {note}")
+        return
+    under = _indented(visible_lines(text)[0], entry.line)
+    kept = {doi for line in under for doi in _dois(line)}
+    missing = [doi for doi in dict.fromkeys(dois) if doi not in kept]
+    if not missing:
+        return
+    tag = _highest_tag(root)
+    for doi in missing:
+        report.add(
+            built.rel,
+            entry.line,
+            f"DOI {doi} was cited under Planned {entry.text} at {tag} and is not under its Built "
+            'entry: move it, keep it marked "considered at planning; no data taken from it", or '
+            "note its removal there",
+        )
 
 
 # --- the check --------------------------------------------------------------------------------
@@ -759,6 +903,8 @@ def check(root: Path, release: Version | None = None) -> Report:
             _compare(report, name, sections[key], "README Built", built, optional)
     if release is not None:
         _release(report, release, sections, released)
+        if text is not None:
+            _moved_citations(report, root, release, sections["roadmap"], text)
     _references(report, scanned, lines)
     if report.problems:
         return report.finish("fail", EXIT_FAIL)

@@ -38,6 +38,7 @@ The README pitch block, Features section and roadmap file also need these. None 
 - `{{SHORT_TITLE}}`: A short title for the v0.1.0 Features subsection.
 - `{{FEATURE_NAME}}`: The name of the main v0.1.0 feature.
 - `{{FEATURE_DESCRIPTION}}`: What that feature does (no final period).
+- `{{CITATION, carried from Planned, if it had one}}`: Whether v0.1.0 builds on a published paper or dataset. If yes, its citation in the README's format (authors, *journal*, **year**, volume, pages, DOI link), written as the indented line under the v0.1.0 Built entry. If no, **remove that line**, so the Built example has no citation line.
 
 Do not ask for `{{REPO_SLUG}}`: it is `{{GITHUB_USERNAME}}/{{REPO_NAME}}`.
 
@@ -87,6 +88,8 @@ This installs the required dev tooling and generates `uv.lock`.
 For each of the 7 documentation files (not `pyproject.toml`, handled above for Python, and not `ROADMAP.md`, handled in Step 3b):
 1. Replace all placeholder variables (e.g., `{{PROJECT_NAME}}`) with the user's provided answers.
 2. Use the Write File tool to save the modified content directly to the project's root directory (e.g., `/README.md`, `/SECURITY.md`).
+
+In `README.md`, never leave the citation line under the v0.1.0 Built entry as a raw placeholder: write the citation there, or remove the line when there is none.
 
 In `CHANGELOG.md`, leave `## [0.1.0] - YYYY-MM-DD` exactly as it is. The date is written when v0.1.0 is released; a date added now counts as a release.
 

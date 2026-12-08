@@ -223,6 +223,39 @@ def test_numbered_reference_outside_code_counts(tmp_path: Path, text: str) -> No
     assert "section missing" in texts(report(tmp_path, root))[0]
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Value $x[0]$ here.",
+        "$$\nA[1] + B[2]\n$$",
+        "Inline $$a[3]$$ display.",
+        "Code `$x[6]$` and\n\n```\n$x[7]$\n```",
+        "Opens $$\nnever closed\n\n[8] later",
+        "Display $$a\n```\n$$\n```\nb[9] $$ done.",
+    ],
+)
+def test_numbered_reference_inside_math_does_not_count(tmp_path: Path, body: str) -> None:
+    """`[n]` inside `$...$` or `$$...$$` math is an index, not a citation (D2a)."""
+    passes(tmp_path, {"README.md": cited(body)})
+
+
+@pytest.mark.parametrize(
+    ("text", "number"),
+    [
+        ("See [4].", "[4]"),
+        ("costs $5 [3] and $10", "[3]"),
+        ("\\$x[5]\\$", "[5]"),
+        ("Price $ x[10]$ and [11].", "[10]"),
+        ("Cost $a[12]$5 here", "[12]"),
+    ],
+)
+def test_numbered_reference_outside_math_counts(tmp_path: Path, text: str, number: str) -> None:
+    """Currency, escaped dollars and non-math `$` leave a `[n]` a citation (F27)."""
+    root = project(tmp_path / "p", {"docs/x.md": text + "\n"})
+    data = report(tmp_path, root)
+    assert texts(data) == ["references: section missing; cited in docs/x.md:1"], (number, data)
+
+
 def test_numbered_reference_with_a_references_section_passes(tmp_path: Path) -> None:
     """With the section present a numbered reference needs nothing more."""
     passes(tmp_path, {"README.md": cited("Earlier work [1].", listed="[1] A paper.")})

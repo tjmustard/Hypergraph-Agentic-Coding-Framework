@@ -6,8 +6,9 @@ usage: seat-rules.py [--roles <file>] (--role <role> | --all) [--json]
                      [--assume-no-recorded-rules] [--never-read [<file>]] [--json]
        seat-rules.py [--roles <file>] --role <role> --never-read [<file>] [--json]
        seat-rules.py [--roles <file>] --check
-       seat-rules.py --check --merge-from <before> --rules-file <out> [--drop <rule>]...
-                     [--assume-no-recorded-rules] [--never-read [<file>]]
+       seat-rules.py [--roles <file>] --check --merge-from <before> --rules-file <out>
+                     [--role <role>] [--drop <rule>]... [--assume-no-recorded-rules]
+                     [--never-read [<file>]]
 
   --role <r> --json  prints {"allow": [], "deny": [<tools_deny>, then <bash_deny>]}
   --all --json       prints {<role>: <rules>} for every role
@@ -37,11 +38,15 @@ the same three lists and replaces all of them, so the merge output carries the r
                      deny, a universal git ban or one the role renders cannot be dropped (exit 2):
                      change the role definition instead. With --role, a --drop that removes nothing
                      exits 2.
-  --check --merge-from <before> --rules-file <out>
+  --check --merge-from <before> --rules-file <out> [--role <role>]
                      exits 1, listing each problem, unless <out> has no allow and holds every deny
                      of <before> except those named by --drop (give them again) and every
                      recorded ask (`missing ask <rule>`); else prints `ok`.
-                     It does not read the role table.
+                     A --drop of a floor deny, a universal git ban or a role's rendered deny
+                     exits 2: with --role that role's denies, as the merge refuses; without it
+                     every role's. --role takes --check only together with --merge-from, and an
+                     unknown role exits 2. With neither --role nor --drop the role table is not
+                     read.
   --assume-no-recorded-rules
                      for a seat that has never had rules: reads the absent claudeDeny of a planned
                      claude-code status record as empty, and says so. Anything else exits 2.
@@ -52,9 +57,11 @@ the same three lists and replaces all of them, so the merge output carries the r
                      --merge-from: also fails on a rendered rule missing from <out>. A --drop of a
                      rendered never-read rule exits 2: remove its line from the file instead.
 
-The never-read file holds one absolute path or glob per line; blank lines and `#` comments are
-ignored, `~/` is $HOME's, and a relative line exits 2 naming its number. An absent file renders
-nothing and says so on stderr; one that is there but cannot be read exits 2. Each line <p> renders
+The never-read file holds one absolute path or glob per line; blank lines are ignored, `#` starts
+a comment at the start of a line or after whitespace, `~/` is $HOME's, and a relative line or one
+with unbalanced parentheses exits 2 naming its number. A glob-free line that names no existing
+path is noted on stderr and still used. An absent file renders nothing and says so on stderr; one
+that is there but cannot be read exits 2. Each line <p> renders
 Read(/<p>) and Edit(/<p>), the `//<absolute>` form, never Write(...) (it never matches; an Edit
 deny covers writes), and the Bash denies cat, head, tail, less, grep and sed of <p>.
 Measured 2026-11-29 on Claude Code 2.1.332, in default and bypassPermissions mode: Read(//<abs>)
@@ -182,6 +189,7 @@ NEVER_BASH = (
 )
 # Rule syntax the 2026-11-29 probe never tried: a line holding any of it is not called a control.
 UNPROBED_SYNTAX = re.compile(r"[?\[\]{}()\\]|\*\*")
+INLINE_COMMENT = re.compile(r"\s#.*$")
 NOT_A_CONTROL = "never-read line {} ({}): not a control, the probe did not deny it"
 NEVER_HELP = (
     "add the Read and Edit denies of a never-read file (default: "
@@ -434,6 +442,7 @@ def never_read_rules(path: Path) -> tuple[dict[str, int], list[str]]:
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
+        line = INLINE_COMMENT.sub("", line)  # a `#` after whitespace starts a comment
         if line.startswith("~/"):
             home = os.environ.get("HOME", "")
             if not os.path.isabs(home):
@@ -442,6 +451,10 @@ def never_read_rules(path: Path) -> tuple[dict[str, int], list[str]]:
         elif not line.startswith("/"):
             raise Refusal(f"{what} line {number}: not an absolute path")
         line = "/" + line.lstrip("/")  # one leading slash, so the rule form is exactly //<abs>
+        if line.count("(") != line.count(")"):
+            raise Refusal(f"{what} line {number}: unbalanced parentheses")
+        if not set(line) & set("*?[") and not os.path.lexists(line):
+            notes.append(f"{what} line {number}: names no existing path")
         kind = unprobed_kind(line)
         if kind:
             notes.append(NOT_A_CONTROL.format(number, kind))
@@ -469,6 +482,12 @@ def refuse_protected_drops(drops: list[str], protected: list[str]) -> None:
                 f"{rule} is a floor/role deny and cannot be dropped; "
                 "change the role definition instead"
             )
+
+
+def require_role(role: str, roles: dict) -> None:
+    """Raise Refusal when roles.yml has no such role."""
+    if role not in roles:
+        raise Refusal(f"unknown role {role!r}; roles.yml has {', '.join(roles)}")
 
 
 def merge_rules(
@@ -614,8 +633,8 @@ def main(argv: list[str] | None = None) -> int:
     """Parse the arguments, run one mode and return its exit code."""
     parser = argparse.ArgumentParser(prog="seat-rules.py", description=__doc__.splitlines()[0])
     parser.add_argument("--roles", type=Path, default=DEFAULT_ROLES, help="the roles.yml to read")
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--role", help="print one role's --rules JSON")
+    parser.add_argument("--role", help="print one role's --rules JSON, or check against it")
+    mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--all", action="store_true", help="print every role's --rules JSON")
     mode.add_argument("--check", action="store_true", help="the allowlist and key-free checks")
     parser.add_argument("--json", action="store_true", help="JSON output (the only format)")
@@ -627,6 +646,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--never-read", nargs="?", const="", metavar="FILE", help=NEVER_HELP)
     args = parser.parse_args(argv)
+    if args.role is None:
+        if not (args.all or args.check):
+            parser.error("one of the arguments --role --all --check is required")
+    elif args.all:
+        parser.error("--role is not allowed with --all")
+    elif args.check and args.merge_from is None:
+        parser.error("--role goes with --check only together with --merge-from")
     # A flag that would be ignored is refused, so no one believes it took effect.
     if args.merge_from is None:
         if args.drop or args.rules_file or args.assume_no_recorded_rules:
@@ -645,8 +671,15 @@ def main(argv: list[str] | None = None) -> int:
             never, never_notes = never_read_rules(listed)
             refuse_never_read_drops(args.drop, never)
         if args.check and args.merge_from is not None:
-            # the denies of every role
-            refuse_protected_drops(args.drop, [REQUIRED_DENY, *UNIVERSAL_BASH_DENY])
+            protected = [REQUIRED_DENY, *UNIVERSAL_BASH_DENY]
+            if args.role is not None or args.drop:
+                roles = load_roles(args.roles)
+                if args.role is not None:
+                    require_role(args.role, roles)
+                applied = applied_rules(args.roles, roles)
+                for name in roles if args.role is None else [args.role]:
+                    protected += applied[name]["deny"]
+            refuse_protected_drops(args.drop, protected)
             before = before_rules(args.merge_from, args.assume_no_recorded_rules)
             problems = check_merge(before.deny, args.rules_file, args.drop, never, before.ask)
             for note in [*([ASSUMED] if before.assumed else []), *never_notes]:
@@ -670,8 +703,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.all:
             print(json.dumps(applied_rules(args.roles, roles), indent=2))
             return 0
-        if args.role not in roles:
-            raise Refusal(f"unknown role {args.role!r}; roles.yml has {', '.join(roles)}")
+        require_role(args.role, roles)
         rules = applied_rules(args.roles, roles)[args.role]
         report = []
         if args.merge_from is not None:

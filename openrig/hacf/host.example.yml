@@ -26,6 +26,17 @@ ignore_rigs: []
 #   lore_review: [my-project-hacf]
 lore_review: []
 
+# The one-project remote review page (`hyper_lore.py review-page --remote`) is made only for a rig
+# listed here, and each must be in projects. Only these rigs' lore may be put on a page the advisor
+# publishes; never list an OIN rig. Nothing is listed unless you list it:
+#   lore_review_remote: [my-project-hacf]
+lore_review_remote: []
+
+# Optional: your note of the lore session's name, which the lead's lore rows point to. Nothing in
+# HACF reads it:
+# lore_desk:
+#   session: <name>
+
 # Memory in MB to keep free on top of a heavy job's declared need.
 reserve_mb: 2048
 

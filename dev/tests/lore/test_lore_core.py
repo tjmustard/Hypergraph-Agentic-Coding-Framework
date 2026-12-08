@@ -340,8 +340,14 @@ def _canon_node(repo: GitRepo, node_id: str, status: str, text: str) -> dict:
     }
 
 
-def test_transitions_matrix(lore_repo: GitRepo, capsys, clock) -> None:
-    """Every (status, verb) pair: the allowed transitions succeed, the rest exit 4 untouched."""
+def test_transitions_matrix(
+    lore_repo: GitRepo, capsys, clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every (status, verb) pair: the allowed transitions succeed, the rest exit 4 untouched.
+
+    Run with consolidation off; the reopen of a SUPERSEDED node is test_lore_consolidate's.
+    """
+    monkeypatch.setattr(hyper_lore, "LORE_CONSOLIDATE", False)
     data = load(lore_repo)
     by_id = {n["id"]: n for n in data["nodes"]}
     by_id["CANON-0001"]["stale"] = True

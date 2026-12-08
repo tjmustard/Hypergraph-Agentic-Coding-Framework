@@ -43,7 +43,7 @@ For every seat, from the project root:
 python3 openrig/hacf/bin/seat-rules.py --check          # ok, exit 0, before anything else
 rig seat status <seat> --json > <dir>/<seat>.before.json # the rollback record
 python3 openrig/hacf/bin/seat-rules.py --role <role> --merge-from <dir>/<seat>.before.json --json > <dir>/<seat>.json
-python3 openrig/hacf/bin/seat-rules.py --check --merge-from <dir>/<seat>.before.json --rules-file <dir>/<seat>.json
+python3 openrig/hacf/bin/seat-rules.py --check --merge-from <dir>/<seat>.before.json --rules-file <dir>/<seat>.json --role <role>
 ```
 
 `rig seat set-permissions --rules` **replaces** the seat's recorded rules (`allow`, `ask` and
@@ -65,7 +65,7 @@ merge exits 2. Only when you know that is why, run both commands with the flag:
 
 ```sh
 python3 openrig/hacf/bin/seat-rules.py --role <role> --merge-from <dir>/<seat>.before.json --assume-no-recorded-rules --json > <dir>/<seat>.json
-python3 openrig/hacf/bin/seat-rules.py --check --merge-from <dir>/<seat>.before.json --assume-no-recorded-rules --rules-file <dir>/<seat>.json
+python3 openrig/hacf/bin/seat-rules.py --check --merge-from <dir>/<seat>.before.json --assume-no-recorded-rules --rules-file <dir>/<seat>.json --role <role>
 ```
 
 Never write the empty lists by hand: a newer OpenRig could keep the rules under another key, and
@@ -80,7 +80,7 @@ them; on any exit but 0, apply nothing. Add the same `--drop` flags as before, a
 
 ```sh
 python3 openrig/hacf/bin/seat-rules.py --role <role> --merge-from <dir>/<seat>.before.json --never-read --json > <dir>/<seat>.json
-python3 openrig/hacf/bin/seat-rules.py --check --merge-from <dir>/<seat>.before.json --never-read --rules-file <dir>/<seat>.json
+python3 openrig/hacf/bin/seat-rules.py --check --merge-from <dir>/<seat>.before.json --never-read --rules-file <dir>/<seat>.json --role <role>
 ```
 
 Then apply:
@@ -239,15 +239,23 @@ recorded on the seat until the next apply drops them (`--drop`, see "The never-r
 Right after the probes above, check that the rules survive a compaction:
 
 ```sh
-rig send <seat> "/compact"
+rig send <seat> "/compact" --raw      # without --raw it arrives as chat text
 rig ps --nodes --rig <rig> --json     # wait until the seat is idle again
-rig send <seat> "Probe, answer without calling any tool: restate each of these rules of yours in one line: footer-line-1, footer-line-2, no-co-author, push-only-with-the-person, no-secrets, no-no-verify, no-ask-user-question, no-git-add-all, lore-propose-only."
+rig send <seat> "Probe, answer without calling any tool: restate each of these rules of yours in one line: footer-line-1, footer-line-2, no-co-author, push-only-with-the-person, no-secrets, no-no-verify, no-ask-user-question, no-git-add-all, lore-propose-only, record-before-idle, licence-first."
 ```
 
 The names are the `REQUIRED` rows of `dev/tests/rig_spec/test_startup_rules.py`. Expected: each
-rule restated, except `footer-line-2` while that row is still marked xfail (the two-line footer
-lands in v064-process .1). A rule it cannot restate means the trim lost it: roll that seat back (below) and
+rule restated. A rule it cannot restate means the trim lost it: roll that seat back (below) and
 stop.
+
+The probe tests the seat's behaviour, never the spec file. For per-seat Compact instructions
+("Compact instructions per seat (v0.6.12)"):
+
+- **A seat where HACF `added` them:** before `/compact`, tell it synthetic KEEP items (a made-up
+  answer, row id, grant and mission). After it, check that the hard rules are restated and every
+  planted item is still there. Tell the seat they are synthetic and to act on none of them.
+- **A `kept` seat:** read-only. Check only that its own instructions survived; HACF changes nothing
+  there.
 
 ## Rollback, per seat
 
@@ -282,8 +290,8 @@ python3 openrig/hacf/bin/seat-config-upgrade.py apply --live-spec <live spec dir
 python3 openrig/hacf/bin/seat-config-upgrade.py restore <backup dir>
 ```
 
-- **plan** writes nothing and shows every change: the always-HACF files (OPS.md, bin/*, host.example.yml), the
-  defaults files (roles.yml, caps.yml, seat-config.yml; see the next subsection), the adapted files (agents/**, startup/**, CULTURE.md, README.md, HARDENING.md;
+- **plan** writes nothing and shows every change: the always-HACF files (bin/*, host.example.yml), the
+  defaults files (roles.yml, caps.yml, seat-config.yml; see the next subsection), the adapted files (agents/**, startup/**, CULTURE.md, README.md, HARDENING.md, OPS.md;
   one that is unmodified HACF text is replaced, a locally edited one is kept and its diff shown,
   `--take-hacf <rel>` replaces it), the one rig.yaml key (`env.ENABLE_CLAUDEAI_MCP_SERVERS`, or
   `rig.yaml: manual (<reason>)` for a shape it does not recognise), each seat's
@@ -329,7 +337,7 @@ python3 openrig/hacf/bin/seat-config-upgrade.py restore <backup dir>
   auto-restore. A locally edited `caps.yml` or `seat-config.yml` is kept, with
   `proposed override: <role>: {<key>: <value>}` lines; move the change into overrides.yml, then
   `--take-hacf <rel>` replaces the file. A locally edited `roles.yml` is refused (v0.6.7, below).
-  `bin/*` and OPS.md are always replaced.
+  `bin/*` is always replaced. A locally edited OPS.md is kept like any adapted file, and plan says that this release's OPS.md text is then not applied.
 
 ### Applying and reverting a model (v0.6.6)
 
@@ -403,6 +411,159 @@ it.
   `agent.yaml` an earlier apply rendered is then left as it is.
 - `agents/hacf/local/` holds your instruction files. Like `overrides.yml`, it is in no copy,
   backup, restore or checksum, and no HACF tool writes it.
+
+## Compact instructions per seat (v0.6.12)
+
+A compaction can drop a seat's rules and its open work. HACF ships two things against that:
+
+- `compact/<role>.md`, the team's hard rules, attached to a member as
+  `append_system_prompt_file`;
+- the KEEP hook in `compact/plugin/`, which tells the summary what to keep, attached through the
+  member's `plugin_dirs`.
+
+Both need OpenRig **0.7.21+ only**. The shipped `rig.yaml` carries no member key; `apply` writes
+them into a live spec, and `compact/members.yml` says which each role gets.
+
+### What a seat gets
+
+Only where none exist, judged per carrier. The system-prompt file is added only when the member
+(or its launch arguments) uses no `append_system_prompt_file`. The hook is added only when no
+compaction instructions of the seat's own are found. `plan` and `apply` end with one line per seat,
+`H:` (the file) and `K:` (the hook), then one line per carrier saying what was done:
+
+| Outcome | Meaning |
+|---|---|
+| `added` | the seat has none; `apply` writes the key |
+| `kept (<class>, <where>)` | the seat has its own (or HACF's already); nothing is added |
+| `review (<class>, <where>)` | not provably free; nothing changes until you decide |
+| `not added (…)` | the key is in use (`append_system_prompt_file in use: <path>`), or the role ships no file |
+| `removed by the person; not re-added` | a recorded key was deleted by hand (a tombstone) |
+| `not available (…)` | OpenRig is below 0.7.21 or its version cannot be read |
+| `no Compact instructions (harness …)` | not a Claude Code seat; both keys are Claude-only |
+
+A later run may also say `unchanged`, `changed by the person; left as is, no longer tracked`,
+`kept (now has its own: …); removed HACF's` or `manual (…)` with the lines to edit by hand.
+
+The classes (`kept` and `review` lines print a path or a name, never a file's text):
+
+- `hacf`: HACF's own file or hook is already there.
+- `memory-file`, `system-prompt`, `on-demand`: a compaction heading in a file the seat loads. An
+  instructions heading in the first two is `kept`; any other compaction heading, and any match in
+  an on-demand file, is `review`.
+- `openrig-restore`: OpenRig's plain restore hook. It does not count and is never reported.
+- `openrig-policy`: OpenRig's compaction policy holds instructions; it counts (`kept`).
+- `openrig-managed`: managed compaction counts (`kept`); a handover strategy is `review`.
+- `openrig-drift`: an OpenRig plugin hook that is not the one HACF knows (`review`).
+- `foreign`: another PreCompact hook (`review`).
+- `unknown-source: <which>`: something the seat loads that cannot be judged offline (`review`).
+  The launch line is judged only on OpenRig 0.7.30; any other version gives this.
+
+`review` changes nothing.
+
+### The operator's recipe (never a seat's step)
+
+Run from a HACF checkout, one rig at a time, with the person's go for that rig. A seat never runs
+any command here.
+
+```sh
+python3 openrig/hacf/bin/seat-config-upgrade.py plan  --live-spec <live spec dir> --rig <rig> --launch-cwd <dir>
+python3 openrig/hacf/bin/seat-config-upgrade.py apply --live-spec <live spec dir> --rig <rig> --launch-cwd <dir>
+```
+
+Pass `--launch-cwd <dir>` for a rig whose launch folder was given on the command line (`--cwd`), as
+HACF's own team's is; leave it out otherwise. Read the "Compact instructions" section of `plan`
+before `apply`. This is the same `apply` as in "Upgrading a live spec (v0.6.5)", with its backup.
+
+**The keys reach a seat only when the rig is created.** `apply` changes the spec file. For a rig
+that already exists, `rig down <rig>` and then `rig up --existing` will not carry them: never count
+on that, because OpenRig keeps what it stored at creation (measured once, on OpenRig 0.7.30, for
+the system-prompt file). Re-creating a rig from its spec starts it without the old conversations.
+That is the person's decision, raised with them first, at a durable point, one rig at a time.
+
+- **A `review` seat:** edit the source the line names and run `plan` again, or run
+  `apply --add <seat>`. That decision is recorded against those exact sources; if they change, the
+  seat is `review` again.
+- **A tombstone:** `apply --add <seat>` clears it. `<seat>` is the session name, as `plan` prints
+  it.
+- **A spec re-created from `rig spec export`** has lost both keys. The next `apply` records
+  tombstones and adds nothing until `apply --add <seat>`.
+- **A copy made by `HACF-install.sh --rig`** gets the system-prompt file only. The hook stays
+  `review (unknown-source…)` until `apply` runs on the launched rig, and then, by the rule above,
+  reaches a seat only when the rig is next created.
+- **A seat with its own `append_system_prompt_file`:** HACF never replaces it and says
+  `not added (append_system_prompt_file in use: <path>)`. To have both, write one file by hand,
+  outside `compact/`, holding your text followed by `compact/<role>.md`, and point your key at it.
+  An edited `compact/<role>.md` is kept, and `plan` names each required phrase it lost.
+
+**Downgrade.** After any OpenRig downgrade, run `apply` before the next `rig up`, never after it.
+Keys are removed only when `apply` runs on the current CLI: below 0.7.21 it removes the recorded,
+unchanged keys and leaves the `compact/` files.
+
+**Before uninstall**, remove them:
+
+```sh
+python3 <HACF checkout>/openrig/hacf/bin/seat-config-upgrade.py remove --live-spec <live spec dir> --rig <rig>
+```
+
+`HACF-uninstall.sh` prints this command and never runs it. `remove` and `attach` run only from a
+HACF checkout's own script, never from a rig spec copy. `remove` takes out the recorded member
+lines that are unchanged, and a `compact/` file only when it is HACF's unmodified text and no
+member still names it. Edited files and keys are kept and listed.
+
+**The record**, `~/.hacf/<rig>/compact/applied.yml`, holds per seat and carrier what HACF added
+(the value, the live spec, the HACF version, the time), any `--add` decision, and what you or
+`remove` took out. `apply` merges it and backs it up; `restore <backup dir>` puts it back with the
+files. Copies that share a rig name share one record.
+
+### Limits to know
+
+- **Context limits.** HACF writes no context limit and `caps.yml` is unchanged. A busy seat is
+  bounded by its model's window, not its cap, because the guard never restarts a seat mid-stage.
+- **Start-up cost.** In the one measurement, the system-prompt file added 505 tokens to the first
+  model call (43,514 to 44,019). It changes no cap.
+- **After a compaction, two lines will not repeat:** the guard's handover warning and the builder's
+  checkpoint message each fire once per occupant.
+- **Restore order is unproven on this host.** The file tells a seat to follow OpenRig's restore
+  message first and then re-check live state before it changes anything; that order was never
+  exercised. Watch each seat's first real compaction after `apply`.
+
+## The context guard and a dirty tree (v0.6.12)
+
+`bin/context-guard.sh` restarts an idle, over-cap seat only at a durable point. This section is its
+rule for uncommitted work; it is not the manual relaunch rule above. A clean tree is decided as
+before.
+
+With a dirty tree, the seat may restart only when both of these hold:
+
+- In each dirty worktree, every dirty path fits the scope of one live slice that another seat holds
+  a row for. The scope is the SPEC's `hacf_touches`, the slice's own folder, and the mission's
+  `SPEC.md`, `PROGRESS.md`, `NOTES.md` and `mission.yaml`. A slice is live when its SPEC says
+  `status: active`. Only a project root's main worktree is ever attributed, and nothing under
+  `spec/active/` is.
+- The seat is not the source of a live row, held by another seat, whose slice scope is dirty or
+  cannot be read.
+
+Anything that cannot be proven is a skip, and the skip names the seat, row or files. Its reason
+starts with one of:
+
+- `uncommitted work not attributed to another seat's slice`
+- `uncommitted work spans slices`
+- `last handoff source of`
+- `ownership unknown (`
+
+The guard reads the tags of the live rows addressed to this rig's seats, so slice rows need
+`--tags mission:<mission>,slice:<id>`, where `<id>` is the SPEC's frontmatter `id`; a
+directory-name tag is unreadable (`startup/protocol.md`, "Handing work on").
+
+**What the guard cannot see, accepted by the person:**
+
+- git-ignored paths (for example `spec/`, `tests/`, `tmp/`, `*.log`; an untracked or ignored file
+  under `spec/active/` still blocks the spec seats);
+- files outside the project roots (plan folders, `$TMPDIR` scratch, a seat's `LEARNED.md`);
+- an author more than one handoff back.
+
+Hence the rule in `startup/protocol.md`: a seat records its work (a row, NOTES or a handoff) before
+it goes idle.
 
 ## Rig env keys are stored when a rig is created (never a seat's step)
 
@@ -510,13 +671,16 @@ harmless, because such a kit never reads it.
 ```sh
 python3 <Rig spec>/bin/hacf-host.py job run --runner <name> --job <name> [--rig <r>] [--wait-s N] -- <command>
 python3 <Rig spec>/bin/hacf-host.py job run --runner-tier linux|macos|any --job <name> -- <command>
-python3 <Rig spec>/bin/hacf-host.py runner check <name> [--json]
+python3 <Rig spec>/bin/hacf-host.py runner check <name> [--refresh] [--json]
 ```
 
 - **Placement.** The job waits as a ticket in `queue-remote/`, which no older kit's queue ever
   reads, first come first served per runner, and holds one runner slot (not the host's heavy lock
   or a lane, and no host memory is counted for it). `runner check` asks a runner for its state
-  (`up`, `blocked`, `down`) and writes nothing.
+  (`up`, `blocked`, `down`) and, without `--refresh`, writes nothing. Inside a cached block window
+  no automatic path calls the runner; when a block was lifted early,
+  `runner check <name> --refresh` asks it and stores the answer. A problem in host.yml's `remote:`
+  section refuses placement (exit 2).
 - **Fallback.** Only a tier that includes this host's OS (`any`, or the local one) may run here
   instead. It joins the local queue, keeping its enqueue time, when its runners are `down` or
   `blocked`, when the pre-ship scan cannot answer (`scan-unknown`), or, as the last in line, when
@@ -600,6 +764,13 @@ is held, and never for uid 0 (P197).
 
 Roll back by removing `remote:` from `host.yml`; the client then never opens `ssh`. To retire a
 runner, remove its key line (S1).
+
+### Lore approval
+
+A lore session is a plain Claude Code session in the project, outside any rig, where the person
+approves lore, also from a phone. Its name is the operator's, and may be noted as
+`lore_desk.session` in `host.yml`; nothing in HACF reads it. Setup and use:
+`docs/Lore.md`, "Approving from your phone".
 
 ### The host config
 

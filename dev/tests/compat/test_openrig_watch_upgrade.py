@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import signal
 import subprocess
 import time
@@ -429,6 +430,78 @@ def test_rule_1_an_own_baseline_help_difference_is_broke(b: Box) -> None:
                           help_diff={version: CHANGED, "0.7.16": {}})  # fmt: skip
     assert result == "broke" and f'help: expected [] got ["{version}"]' in text
     assert _expectation(b, version) is None
+
+
+def _final_verdict(b: Box, version: str = "9.0.0", **over: object) -> None:
+    """The watcher's own final record for `version`, on baselines 0.7.21 and 0.7.16."""
+    b.state.mkdir(exist_ok=True)
+    oc.watch_record(b.state, version, "accepted", str(b.evidence_for(version, **over)), True)
+
+
+def test_a_moved_person_baseline_refreshes_the_expectation(b: Box) -> None:
+    """The 0.7.29 shape: an accept moved the person baseline since the final verdict."""
+    _final_verdict(b, help_diff={"0.7.16": CHANGED})
+    run = {"person_baseline": "0.7.21", "help_diff": {"0.7.21": {}}}
+    result, text = _judge(b, **run)
+    assert result == "recorded-refreshed", text
+    assert text.startswith("expectation refreshed (baselines ")
+    assert '["0.7.21", "0.7.16"] -> ["0.7.21", "0.7.21"]); source=refreshed; ' in text
+    held = _expectation(b)
+    assert held["source"] == "refreshed" and held["baselines"] == ["0.7.21", "0.7.21"]
+    assert [p.name for p in (b.state / "selftest").iterdir()] == ["9.0.0.json"]
+    assert _judge(b, **run)[0] == "ok"
+    assert _judge(b, **run, watched_diff={"w": {}})[0] == "broke"
+
+
+@pytest.mark.parametrize("verdict, want", [("FAIL", "nobasis-fail"), ("SETUP-ERROR", "broke")])
+def test_a_moved_baseline_never_records_a_bad_result(verdict: str, want: str, b: Box) -> None:
+    """FAIL and SETUP-ERROR are never an expectation, refreshed or not."""
+    _final_verdict(b)
+    result, text = _judge(b, verdict=verdict, person_baseline="0.7.21", setup_error="npm: exit 2")
+    assert result == want, text
+    assert _expectation(b) is None
+
+
+def test_equal_baselines_and_a_difference_is_still_broke(b: Box) -> None:
+    """A true break against the watcher's own verdict is still caught, and nothing is recorded."""
+    _final_verdict(b)
+    result, text = _judge(b, watched_diff={"w": {}})
+    assert result == "broke" and 'watched: expected [] got ["w"]' in text
+    assert _expectation(b) is None
+
+
+def test_a_moved_newest_baseline_alone_is_still_compared(b: Box) -> None:
+    """P238: only the person baseline's move refreshes."""
+    _final_verdict(b)
+    result, text = _judge(b, baseline="0.7.23")
+    assert result == "broke" and "baselines: expected" in text
+    assert _expectation(b) is None
+
+
+def test_a_refreshed_expectation_is_one_row(b: Box) -> None:
+    """The watcher sends one row for the refresh and none for the match after it."""
+    _final_verdict(b)  # person baseline 0.7.16; the stub compat run reports 0.7.21
+    b.installed("9.0.0")
+    b.npm(next(iter(_contract_integrities())))
+    b.plan_compat({"verdict": "PASS", "rc": 0})
+    for _ in range(2):
+        assert b.day().returncode == 0
+    (row,) = b.rows()
+    assert _summary(row) == "OpenRig checker self-test: expectation recorded for 9.0.0"
+    assert "\nResult: recorded-refreshed\nexpectation refreshed (baselines " in row["body"]
+    print(row["body"])
+
+
+def test_the_0_7_26_history_line_is_not_a_break(b: Box) -> None:
+    """The history line `help: expected [] got [<older>]` is not a break.
+
+    A listed version on its own baseline, with a help difference only against the older person
+    baseline. Before the fix this read `broke`.
+    """
+    version = _listed_with_baseline(b, True)
+    result, text = _judge(b, version, baseline=version, person_baseline="0.7.16",
+                          help_diff={version: {}, "0.7.16": CHANGED})  # fmt: skip
+    assert result == "recorded-fixed", text
 
 
 def test_rearm_clears_only_the_latch(tmp_path: Path) -> None:
@@ -1234,7 +1307,9 @@ def test_an_unparsable_reread_keeps_the_first_value(b: Box) -> None:
     assert "installed: re-read unparsed" in (b.state / "run.log").read_text()
 
 
-@pytest.mark.parametrize("case", ["none", "ok", "missing", "home", "tilde", "unnamed"])
+@pytest.mark.parametrize(
+    "case", ["none", "ok", "missing", "home", "tilde", "unnamed", "unreadable"]
+)
 def test_the_collector_line(case: str, b: Box) -> None:
     """One line in the host-change notice; nothing else of the wrapper is printed."""
     wrapper = b.tmp / "wrapper.sh"
@@ -1247,6 +1322,7 @@ def test_the_collector_line(case: str, b: Box) -> None:
         "home": ("$HOME/x/context-collector.cjs", f"ok {in_home}"),
         "tilde": ("~/x/context-collector.cjs", "unparsed: ~/x/context-collector.cjs"),
         "unnamed": ("/opt/other.cjs", "the wrapper names no collector path"),
+        "unreadable": (str(literal), f"cannot read the wrapper at {wrapper}"),
     }[case]
     if case in ("ok", "home"):
         target = literal if case == "ok" else in_home
@@ -1254,6 +1330,10 @@ def test_the_collector_line(case: str, b: Box) -> None:
         target.write_text("", encoding="utf-8")
     if named is not None:
         wrapper.write_text(f'node "{named}"\nTOKEN={SECRET}\n', encoding="utf-8")
+    if case == "unreadable":
+        if os.geteuid() == 0:
+            pytest.skip("root reads any file: the unreadable wrapper cannot be built")
+        wrapper.chmod(0o000)
     env = {"HACF_WATCH_STATUSLINE_WRAPPER": str(wrapper)}
     b.mem(100)
     b.installed(INSTALLED)

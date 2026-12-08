@@ -13,6 +13,7 @@ captures in recorded-raw/ never ship.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -43,13 +44,13 @@ def project(tmp_path: Path) -> Path:
     return root
 
 
-def run_hook(project: Path, command, mode="default", cwd=None, raw=None, env=None):
-    """Run the hook on one input and return the finished process."""
+def run_hook(project: Path, command, mode="default", cwd=None, raw=None, env=None, hook=None):
+    """Run the hook (or a copy of it, `hook`) on one input and return the finished process."""
     data = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd or project)}
     if mode is not None:
         data["permission_mode"] = mode
     return subprocess.run(
-        [sys.executable, str(HOOK)],
+        [sys.executable, str(hook or HOOK)],
         input=raw if raw is not None else json.dumps(data),
         cwd=project,
         env=clean_env(CLAUDE_PROJECT_DIR=str(project), **(env or {})),
@@ -98,12 +99,17 @@ def spellings(warrant: str) -> list[str]:
     ]
 
 
+def auto_off_hook(project: Path, mode: str) -> Path | None:
+    """For `auto`, a copy of the hook with LORE_REMOTE_SINGLE off (the tree ships it on)."""
+    return single_copy(project.parent, "False") if mode == "auto" else None
+
+
 @pytest.mark.parametrize("mode", ASK_MODES + DENY_MODES)
 @pytest.mark.parametrize("index", range(17))
 def test_hook_decisions_by_mode(project, mode, index):
     """Every spelling asks (with one ticket) in the ask modes and exits 2 in the deny modes."""
     command = spellings(str(project / "warrant.txt"))[index]
-    proc = run_hook(project, command, mode)
+    proc = run_hook(project, command, mode, hook=auto_off_hook(project, mode))
     if mode in ASK_MODES:
         assert "ADR-0003" in asked(proc)
         assert len(tickets(project)) == 1
@@ -694,7 +700,6 @@ def test_gate_l_data_only_rule_examples_allowed(project, capsys, command):
         f"git diff --ext-diff {LORE}",
         f"git diff --config-env=diff.x=E {LORE}",
         f"git status -c {LORE}",
-        f"git grep approve {LORE}",
         f"ruff --config x.toml {LORE}",
         f"ruff server {LORE}",
         f"PAGER='less hyper_lore' git log {LORE}",
@@ -971,7 +976,7 @@ def test_apply_review_is_denied_in_every_mode(project, case, mode):
 @pytest.mark.parametrize("case", sorted(APPLY_UNRESOLVED))
 def test_unresolved_apply_review_is_handled_like_the_other_gated_verbs(project, case, mode):
     """An unresolved form asks with no ticket where a prompt can show, else exits 2."""
-    proc = run_hook(project, APPLY_UNRESOLVED[case], mode)
+    proc = run_hook(project, APPLY_UNRESOLVED[case], mode, hook=auto_off_hook(project, mode))
     if mode in ASK_MODES:
         assert "cannot be resolved" in asked(proc)
     else:
@@ -1007,6 +1012,22 @@ def test_review_check_is_a_known_ungated_verb():
     assert "review-check" in hyper_gate_hook.LORE_VERBS
     assert "review-check" not in hyper_gate_hook.GATED
     assert "review-check" not in hyper_gate_hook.PERSON_ONLY
+
+
+@pytest.mark.parametrize("sub", ["plan", "check"])
+@pytest.mark.parametrize("mode", ASK_MODES + DENY_MODES)
+def test_consolidate_gets_no_decision_in_any_mode(project, mode, sub):
+    """The two read-only verbs: exit 0, no output, no ticket."""
+    proc = run_hook(project, f"python3 .agents/scripts/hyper_lore.py consolidate {sub}", mode)
+    assert (proc.returncode, proc.stdout, proc.stderr) == (0, "", ""), proc.stderr
+    assert tickets(project) == []
+
+
+def test_consolidate_is_a_known_ungated_verb():
+    """Consolidate is a known ungated verb."""
+    assert "consolidate" in hyper_gate_hook.LORE_VERBS
+    assert "consolidate" not in hyper_gate_hook.GATED
+    assert "consolidate" not in hyper_gate_hook.PERSON_ONLY
 
 
 # ---------------------------------------------------------------------------
@@ -1225,3 +1246,669 @@ def test_live_claude_cases(tmp_path):
     assert spent <= TOTAL_BUDGET, f"spent ${spent:.4f}"
     # Every case must have reached a tool; a run where the model did nothing proves nothing.
     assert all(fact["tool_calls"] for fact in facts.values()), facts
+
+
+# ---------------------------------------------------------------------------
+# OPR.99.0.25.3 (v0612 slice 03): a plain `bash -c` body, more harmless git forms, command
+# substitution in a lore verb's arguments, and the "could not be resolved" message.
+# ---------------------------------------------------------------------------
+
+ALL_MODES = ASK_MODES + DENY_MODES
+APPROVE_ARGS = "approve ADR-0003 --nonce n --warrant-file w"
+RUN = "python3 .agents/scripts/hyper_lore.py"
+NOT_RESOLVED = "could not be resolved"
+GATED_MESSAGE = "a gated hyper_lore command needs a prompt"
+
+S03_ALLOWED = [
+    f"bash -c '{RUN} note --mission m \"x\"'",
+    f"sh -c '{RUN} list'",
+    f"bash -c '{RUN} note a; {RUN} show ADR-0003'",
+    'git -C /tmp/x commit -m "touch hyper_lore"',
+    f"git --no-pager log -- {LORE}",
+    "git --git-dir=/tmp/x/.git --work-tree=/tmp/x status hyper_lore.py",
+    f"git grep -n approve -- {LORE}",
+    f'git commit -m "$MSG" {LORE}',
+    f'{RUN} note --mission m "cost $HOME"',
+]
+S03_UNRESOLVED_GATED_BODY = [
+    f"bash -c '{RUN} {APPROVE_ARGS}'",
+    f"bash -c '{RUN} note a; {RUN} {APPROVE_ARGS}'",
+    f"sh -c '{RUN} reject ADR-0003 --nonce n --warrant-file w'",
+]
+S03_SUBSTITUTION = [
+    f'{RUN} note "$({RUN} {APPROVE_ARGS})"',
+    f"{RUN} note `{RUN} {APPROVE_ARGS}`",
+    f"{RUN} note $({RUN} {APPROVE_ARGS})",
+    f'{RUN} propose --title "$({RUN} {APPROVE_ARGS})"',
+    f"{RUN} propose --title $({RUN} {APPROVE_ARGS})",
+    f'{RUN} show "$({RUN} {APPROVE_ARGS})"',
+    f"{RUN} show `{RUN} {APPROVE_ARGS}`",
+    f"bash -c '{RUN} note \"$({RUN} {APPROVE_ARGS})\"'",
+]
+S03_SHELL_FORMS = [
+    f"bash -lc '{RUN} note a'",
+    f"bash -i -c '{RUN} note a'",
+    f"bash --rcfile x -c '{RUN} note a'",
+    f"BASH_ENV=x bash -c '{RUN} note a'",
+    f"bash -c '{RUN} note a' arg0",
+    f'bash -c "{RUN} note $X"',
+]
+S03_GIT_REFUSED = [
+    "git -c core.pager=x log hyper_lore.py",
+    "git -C /tmp/x -c core.hooksPath=y commit -m hyper_lore",
+    "git --config-env=a=B log hyper_lore.py",
+    "git --exec-path=/tmp log hyper_lore.py",
+    "git grep -O hyper_lore.py",
+    "git grep -Oless hyper_lore.py",
+    "git grep -nO hyper_lore.py",
+    "git grep --open-files-in-pager=less hyper_lore.py",
+    "git grep --textconv hyper_lore.py",
+    "git grep --op=less hyper_lore.py",
+    "git grep --open-files-in-p=less hyper_lore.py",
+    f"git grep --op='{RUN} {APPROVE_ARGS} #' needle",
+    f"git grep --open-files-in-p='{RUN} {APPROVE_ARGS} #' needle",
+    "git grep --textc hyper_lore.py",
+    "git grep --text hyper_lore.py",
+    "git log --ext hyper_lore.py",
+    "git log --ext-d hyper_lore.py",
+    "git diff --ext-diff hyper_lore.py",
+    "git diff --ex hyper_lore.py",
+    "git --exec=/tmp log hyper_lore.py",
+    "git --exec-p=/tmp log hyper_lore.py",
+    "git --conf=a=B log hyper_lore.py",
+    "git --config-e=a=B log hyper_lore.py",
+    "git --co=a=B log hyper_lore.py",
+    "git -X log hyper_lore.py",
+]
+
+
+def assert_unresolved(project: Path, command: str, mode: str) -> None:
+    """Exit 2 with MR 1's message in a refused mode; ask with no ticket in an ask mode."""
+    proc = run_hook(project, command, mode, hook=auto_off_hook(project, mode))
+    if mode in ASK_MODES:
+        assert "cannot be resolved" in asked(proc)
+    else:
+        assert proc.returncode == 2 and proc.stdout == "", (proc.stdout, proc.stderr)
+        assert NOT_RESOLVED in proc.stderr and SWITCH in proc.stderr, proc.stderr
+        assert GATED_MESSAGE not in proc.stderr, proc.stderr
+    assert tickets(project) == []
+
+
+@pytest.mark.parametrize("mode", ALL_MODES)
+@pytest.mark.parametrize("command", S03_ALLOWED)
+def test_s03_plain_forms_get_no_decision(project, command, mode):
+    """A plain -c body of non-gated verbs, the harmless git forms and a variable pass."""
+    proc = run_hook(project, command, mode)
+    assert (proc.returncode, proc.stdout, proc.stderr) == (0, "", ""), command
+    assert tickets(project) == []
+
+
+@pytest.mark.parametrize("mode", ALL_MODES)
+@pytest.mark.parametrize("command", S03_UNRESOLVED_GATED_BODY + S03_SUBSTITUTION + S03_SHELL_FORMS)
+def test_s03_unresolved_forms_never_ticket(project, command, mode):
+    """A gated verb in a -c body, substitution in an argument and a loose shell stay unresolved."""
+    assert_unresolved(project, command, mode)
+
+
+@pytest.mark.parametrize("mode", ALL_MODES)
+@pytest.mark.parametrize("command", S03_GIT_REFUSED)
+def test_s03_git_exec_paths_stay_refused(project, command, mode):
+    """-c, --config-env, --exec-path, an unknown global option and git grep's pager/textconv."""
+    assert_unresolved(project, command, mode)
+
+
+@pytest.mark.parametrize("mode", ALL_MODES)
+def test_s03_dash_c_apply_review_keeps_todays_outcome(project, mode):
+    """MUST 3: `bash -c '<apply-review>'` is unresolved, not denied as person-only."""
+    hook = auto_off_hook(project, mode)
+    proc = run_hook(project, APPLY_UNRESOLVED["dash-c"], mode, hook=hook)
+    if mode in ASK_MODES:
+        assert "cannot be resolved" in asked(proc)
+    else:
+        assert proc.returncode == 2 and proc.stdout == ""
+    assert "in their own terminal" not in proc.stderr
+    assert tickets(project) == []
+
+
+def test_s03_substitution_does_not_hide_a_person_only_verb(project):
+    """A person-only verb beside a substitution is still refused in every mode."""
+    command = f'{RUN} note "$(true)" && {APPLY}'
+    for mode in ALL_MODES:
+        proc = run_hook(project, command, mode)
+        assert proc.returncode == 2 and "in their own terminal" in proc.stderr, mode
+
+
+def test_s03_unresolved_message_in_bypass(project):
+    """MR 1: an unresolved command says so; a complete gated approve keeps the gated text."""
+    proc = run_hook(project, f"bash -c '{RUN} {APPROVE_ARGS}'", "bypassPermissions")
+    assert NOT_RESOLVED in proc.stderr and GATED_MESSAGE not in proc.stderr
+    assert "run hyper_lore.py directly as one plain command" in proc.stderr
+    gated = run_hook(project, f"{RUN} {APPROVE_ARGS}", "bypassPermissions")
+    assert GATED_MESSAGE in gated.stderr and NOT_RESOLVED not in gated.stderr
+
+
+def test_s03_python_body_hint_survives(project):
+    """The Python-body hint still follows the unresolved message in bypassPermissions."""
+    proc = run_hook(project, "python3 -c 'import hyper_lore'", "bypassPermissions")
+    assert NOT_RESOLVED in proc.stderr and "--body-file" in proc.stderr
+
+
+def test_s03_scan_that_raises_fails_closed(project, monkeypatch):
+    """MUST 4: a command that makes _scan raise exits 2 through main's catch-all."""
+    code = (
+        "import sys; sys.path.insert(0, sys.argv[1]); import hyper_gate_hook as hook\n"
+        "def boom(*a, **k): raise RuntimeError('injected')\n"
+        "hook._scan = boom\n"
+        "hook.main()\n"
+    )
+    raw = json.dumps(
+        {
+            "permission_mode": "bypassPermissions",
+            "cwd": str(project),
+            "tool_input": {"command": f"bash -c '{RUN} note a'"},
+        }
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code, str(SCRIPTS_DIR)],
+        input=raw,
+        env=clean_env(CLAUDE_PROJECT_DIR=str(project)),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 2 and proc.stdout == "" and proc.stderr.strip()
+
+
+@pytest.mark.parametrize("mode", ALL_MODES)
+def test_s03_git_grep_is_a_read_now(project, mode):
+    """The pinned `git grep approve <lore path>` moved from refused to allowed (F11)."""
+    proc = run_hook(project, f"git grep approve {LORE}", mode)
+    assert (proc.returncode, proc.stdout, proc.stderr) == (0, "", "")
+
+
+# -- slice 08: the drafted warrant's source in the prompt (LORE_DRAFT_WARRANT) -------------------
+
+DRAFT_ARGS = "approve ADR-0003 --nonce n --warrant-file"
+DRAFT_PENDING = {
+    "title": "Use the ledger",
+    "affects": {"supersedes": ["ADR-0001"], "retires": [], "reanchors": []},
+}
+
+
+def set_switch(text: str, name: str, value: str) -> str:
+    """Return `text` with the one `<name> = True|False` line reading `value`."""
+    text, count = re.subn(rf"^{name} = (?:True|False)$", f"{name} = {value}", text, flags=re.M)
+    assert count == 1, name
+    return text
+
+
+def hook_copy(tmp_path: Path, switch: str | None) -> Path:
+    """Copy the hook beside a hyper_lore.py whose switch reads `switch` (None: no hyper_lore.py)."""
+    scripts = tmp_path / "hook-copy"
+    scripts.mkdir()
+    shutil.copy(HOOK, scripts / "hyper_gate_hook.py")
+    if switch is not None:
+        text = (SCRIPTS_DIR / "hyper_lore.py").read_text(encoding="utf-8")
+        text = set_switch(text, "LORE_DRAFT_WARRANT", switch)
+        (scripts / "hyper_lore.py").write_text(text, encoding="utf-8")
+    return scripts / "hyper_gate_hook.py"
+
+
+def draft_command(project: Path, name: str, text: str) -> str:
+    """Write a warrant file and return the gated command that names it."""
+    (project / name).write_text(text, encoding="utf-8")
+    return f"python3 hyper_lore.py {DRAFT_ARGS} {project / name}"
+
+
+def test_hook_prompt_names_an_accepted_draft(project, tmp_path):
+    """With the switch on, an accepted_draft header shows 'warrant (accepted draft): <text>'."""
+    write_pending(project, **DRAFT_PENDING)
+    command = draft_command(
+        project, "w1.txt", "warrant_source: accepted_draft\nThe ledger keeps one truth.\n"
+    )
+    reason = asked(run_hook(project, command, hook=hook_copy(tmp_path, "True")))
+    assert reason == (
+        "Approve ADR-0003 Use the ledger; warrant (accepted draft): The ledger keeps one truth.; "
+        "supersedes/retires/re-anchors: ADR-0001"
+    )
+
+
+def test_hook_prompt_names_an_own_warrant(project, tmp_path):
+    """An own header shows 'warrant (own): <text>'; a file with no header is today's prompt."""
+    write_pending(project, **DRAFT_PENDING)
+    hook = hook_copy(tmp_path, "True")
+    own = draft_command(project, "w2.txt", "warrant_source: own\nMy own reason.\n")
+    assert "warrant (own): My own reason.; supersedes" in asked(run_hook(project, own, hook=hook))
+    plain = draft_command(project, "w3.txt", "No header here.\n")
+    assert "; warrant: No header here.; supersedes" in asked(run_hook(project, plain, hook=hook))
+
+
+def test_hook_denies_an_accepted_draft_that_does_not_fit(project, tmp_path):
+    """A 480-character accepted draft exits 2 with the fixed message and writes no ticket."""
+    write_pending(project, **DRAFT_PENDING)
+    command = draft_command(project, "w4.txt", "warrant_source: accepted_draft\n" + "d" * 480)
+    proc = run_hook(project, command, hook=hook_copy(tmp_path, "True"))
+    assert proc.returncode == 2
+    assert (
+        "the drafted warrant does not fit the prompt; write a shorter draft or your own warrant"
+        in proc.stderr
+    )
+    assert tickets(project) == []
+
+
+def test_hook_cuts_a_long_own_warrant_and_keeps_the_ids(project, tmp_path):
+    """A 480-character own warrant is cut as today: ask, the affected ids present."""
+    write_pending(project, **DRAFT_PENDING)
+    command = draft_command(project, "w5.txt", "warrant_source: own\n" + "o" * 480)
+    reason = asked(run_hook(project, command, hook=hook_copy(tmp_path, "True")))
+    assert len(reason) <= 500
+    assert "warrant (own): " in reason
+    assert reason.endswith("supersedes/retires/re-anchors: ADR-0001")
+
+
+def test_hook_fails_closed_when_it_cannot_read_the_switch(project, tmp_path):
+    """No hyper_lore.py beside the hook: a header is treated as present, the deny rule applies."""
+    write_pending(project, **DRAFT_PENDING)
+    hook = hook_copy(tmp_path, None)
+    long = draft_command(project, "w6.txt", "warrant_source: accepted_draft\n" + "d" * 480)
+    assert run_hook(project, long, hook=hook).returncode == 2
+    short = draft_command(project, "w7.txt", "warrant_source: accepted_draft\nShort reason.\n")
+    assert "warrant (accepted draft): Short reason." in asked(run_hook(project, short, hook=hook))
+
+
+@pytest.mark.parametrize("switch", ["False", "all"], ids=["copy-off", "all-switches-off"])
+def test_hook_decides_as_at_start_with_the_switch_off(project, tmp_path, switch):
+    """Off, a header line is just warrant text and a long accepted_draft is cut, never denied."""
+    write_pending(project, **DRAFT_PENDING)
+    hook = hook_copy(tmp_path, "False")
+    if switch == "all":
+        lore_file = hook.parent / "hyper_lore.py"
+        text = lore_file.read_text(encoding="utf-8")
+        for name in ("LORE_REMOTE_SINGLE", "LORE_CONSOLIDATE", "LORE_REMOTE_BATCH"):
+            text = set_switch(text, name, "False")
+        lore_file.write_text(text, encoding="utf-8")
+    short = draft_command(project, "w8.txt", "warrant_source: accepted_draft\nShort reason.\n")
+    assert asked(run_hook(project, short, hook=hook)) == (
+        "Approve ADR-0003 Use the ledger; warrant: warrant_source: accepted_draft Short reason.; "
+        "supersedes/retires/re-anchors: ADR-0001"
+    )
+    long = draft_command(project, "w9.txt", "warrant_source: accepted_draft\n" + "d" * 480)
+    reason = asked(run_hook(project, long, hook=hook))
+    assert len(reason) <= 500
+    assert reason.startswith("Approve ADR-0003 Use the ledger; warrant: warrant_source:")
+    assert reason.endswith("supersedes/retires/re-anchors: ADR-0001")
+
+
+# ---------------------------------------------------------------------------
+# The remote batch form of apply-review (v0612 slice 15)
+# ---------------------------------------------------------------------------
+
+BATCH = "review-20261207T050000Z-abababab"
+REMOTE_DIR = ".agents/state/lore/remote"
+REMOTE_ARGS = (
+    f"--channel remote-batch --batch {BATCH} --decisions {REMOTE_DIR}/{BATCH}.decisions.json"
+)
+REMOTE_CMD = f"python3 .agents/scripts/hyper_lore.py apply-review {REMOTE_ARGS}"
+NEEDS = "remote apply needs exactly --channel remote-batch, --batch and --decisions"
+TOO_MANY = "too many effects for a remote prompt: use the terminal"
+DRAFT_TEXT = "It records the rule the team already follows."
+
+
+def remote_hook(tmp_path: Path, switch: str | None = "True") -> Path:
+    """Copy the hook beside a stub hyper_lore.py holding the switch line (None: no stub)."""
+    folder = tmp_path / f"hook-{switch}"
+    folder.mkdir(exist_ok=True)
+    shutil.copy(HOOK, folder / HOOK.name)
+    if switch is not None:
+        (folder / "hyper_lore.py").write_text(f"LORE_REMOTE_BATCH = {switch}\n", encoding="utf-8")
+    return folder / HOOK.name
+
+
+def effect(target: str, title: str, kind: str = "supersedes") -> dict:
+    """One bound effect, as the manifest lists it."""
+    return {"id": target, "title": title, "kind": kind, "status": "CANON", "sha": "a" * 64}
+
+
+def remote_batch(project: Path, nodes=None, decisions=None, edit=None, **manifest_fields):
+    """Write a manifest and its decisions file; `edit` changes the decisions before writing."""
+    if nodes is None:
+        nodes = {"ADR-0001": [effect("CANON-0001", "Old   rule")], "ADR-0002": [], "ADR-0003": []}
+    manifest = {
+        "schema": "hacf.lore-review-remote-manifest/v1",
+        "batch_id": BATCH,
+        "nonce": "n" * 32,
+        "created_at": "2026-12-07T05:00:00+00:00",
+        "expires_at": "2099-01-01T00:00:00+00:00",
+        "project": "rig-a",
+        "nodes": {i: {"sha": "b" * 64, "effects": e} for i, e in nodes.items()},
+        "drafts": {"ADR-0002": {"text": DRAFT_TEXT, "sha256": "c" * 64}},
+        **manifest_fields,
+    }
+    core = json.dumps(manifest, sort_keys=True, separators=(",", ":"))
+    manifest.update(page_sha256="d" * 64, export_sha256="e" * 64)
+    if decisions is None:
+        decisions = [
+            ("ADR-0003", "modify", "say more", "own"),
+            ("ADR-0001", "approve", "it is right", "own"),
+            ("ADR-0002", "reject", DRAFT_TEXT, "accepted_draft"),
+        ]
+    chosen = {
+        "schema": "hacf.lore-review-decisions/v1",
+        "batch_id": BATCH,
+        "manifest_sha256": hashlib.sha256(core.encode()).hexdigest(),
+        "decisions": [
+            dict(zip(("id", "decision", "warrant", "warrant_source"), d, strict=True))
+            for d in decisions
+        ],
+    }
+    if edit:
+        edit(chosen)
+    folder = project / REMOTE_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{BATCH}.manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    path = folder / f"{BATCH}.decisions.json"
+    path.write_text(json.dumps(chosen, indent=2), encoding="utf-8")
+    return path
+
+
+def run_remote_hook(project, tmp_path, command=REMOTE_CMD, mode="default", switch="True", **kw):
+    """Run the copied hook on a command, with no OPENRIG_ variable unless given."""
+    env = kw.pop("env", {})
+    data = {"tool_input": {"command": command}, "cwd": str(project), "permission_mode": mode}
+    base = {k: v for k, v in clean_env().items() if not k.startswith("OPENRIG_")}
+    return subprocess.run(
+        [sys.executable, "-B", str(remote_hook(tmp_path, switch))],
+        input=json.dumps(data),
+        cwd=project,
+        env=base | {"CLAUDE_PROJECT_DIR": str(project)} | env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def assert_remote_denied(proc, project, why: str) -> None:
+    """Assert a denial that says why and wrote no ticket."""
+    assert proc.returncode == 2 and proc.stdout == "", proc.stdout
+    assert why in proc.stderr
+    assert tickets(project) == []
+
+
+def test_remote_apply_asks_and_binds_a_ticket(project, tmp_path):
+    """The exact form asks, listing all; 300 s ticket."""
+    path = remote_batch(project)
+    reason = asked(run_remote_hook(project, tmp_path))
+    manifest_sha = json.loads(path.read_text())["manifest_sha256"]
+    assert reason == (
+        f"Remote batch {BATCH}: 3 decisions; manifest {manifest_sha[:8]}; "
+        'ADR-0001:a:o\n  supersedes CANON-0001 "Old rule"\n'
+        "ADR-0002:r:d\nADR-0003:m:o (feedback to the lead)"
+    )
+    (ticket,) = tickets(project)
+    stored = json.loads(ticket.read_text(encoding="utf-8"))
+    assert stored["schema"] == "hacf.lore-ticket/v1"
+    assert (stored["verb"], stored["channel"]) == ("apply-review", "remote-batch")
+    assert stored["batch_id"] == BATCH
+    assert stored["decisions_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+    life = datetime.fromisoformat(stored["expires_at"]) - datetime.fromisoformat(
+        stored["created_at"]
+    )
+    assert life == timedelta(seconds=300)
+
+
+@pytest.mark.parametrize("mode", ["acceptEdits", "auto", "dontAsk", "bypassPermissions", "plan"])
+def test_remote_apply_only_in_default_mode(project, tmp_path, mode):
+    """Every other mode is denied."""
+    remote_batch(project)
+    proc = run_remote_hook(project, tmp_path, mode=mode)
+    assert_remote_denied(proc, project, "remote apply runs only in default mode")
+
+
+def test_remote_apply_refused_with_an_openrig_variable(project, tmp_path):
+    """A rig seat is refused."""
+    remote_batch(project)
+    proc = run_remote_hook(project, tmp_path, env={"OPENRIG_SESSION_NAME": "x"})
+    assert_remote_denied(proc, project, "refused when an OPENRIG_ variable is set")
+
+
+@pytest.mark.parametrize("switch", ["False", "flag()", None])
+def test_remote_apply_off_or_unreadable_switch_is_person_only(project, tmp_path, switch):
+    """Off or unknown: as before."""
+    remote_batch(project)
+    proc = run_remote_hook(project, tmp_path, switch=switch)
+    assert_remote_denied(proc, project, "apply-review is the person's own command")
+
+
+REMOTE_FORMS_DENIED = {
+    "repeated-channel": f"{REMOTE_CMD} --channel remote-batch",
+    "repeated-batch": f"{REMOTE_CMD} --batch {BATCH}",
+    "positional": f"{REMOTE_CMD} export.json",
+    "abbreviation": REMOTE_CMD.replace("--channel", "--chan"),
+    "unknown-option": f"{REMOTE_CMD} --yes",
+    "no-batch": REMOTE_CMD.replace(f"--batch {BATCH} ", ""),
+    "bad-batch": REMOTE_CMD.replace(f"--batch {BATCH}", "--batch ../x"),
+    "extra-command": f"{REMOTE_CMD} && echo done",
+    "redirect": f"{REMOTE_CMD} > out.txt",
+    "assignment": f"XDG_CONFIG_HOME=/x {REMOTE_CMD}",
+    "wrapper": f"env {REMOTE_CMD}",
+    "cd-first": f"cd . && {REMOTE_CMD}",
+    "other-script": REMOTE_CMD.replace(".agents/scripts/", "elsewhere/"),
+    "expansion": REMOTE_CMD.replace(f"--batch {BATCH}", "--batch $B"),
+    "glob": REMOTE_CMD.replace(".decisions.json", ".*"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(REMOTE_FORMS_DENIED))
+def test_remote_apply_form_is_strict(project, tmp_path, case):
+    """Anything but the one exact command is denied."""
+    remote_batch(project)
+    proc = run_remote_hook(project, tmp_path, command=REMOTE_FORMS_DENIED[case])
+    assert_remote_denied(proc, project, NEEDS)
+
+
+@pytest.mark.parametrize("mode", ["dontAsk", "bypassPermissions", "plan"])
+@pytest.mark.parametrize("command", [f"bash -c '{REMOTE_CMD}'", f"echo $({REMOTE_CMD})"])
+def test_remote_apply_wrapped_is_denied(project, tmp_path, command, mode):
+    """A wrapped form is never allowed in a refused mode."""
+    remote_batch(project)
+    proc = run_remote_hook(project, tmp_path, command=command, mode=mode)
+    assert proc.returncode == 2 and tickets(project) == []
+
+
+@pytest.mark.parametrize("mode", ASK_MODES + DENY_MODES)
+@pytest.mark.parametrize("name", ["export.json", "remote-batch.json"])
+def test_terminal_apply_review_stays_person_only_with_the_switch_on(project, tmp_path, mode, name):
+    """Terminal form: denied."""
+    command = f"python3 .agents/scripts/hyper_lore.py apply-review {name}"
+    proc = run_remote_hook(project, tmp_path, command=command, mode=mode)
+    assert_remote_denied(proc, project, "apply-review is the person's own command")
+
+
+def _set(key, value, index=0):
+    return lambda chosen: chosen["decisions"][index].__setitem__(key, value)
+
+
+REMOTE_FILES_DENIED = {
+    "batch-mismatch": (lambda c: c.__setitem__("batch_id", "other"), "batch_id"),
+    "manifest-sha": (lambda c: c.__setitem__("manifest_sha256", "0" * 64), "manifest_sha256"),
+    "extra-key": (lambda c: c.__setitem__("note", "x"), "exactly the keys"),
+    "unknown-node": (_set("id", "ADR-0009"), "not in the manifest"),
+    "duplicate": (_set("id", "ADR-0001"), "twice"),
+    "keep": (_set("decision", "keep"), "decision must be"),
+    "empty-warrant": (_set("warrant", "  "), "warrant is empty"),
+    "not-the-draft": (_set("warrant", DRAFT_TEXT + "x", 2), "accepted_draft"),
+    "draft-as-own": (_set("warrant_source", "own", 2), "equals the draft"),
+    "page-example": (_set("warrant_source", "page_example"), "warrant_source"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(REMOTE_FILES_DENIED))
+def test_remote_apply_checks_the_files(project, tmp_path, case):
+    """Each bad decisions file is denied with its reason."""
+    edit, why = REMOTE_FILES_DENIED[case]
+    remote_batch(project, edit=edit)
+    assert_remote_denied(run_remote_hook(project, tmp_path), project, why)
+
+
+def test_remote_apply_expired_manifest(project, tmp_path):
+    """An expired batch is denied."""
+    remote_batch(project, expires_at="2020-01-01T00:00:00+00:00")
+    assert_remote_denied(run_remote_hook(project, tmp_path), project, "expired")
+
+
+def test_remote_apply_user_decision_effect(project, tmp_path):
+    """A hand-marked user-decision effect is denied."""
+    marked = effect("CANON-0001", "Kept") | {"origin": "user-decision"}
+    remote_batch(project, nodes={"ADR-0001": [marked], "ADR-0002": [], "ADR-0003": []})
+    assert_remote_denied(run_remote_hook(project, tmp_path), project, "user-decision")
+
+
+def test_remote_apply_control_character_in_a_title(project, tmp_path):
+    """A title cannot rewrite the prompt."""
+    bad = effect("CANON-0001", "a\x1b[2Jb")
+    remote_batch(project, nodes={"ADR-0001": [bad], "ADR-0002": [], "ADR-0003": []})
+    assert_remote_denied(run_remote_hook(project, tmp_path), project, "control")
+
+
+def test_remote_apply_decisions_outside_the_folder_or_symlinked(project, tmp_path):
+    """Only the remote folder."""
+    path = remote_batch(project)
+    outside = project / "decisions.json"
+    outside.write_bytes(path.read_bytes())
+    command = REMOTE_CMD.replace(f"{REMOTE_DIR}/{BATCH}.decisions.json", "decisions.json")
+    proc = run_remote_hook(project, tmp_path, command=command)
+    assert_remote_denied(proc, project, "inside")
+    path.unlink()
+    path.symlink_to(outside)
+    assert_remote_denied(run_remote_hook(project, tmp_path), project, "symlink")
+
+
+def test_remote_apply_reason_cap_is_exact(project, tmp_path):
+    """500 characters ask; 501 are refused, not cut."""
+
+    def build(pad: int):
+        titles = ["x" * 80, "y" * 80, "z" * 80, "w" * pad]
+        effects = [effect(f"CANON-{n:04d}", t) for n, t in enumerate(titles, 1)]
+        only = [("ADR-0001", "approve", "it is right", "own")]
+        remote_batch(project, nodes={"ADR-0001": effects}, decisions=only, drafts={})
+        return run_remote_hook(project, tmp_path)
+
+    short = build(1)
+    pad = 1 + 500 - len(asked(short))
+    for ticket in tickets(project):
+        ticket.unlink()
+    assert_remote_denied(build(pad + 1), project, f"{TOO_MANY} (501 of 500 characters)")
+    assert len(asked(build(pad))) == 500
+
+
+# -- slice 09: preflight and `auto` refused (LORE_REMOTE_SINGLE) ----------------------------------
+
+PREFLIGHT = "python3 .agents/scripts/hyper_lore.py preflight"
+SINGLE_REFUSED = [*DENY_MODES, "auto"]
+SINGLE_ASK = ["default", "acceptEdits"]
+PREFLIGHT_FORMS = {
+    "plain": PREFLIGHT,
+    "chain": f"python3 .agents/scripts/hyper_gates.py mode && {PREFLIGHT}",
+    "uv": "uv run --locked python .agents/scripts/hyper_lore.py preflight",
+}
+
+
+def single_copy(tmp_path: Path, switch: str | None) -> Path:
+    """The hook beside a hyper_lore.py whose LORE_REMOTE_SINGLE reads `switch` (None: no file)."""
+    scripts = tmp_path / "single-copy"
+    scripts.mkdir()
+    shutil.copy(HOOK, scripts / "hyper_gate_hook.py")
+    if switch is not None:
+        text = (SCRIPTS_DIR / "hyper_lore.py").read_text(encoding="utf-8")
+        text = set_switch(text, "LORE_REMOTE_SINGLE", switch)
+        (scripts / "hyper_lore.py").write_text(text, encoding="utf-8")
+    return scripts / "hyper_gate_hook.py"
+
+
+def switch_refusal(proc, mode: str) -> None:
+    """Exit 2 with the switch-mode text, naming the mode."""
+    assert (proc.returncode, proc.stdout) == (2, ""), proc.stdout
+    assert f"needs a prompt, which {mode} cannot show: {SWITCH}" in proc.stderr, proc.stderr
+
+
+@pytest.mark.parametrize("mode", SINGLE_REFUSED)
+@pytest.mark.parametrize("case", sorted(PREFLIGHT_FORMS))
+def test_single_on_preflight_refused(project, tmp_path, case, mode):
+    """Switch on: preflight exits 2 where a gated verb could not be confirmed; no ticket."""
+    hook = single_copy(tmp_path, "True")
+    switch_refusal(run_hook(project, PREFLIGHT_FORMS[case], mode, hook=hook), mode)
+    assert tickets(project) == []
+
+
+@pytest.mark.parametrize("mode", SINGLE_ASK)
+@pytest.mark.parametrize("case", sorted(PREFLIGHT_FORMS))
+def test_single_on_preflight_gets_no_decision(project, tmp_path, case, mode):
+    """Switch on: no ask, no output, no ticket in default and acceptEdits."""
+    hook = single_copy(tmp_path, "True")
+    proc = run_hook(project, PREFLIGHT_FORMS[case], mode, hook=hook)
+    assert (proc.returncode, proc.stdout, proc.stderr) == (0, "", ""), proc.stderr
+    assert tickets(project) == []
+
+
+@pytest.mark.parametrize("verb", ["approve", "reject", "retire", "reopen", "review"])
+def test_single_on_auto_refuses_every_gated_verb(project, tmp_path, verb):
+    """Switch on: `auto` is refused like bypassPermissions."""
+    command = (
+        f"python3 .agents/scripts/hyper_lore.py {verb} ADR-0003 --nonce n1 "
+        f"--warrant-file {project / 'warrant.txt'}"
+    )
+    hook = single_copy(tmp_path, "True")
+    switch_refusal(run_hook(project, command, "auto", hook=hook), "auto")
+    assert tickets(project) == []
+
+
+@pytest.mark.parametrize("mode", SINGLE_ASK)
+def test_single_on_preflight_beside_a_gated_verb(project, tmp_path, mode):
+    """A preflight is not counted as a second gated verb: the one ask and ticket remain."""
+    command = f"{PREFLIGHT} && {spellings(str(project / 'warrant.txt'))[0]}"
+    hook = single_copy(tmp_path, "True")
+    assert "ADR-0003" in asked(run_hook(project, command, mode, hook=hook))
+    assert len(tickets(project)) == 1
+
+
+@pytest.mark.parametrize("mode", ASK_MODES + DENY_MODES)
+def test_single_on_apply_review_stays_person_only(project, tmp_path, mode):
+    """The terminal apply-review is denied in every mode, preflight beside it or not."""
+    hook = single_copy(tmp_path, "True")
+    for command in (APPLY, f"{PREFLIGHT} && {APPLY}"):
+        proc = run_hook(project, command, mode, hook=hook)
+        assert (proc.returncode, proc.stdout) == (2, "")
+        assert "in their own terminal" in proc.stderr
+
+
+@pytest.mark.parametrize("mode", ASK_MODES + DENY_MODES)
+def test_single_off_preflight_gets_no_decision(project, tmp_path, mode):
+    """Switch off: a plain read-only verb in every mode."""
+    proc = run_hook(project, PREFLIGHT, mode, hook=single_copy(tmp_path, "False"))
+    assert (proc.returncode, proc.stdout, proc.stderr) == (0, "", ""), proc.stderr
+    assert tickets(project) == []
+
+
+@pytest.mark.parametrize("switch", [None, "bool(0)"], ids=["no-file", "not-a-literal"])
+def test_single_unreadable_switch_counts_as_on(project, tmp_path, switch):
+    """A value the hook cannot read refuses `auto`, for preflight and a gated verb."""
+    hook = single_copy(tmp_path, switch)
+    for command in (PREFLIGHT, spellings(str(project / "warrant.txt"))[0]):
+        switch_refusal(run_hook(project, command, "auto", hook=hook), "auto")
+    assert tickets(project) == []
+
+
+def test_single_switch_is_on_in_the_tree():
+    """The release ships the switch on."""
+    assert hyper_lore.LORE_REMOTE_SINGLE is True
+    assert hyper_gate_hook._single_switch() is True
+
+
+@pytest.mark.parametrize("case", sorted(APPLY_UNRESOLVED))
+def test_single_on_auto_refuses_an_unresolved_command(project, tmp_path, case):
+    """Switch on: `auto` refuses what bypassPermissions refuses, unresolved forms included."""
+    hook = single_copy(tmp_path, "True")
+    proc = run_hook(project, APPLY_UNRESOLVED[case], "auto", hook=hook)
+    assert (proc.returncode, proc.stdout) == (2, ""), proc.stdout
+    assert SWITCH in proc.stderr
+    assert tickets(project) == []

@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-H4LSCNEZ2+1r92XtH+BX3SZEJVZu8ZdtS+zfUr/Ve6I='">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lore review review-20261207T050000Z-abababab</title>
+<style>
+body { font-family: system-ui, sans-serif; margin: 0 auto; max-width: 60rem; padding: 1rem; }
+header { position: sticky; top: 0; background: Canvas; border-bottom: 1px solid; }
+article { border: 1px solid; border-radius: 6px; margin: 1rem 0; padding: 0 1rem 1rem; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; border-left: 3px solid; padding-left: .8rem; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1rem; }
+dd { margin: 0; overflow-wrap: anywhere; }
+fieldset label { margin-right: 1.2rem; }
+textarea { box-sizing: border-box; width: 100%; }
+:root { color-scheme: light dark; }
+body { background: Canvas; color: CanvasText; }
+
+.fit, .problem { font-weight: bold; border: 2px solid; padding: .3rem; }
+#decisions { font-family: ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<header>
+<h1>Lore review</h1>
+<p>Project project-a. Batch review-20261207T050000Z-abababab, made 2026-12-07T05&#58;00&#58;00+00&#58;00, expires 2026-12-08T05&#58;00&#58;00+00&#58;00.</p>
+<p><output id="counter">0 chosen of 4</output> <output id="length"></output></p>
+<p id="message" role="status"></p>
+</header>
+<p>Choose each node on its own; a node you leave unchosen stays as it is. Every decision needs a warrant in your own words, or that node's own draft copied by its draft button. Each node lists what approving it also moves.</p>
+<p>The prompt your phone will show reads:</p>
+<pre id="prompt"></pre>
+<section><h2>Decide here</h2>
+<article data-id="ADR-0001"><h3>ADR-0001 (decision) <span class="title">Replace the alpha and beta canon</span></h3>
+<dl><dt>status</dt><dd>PROPOSED</dd><dt>anchors components</dt><dd>alpha_engine</dd><dt>anchors files</dt><dd>none</dd><dt>anchors symbols</dt><dd>none</dd><dt>relates to</dt><dd>STORY-0001</dd><dt>supersedes</dt><dd>CANON-0001, CANON-0002</dd><dt>origin</dt><dd>agent</dd><dt>content sha256</dt><dd>74a5898c99d52cd371190ee815f94c3bf1adb327c064c0f8e57695512b24486c</dd></dl>
+<pre>
+# ADR-0001&#58; Replace the alpha and beta canon
+
+One rule covers both stores now.
+</pre>
+<section class="effects"><h4>Approving this also:</h4><ul><li>supersedes CANON-0001 Alpha writes through the engine</li><li>supersedes CANON-0002 Beta is append-only</li></ul></section>
+<fieldset><legend>Decision for ADR-0001</legend><label><input type="radio" name="d0-ADR-0001" value="approve" autocomplete="off"> approve</label><label><input type="radio" name="d0-ADR-0001" value="reject" autocomplete="off"> reject</label><label><input type="radio" name="d0-ADR-0001" value="modify" autocomplete="off"> modify</label><label><input type="radio" name="d0-ADR-0001" value="clarify" autocomplete="off"> clarify</label></fieldset>
+<label><span class="ask">Your warrant (why)</span><textarea rows="3" autocomplete="off"></textarea></label>
+<p class="stays" hidden>This node stays PROPOSED. Your text goes to the project lead: applying saves it to a feedback file, and sends a queue row only when host.yml maps this project.</p>
+<p class="problem" role="alert" hidden></p>
+<p class="fit" role="alert" hidden>Too many effects for one phone prompt: decide some of these in your terminal, or choose fewer.</p></article>
+<article data-id="ADR-0032"><h3>ADR-0032 (decision) <span class="title">One consolidated rule</span></h3>
+<dl><dt>status</dt><dd>PROPOSED</dd><dt>anchors components</dt><dd>none</dd><dt>anchors files</dt><dd>none</dd><dt>anchors symbols</dt><dd>none</dd><dt>relates to</dt><dd>none</dd><dt>supersedes</dt><dd>ADR-0030, ADR-0031</dd><dt>origin</dt><dd>agent</dd><dt>content sha256</dt><dd>c14a185ea7c7328170bb056a79886789259935e02ba2d015493a1e9cb66ca689</dd></dl>
+<pre>
+## Decision
+
+One consolidated rule words.
+
+## Supersedes and carries forward
+
+| member | status at draft | carried forward as | dropped (why) |
+| --- | --- | --- | --- |
+| ADR-0030 | PROPOSED | kept | nothing |
+| ADR-0031 | PROPOSED | kept | nothing |
+</pre>
+<section class="effects"><h4>Approving this also:</h4><ul><li>supersedes ADR-0030 First member</li><li>supersedes ADR-0031 Second member</li></ul></section>
+<section class="members"><h4>Members that approval moves to SUPERSEDED (2)</h4>
+<section class="member"><h5>ADR-0030 (decision) First member</h5>
+<dl><dt>status</dt><dd>PROPOSED</dd><dt>origin</dt><dd>agent</dd><dt>stale</dt><dd>not stale</dd></dl>
+<pre>
+## Decision
+
+First member words.
+</pre>
+<p>To decide ADR-0030 alone, regenerate the page with review-page --exclude ADR-0032.</p></section>
+<section class="member"><h5>ADR-0031 (decision) Second member</h5>
+<dl><dt>status</dt><dd>PROPOSED</dd><dt>origin</dt><dd>agent</dd><dt>stale</dt><dd>not stale</dd></dl>
+<pre>
+## Decision
+
+Second member words.
+</pre>
+<p>To decide ADR-0031 alone, regenerate the page with review-page --exclude ADR-0032.</p></section>
+</section>
+<fieldset><legend>Decision for ADR-0032</legend><label><input type="radio" name="d0-ADR-0032" value="approve" autocomplete="off"> approve</label><label><input type="radio" name="d0-ADR-0032" value="reject" autocomplete="off"> reject</label><label><input type="radio" name="d0-ADR-0032" value="modify" autocomplete="off"> modify</label><label><input type="radio" name="d0-ADR-0032" value="clarify" autocomplete="off"> clarify</label></fieldset>
+<label><span class="ask">Your warrant (why)</span><textarea rows="3" autocomplete="off"></textarea></label>
+<p class="stays" hidden>This node stays PROPOSED. Your text goes to the project lead: applying saves it to a feedback file, and sends a queue row only when host.yml maps this project.</p>
+<p class="problem" role="alert" hidden></p>
+<p class="fit" role="alert" hidden>Too many effects for one phone prompt: decide some of these in your terminal, or choose fewer.</p></article>
+<article data-id="CANON-0003"><h3>CANON-0003 (canon) <span class="title">Gamma waits</span></h3>
+<dl><dt>status</dt><dd>PROPOSED</dd><dt>anchors components</dt><dd>none</dd><dt>anchors files</dt><dd>none</dd><dt>anchors symbols</dt><dd>none</dd><dt>relates to</dt><dd>none</dd><dt>supersedes</dt><dd>none</dd><dt>origin</dt><dd>agent</dd><dt>content sha256</dt><dd>d135c26fbb7b7989fd01707a9a5757edff1880db86c7affc2094ab6ea902ad8d</dd></dl>
+<pre>
+# Gamma waits
+
+A canon body still waiting for approval.
+</pre>
+<fieldset><legend>Decision for CANON-0003</legend><label><input type="radio" name="d0-CANON-0003" value="approve" autocomplete="off"> approve</label><label><input type="radio" name="d0-CANON-0003" value="reject" autocomplete="off"> reject</label><label><input type="radio" name="d0-CANON-0003" value="modify" autocomplete="off"> modify</label><label><input type="radio" name="d0-CANON-0003" value="clarify" autocomplete="off"> clarify</label></fieldset>
+<p><strong>Draft warrant (read-only):</strong> It records the waiting rule the team already follows.</p>
+<label><span class="ask">Your warrant (why)</span><textarea rows="3" autocomplete="off"></textarea></label>
+<p class="stays" hidden>This node stays PROPOSED. Your text goes to the project lead: applying saves it to a feedback file, and sends a queue row only when host.yml maps this project.</p>
+<button type="button" class="draft">Use draft</button>
+<p class="problem" role="alert" hidden></p>
+<p class="fit" role="alert" hidden>Too many effects for one phone prompt: decide some of these in your terminal, or choose fewer.</p></article>
+<article data-id="STORY-0001"><h3>STORY-0001 (story) <span class="title">First run</span></h3>
+<dl><dt>status</dt><dd>PROPOSED</dd><dt>anchors components</dt><dd>none</dd><dt>anchors files</dt><dd>none</dd><dt>anchors symbols</dt><dd>none</dd><dt>relates to</dt><dd>none</dd><dt>supersedes</dt><dd>none</dd><dt>origin</dt><dd>agent</dd><dt>content sha256</dt><dd>2bee3188a21cdde346ccb79dbe324a0ffec86fc5503f81d6165166c7f134541d</dd></dl>
+<pre>
+# STORY-0001&#58; First run
+
+The fixture engine ran once.
+</pre>
+<fieldset><legend>Decision for STORY-0001</legend><label><input type="radio" name="d0-STORY-0001" value="approve" autocomplete="off"> approve</label><label><input type="radio" name="d0-STORY-0001" value="reject" autocomplete="off"> reject</label><label><input type="radio" name="d0-STORY-0001" value="modify" autocomplete="off"> modify</label><label><input type="radio" name="d0-STORY-0001" value="clarify" autocomplete="off"> clarify</label></fieldset>
+<label><span class="ask">Your warrant (why)</span><textarea rows="3" autocomplete="off"></textarea></label>
+<p class="stays" hidden>This node stays PROPOSED. Your text goes to the project lead: applying saves it to a feedback file, and sends a queue row only when host.yml maps this project.</p>
+<p class="problem" role="alert" hidden></p>
+<p class="fit" role="alert" hidden>Too many effects for one phone prompt: decide some of these in your terminal, or choose fewer.</p></article>
+</section>
+<section><h2>Decide these in your terminal</h2>
+<ul><li>ADR-0021 Replaces the kept one: it would supersede a node the person decided (origin user-decision)</li></ul></section>
+<section><h2>Your decisions</h2>
+<p>Press Copy decisions and paste the text into the project's lore session.</p>
+<textarea id="decisions" rows="8" readonly autocomplete="off"></textarea>
+<button type="button" id="copy">Copy decisions</button></section>
+<script type="application/json" id="batch">{"schema": "hacf.lore-review-remote\u002fv1", "batch_id": "review-20261207T050000Z-abababab", "manifest_sha256": "f7146071020eef061e0479f319f9dc87b2647ca49123fd071ef64895d27223c3", "project": "project-a", "nodes": {"ADR-0001": {"sha": "74a5898c99d52cd371190ee815f94c3bf1adb327c064c0f8e57695512b24486c", "effects": [{"id": "CANON-0001", "title": "Alpha writes through the engine", "kind": "supersedes"}, {"id": "CANON-0002", "title": "Beta is append-only", "kind": "supersedes"}]}, "ADR-0032": {"sha": "c14a185ea7c7328170bb056a79886789259935e02ba2d015493a1e9cb66ca689", "effects": [{"id": "ADR-0030", "title": "First member", "kind": "supersedes"}, {"id": "ADR-0031", "title": "Second member", "kind": "supersedes"}]}, "CANON-0003": {"sha": "d135c26fbb7b7989fd01707a9a5757edff1880db86c7affc2094ab6ea902ad8d", "effects": []}, "STORY-0001": {"sha": "2bee3188a21cdde346ccb79dbe324a0ffec86fc5503f81d6165166c7f134541d", "effects": []}}, "drafts": {"CANON-0003": "It records the waiting rule the team already follows."}, "prompt_lines": {"ADR-0001": {"approve": ["ADR-0001:a:{S}", "  supersedes CANON-0001 \"Alpha writes through the engine\"", "  supersedes CANON-0002 \"Beta is append-only\""], "reject": ["ADR-0001:r:{S}"], "modify": ["ADR-0001:m:{S} (feedback to the lead)"], "clarify": ["ADR-0001:c:{S} (feedback to the lead)"]}, "ADR-0032": {"approve": ["ADR-0032:a:{S}", "  supersedes ADR-0030 \"First member\"", "  supersedes ADR-0031 \"Second member\""], "reject": ["ADR-0032:r:{S}"], "modify": ["ADR-0032:m:{S} (feedback to the lead)"], "clarify": ["ADR-0032:c:{S} (feedback to the lead)"]}, "CANON-0003": {"approve": ["CANON-0003:a:{S}"], "reject": ["CANON-0003:r:{S}"], "modify": ["CANON-0003:m:{S} (feedback to the lead)"], "clarify": ["CANON-0003:c:{S} (feedback to the lead)"]}, "STORY-0001": {"approve": ["STORY-0001:a:{S}"], "reject": ["STORY-0001:r:{S}"], "modify": ["STORY-0001:m:{S} (feedback to the lead)"], "clarify": ["STORY-0001:c:{S} (feedback to the lead)"]}}, "header": "Remote batch review-20261207T050000Z-abababab: {N} decisions; manifest f7146071; ", "reason_max": 500}</script>
+<script>
+"use strict";
+(function () {
+  var batch = JSON.parse(document.getElementById("batch").textContent);
+  var nodes = Array.prototype.slice.call(document.querySelectorAll("article[data-id]"));
+  var counter = document.getElementById("counter");
+  var length = document.getElementById("length");
+  var message = document.getElementById("message");
+  var preview = document.getElementById("prompt");
+  var output = document.getElementById("decisions");
+
+  function chosen(node) {
+    return node.querySelector("input[type=radio]:checked");
+  }
+  function words(text) {
+    return text.trim().split(/\s+/).join(" ").toLowerCase();
+  }
+  function warrantOf(node) {
+    return node.querySelector("textarea").value.trim();
+  }
+  function sourceOf(node, warrant) {
+    var draft = batch.drafts[node.dataset.id];
+    return warrant && draft === warrant ? "accepted_draft" : "own";
+  }
+  var ASK = {"": ["Your warrant (why)", ""], "approve": ["Your warrant (why)", ""], "reject": ["Your warrant (why)", ""], "keep": ["Your warrant (why)", ""], "modify": ["What should change (sent to the project lead)", "Say what to change in this node"], "clarify": ["What is unclear (sent to the project lead)", "Say what you need explained"]};
+  function relabel(node) {
+    var stays = node.querySelector(".stays");
+    if (!stays) {
+      return;
+    }
+    var radio = chosen(node);
+    var ask = ASK[radio ? radio.value : ""];
+    node.querySelector(".ask").textContent = ask[0];
+    node.querySelector("textarea").placeholder = ask[1];
+    stays.hidden = !ask[1];
+    var draft = node.querySelector("button.draft");
+    if (draft) {
+      draft.hidden = !!ask[1];
+    }
+  }
+  function promptText() {
+    var lines = [];
+    var count = 0;
+    nodes.forEach(function (node) {
+      var radio = chosen(node);
+      if (!radio) {
+        return;
+      }
+      count += 1;
+      var letter = sourceOf(node, warrantOf(node)) === "accepted_draft" ? "d" : "o";
+      batch.prompt_lines[node.dataset.id][radio.value].forEach(function (line) {
+        lines.push(line.replace("{S}", letter));
+      });
+    });
+    return batch.header.replace("{N}", String(count)) + lines.join("\n");
+  }
+  function build() {
+    var decisions = [];
+    var problems = 0;
+    nodes.forEach(function (node) {
+      var problem = node.querySelector(".problem");
+      problem.hidden = true;
+      var radio = chosen(node);
+      if (!radio) {
+        return;
+      }
+      var warrant = warrantOf(node);
+      var title = node.querySelector(".title").textContent;
+      if (!warrant || words(warrant) === words(title)) {
+        problem.textContent = "This decision needs a warrant (your words, not the title).";
+        problem.hidden = false;
+        problems += 1;
+        return;
+      }
+      decisions.push({
+        id: node.dataset.id,
+        decision: radio.value,
+        warrant: warrant,
+        warrant_source: sourceOf(node, warrant)
+      });
+    });
+    if (problems || !decisions.length) {
+      return null;
+    }
+    return {
+      schema: "hacf.lore-review-decisions/v1",
+      batch_id: batch.batch_id,
+      manifest_sha256: batch.manifest_sha256,
+      decisions: decisions
+    };
+  }
+  function refresh() {
+    var picked = nodes.filter(chosen);
+    var text = picked.length ? promptText() : "";
+    var over = text.length > batch.reason_max;
+    counter.textContent = picked.length + " chosen of " + nodes.length;
+    length.textContent =
+      text.length + " of " + batch.reason_max + " characters in the phone prompt";
+    preview.textContent = text;
+    nodes.forEach(function (node) {
+      node.querySelector(".fit").hidden = !(over && chosen(node));
+    });
+    nodes.forEach(relabel);
+    var data = build();
+    output.value = data ? JSON.stringify(data, null, 2) : "";
+  }
+  nodes.forEach(function (node) {
+    var button = node.querySelector("button.draft");
+    if (button) {
+      button.addEventListener("click", function () {
+        node.querySelector("textarea").value = batch.drafts[node.dataset.id];
+        refresh();
+      });
+    }
+  });
+  document.addEventListener("change", refresh);
+  document.addEventListener("input", refresh);
+  document.getElementById("copy").addEventListener("click", function () {
+    var data = build();
+    if (!data) {
+      message.textContent = "Not copied: choose at least one node and give each a warrant.";
+      return;
+    }
+    var text = JSON.stringify(data, null, 2);
+    output.value = text;
+    function failed(error) {
+      var reason = (error && (error.message || error.name)) || "the browser refused";
+      message.textContent =
+        "Could not copy (" + reason + "). Select the text in the box and copy it.";
+      output.select();
+    }
+    try {
+      if (!navigator.clipboard) {
+        throw new Error("no clipboard access");
+      }
+      navigator.clipboard.writeText(text).then(function () {
+        message.textContent =
+          "Copied " + data.decisions.length + " decisions. Paste them into the lore session.";
+      }, failed);
+    } catch (error) {
+      failed(error);
+    }
+  });
+  refresh();
+})();
+</script>
+</body>
+</html>

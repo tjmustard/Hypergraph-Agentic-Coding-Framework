@@ -241,6 +241,8 @@ def test_missing_config_is_all_defaults(tool, host) -> None:
         "projects": {},
         "ignore_rigs": [],
         "lore_review": [],
+        "lore_review_remote": [],
+        "lore_desk": None,
         "reserve_mb": 2048,
         "reserve_after_minutes": 10,
         "seat_ram_mb": 330,
@@ -328,6 +330,9 @@ PROBLEMS = [
     ("lore_review: {a: b}", "lore_review: expected a list"),
     ("lore_review: [1]", "lore_review[0]: expected a string"),
     ("lore_review: [a]", "lore_review[0]: rig a is not in projects"),
+    ("lore_review_remote: a", "lore_review_remote: expected a list"),
+    ("lore_review_remote: [1]", "lore_review_remote[0]: expected a string"),
+    ("lore_review_remote: [a]", "lore_review_remote[0]: rig a is not in projects"),
     ("reserve_mb: lots", "reserve_mb: expected an integer"),
     ("seat_ram_mb: true", "seat_ram_mb: expected an integer"),
     ("reserve_after_minutes: 0", "reserve_after_minutes: expected a positive integer"),
@@ -371,6 +376,53 @@ def test_lore_review_rigs_in_projects_are_accepted(tool, host) -> None:
     assert (problems, config["lore_review"]) == ([], ["b", "a"])
     done = cli("config", "check")
     assert done.returncode == 0, done.stderr
+
+
+def test_lore_review_remote_rigs_in_projects_are_accepted(tool, host) -> None:
+    """lore_review_remote is read like lore_review; absent it adds nothing to `config check`."""
+    one = host.project("one")
+    host.write_config(f"projects: {{a: {one}}}\n")
+    before = cli("config", "check")
+    config, problems = tool.load_config(host.config)
+    assert (problems, config["lore_review_remote"]) == ([], [])
+    host.write_config(f"projects: {{a: {one}}}\nlore_review_remote: [a]\n")
+    config, problems = tool.load_config(host.config)
+    assert (problems, config["lore_review_remote"]) == ([], ["a"])
+    done = cli("config", "check")
+    assert (done.returncode, done.stdout) == (before.returncode, before.stdout)
+
+
+def test_lore_desk_session_is_accepted_and_absent_changes_nothing(tool, host) -> None:
+    """An optional note for the lead; without it `config check` prints what it did."""
+    host.write_config("{}\n")
+    before = cli("config", "check")
+    assert (before.returncode, before.stdout) == (0, f"host.yml: ok ({host.config})\n")
+    host.write_config("lore_desk: {session: lore-a}\n")
+    config, problems = tool.load_config(host.config)
+    assert (problems, config["lore_desk"]) == ([], {"session": "lore-a"})
+    done = cli("config", "check")
+    assert (done.returncode, done.stdout, done.stderr) == (0, before.stdout, before.stderr)
+
+
+@pytest.mark.parametrize(
+    ("text", "key"),
+    [
+        ('lore_desk: {session: "a b"}', "lore_desk.session: "),
+        ("lore_desk: {session: 3}", "lore_desk.session: "),
+        ('lore_desk: {session: ""}', "lore_desk.session: "),
+        ('lore_desk: {session: "a\\n"}', "lore_desk.session: "),
+        (f"lore_desk: {{session: {'a' * 65}}}", "lore_desk.session: "),
+        ("lore_desk: {other: 1}", "lore_desk.other: unknown key"),
+        ("lore_desk: []", "lore_desk: expected a mapping"),
+        ("lore_desk:", "lore_desk: expected a mapping"),
+    ],
+)
+def test_lore_desk_problems(tool, host, text: str, key: str) -> None:
+    """One line per problem, and the default kept."""
+    host.write_config(text + "\n")
+    config, problems = tool.load_config(host.config)
+    assert len(problems) == 1 and problems[0].startswith(f"host.yml: {key}"), problems
+    assert config["lore_desk"] is None
 
 
 def test_root_without_missions_dir(host) -> None:
@@ -671,7 +723,8 @@ def test_example_config(tool, host) -> None:
     assert data.pop("schema") == "hacf.host-config/v1"
     defaults = tool.load_config(host.config)[0]
     commented = ("heavy_lanes", "swapin_max_kbps", "remote")
-    shown = {key: value for key, value in defaults.items() if key not in commented}
+    shown = {k: v for k, v in defaults.items() if k not in (*commented, "lore_desk")}
+    assert "\n# lore_desk:\n#   session: " in text
     assert data == shown  # every other key, at its default
     assert all(f"\n#   {key}: " in text for key in commented)
     config, problems = tool.load_config(EXAMPLE)

@@ -197,6 +197,22 @@ Before each execute handoff, run `python3 .agents/scripts/hyper_spec.py lint --m
 compiled slice that records no score, or less than 9/10, goes back to resolve, never to the
 builder.
 
+**The tags.** Every row that carries one slice's build or audit work is created **and** handed off
+with `--tags mission:<mission>,slice:<id>`:
+
+```sh
+rig queue handoff <your-qitem> --to <address> --summary "<stage>: <feature>" --body-file "$BODY" \
+  --tags "mission:<mission>,slice:<SPEC id>"
+```
+
+`<mission>` is the mission's directory name under `missions/` (for example `v0612`); `<id>` is the
+`id` in the slice SPEC's frontmatter (for example `slice:OPR.99.0.25.7`), the only valid form: a
+directory-name tag is unreadable. `rig queue handoff` does not carry tags over by itself, so repeat
+them each time, and give a `rig queue create` for slice work the same `--tags`. Once the slice's
+commit exists, close its last row (`rig queue update <qitem> --state done --closure-reason
+no-follow-on`, or a handoff to the next stage). The context guard reads these tags to tell whose
+uncommitted files are in the tree; a slice row without them blocks restarts until it closes.
+
 **The brief.** `bin/brief.sh` in this rig spec writes the execute and audit brief from your run
 record. Copy it once to `~/.hacf/<rig>/bin/` and run it from there:
 
@@ -312,6 +328,22 @@ occupant.
 no seat — you included — approves, rejects, retires, reopens or reviews it (`protocol.md`,
 "Lore"), and under `builtin:yolo` the project's gate hook denies those verbs. Collect the lore
 decisions the audits list and bring them to the person as one batch.
+
+Every `question-for-tj` lore row names the project's lore session (`lore_desk.session` in the host
+config, else ask the operator) and carries exactly two paste blocks:
+
+1. the edits to make, ending with the sentence `Show the diff and stop.`
+2. this line alone:
+
+   ```text
+   /hyper-lore-approve <ID>
+   ```
+
+You never paste them yourself, and you never name a session in a tracked file.
+
+A row for a remote batch says where the lore session saves the pasted decisions:
+`.agents/state/lore/remote/<batch_id>.decisions.json`, and nowhere else.
+`.agents/state/lore/review-exports/` belongs to the terminal path.
 
 ## What only you do
 

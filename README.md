@@ -22,11 +22,12 @@
 - host operations: a heavy-job scheduler, pause, resume, park and restore across rigs (v0.6.8);
 - a README standard with its checker, safety guards and procedural bulk lore approval (v0.6.9);
 - rig state continuity, two-lane host scheduling with memory measurement, and fixes to the watcher and context guard (v0.6.10);
-- remote CPU test runners: allow-listed jobs run on a machine you set up, with local fallback (v0.6.11).
+- remote CPU test runners: allow-listed jobs run on a machine you set up, with local fallback (v0.6.11);
+- lore approval from your phone, drafted warrants, lore consolidation, a per-seat dirty-tree guard and per-seat Compact instructions (v0.6.12).
 <!-- /hacf:pitch -->
 
 <p align="center">
-    <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/releases/latest"><img src="https://img.shields.io/badge/release-v0.6.11-blue" alt="Latest Release"/></a>
+    <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/releases/latest"><img src="https://img.shields.io/badge/release-v0.6.12-blue" alt="Latest Release"/></a>
     <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/stargazers"><img src="https://img.shields.io/github/stars/tjmustard/Hypergraph-Agentic-Coding-Framework?style=social" alt="GitHub stars"/></a>
     <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/blob/main/LICENSE"><img src="https://img.shields.io/github/license/tjmustard/Hypergraph-Agentic-Coding-Framework" alt="License"/></a>
 </p>
@@ -192,6 +193,15 @@ What each release added or changed, oldest first. [CHANGELOG.md](CHANGELOG.md) h
 - A job's payload is an exact tree of the work tree, scanned before it ships, with the public `v*` history bundled where the project declares it; a hit refuses the job (exit 2), and a scan that cannot answer runs it here.
 - When a runner is down, blocked or busy too long, the job falls back to the local queue; a job that was sent never also runs here.
 - `hacf-host.py runner check <name>` is a read-only look at a runner, and `job status` shows runners, the remote queue and the last 24 hours' local fallbacks.
+
+### Lore from your phone, consolidation, the per-seat guard and Compact instructions (v0.6.12)
+
+- Drafted warrants, single-node and batch lore approval from a phone, and lore consolidation are on.
+- Two things you do first: list a project in `host.yml`'s `lore_review_remote` for the remote batch, and run `seat-config-upgrade.py apply` for Compact instructions (OpenRig 0.7.21+).
+- A single-node warrant that begins `Approved: <id>`, or equals the page's example, is refused, and the terminal bulk page's example is unchanged. `auto` is refused for every gated lore verb.
+- A seat drafts consolidated lore with `/hyper-lore-consolidate`, only you approve it, and a superseded node can be reopened.
+- The context guard judges a dirty project tree per seat, so one seat's uncommitted slice no longer blocks another's restart.
+- The team's culture file and every compaction core carry a licence-first rule for third-party code.
 
 ## ⚡ Get Started
 
@@ -643,9 +653,26 @@ The engine caps spending per phase (`autonomy.max_budget_usd_per_phase`) and per
 - Host operations: a caller that stops reading a remote job's output blocks the relay, and Ctrl-C waits behind it.
 - Host operations: the runner entry is checked against Python 3.9 by syntax only, because no 3.9 interpreter was available.
 - Host operations: HACF's own `check` is not a verdict on macOS, and the `linux_only` and `needs_git_history` markers are applied to no test.
-- Host operations: `runner check` and remote placement honour a cached `blocked_until`, so a block lifted early reads `blocked` until the stored time.
 - Host operations: a remote job from a clone whose `origin` is not the published repository is refused (exit 2); run it from the main checkout or a public clone.
 - `--readme-kit` with `--files=`, `--mode=skills`, `--mode=ide` or `--mode=repair` writes no kit file and does not say so.
+- `hyper_readme.py check --release` does not check a Built entry that covers a range of versions for a DOI.
+- `dev/scripts/check.sh` and `check_env.sh` are tested with BSD-like fakes only; no macOS run was made.
+- `seat-config-upgrade.py` keeps a locally edited `OPS.md`, which then gets none of this release's OPS text.
+- Host operations: without `--refresh`, remote placement and `runner check` honour a cached block time, now labelled cached.
+- Lore: a consolidated node inside another consolidated node hides its own members on the review page.
+- Lore: the remote review page proposes no rounds for a batch whose prompt is over 500 characters; split it by hand as `docs/Lore.md` describes.
+- Lore: the review pages are not fitted to a phone's width, and the terminal page's heading is the raw project path.
+- Host operations: an idle point drains the queue and does not quiesce it, so new work can start right after it.
+- `slice create --order` appends a slice out of order, and the lint does not report it.
+- The order in which a seat restores itself after a compaction is unproven.
+- Under a home folder that is itself a repository, the on-demand walk is not limited to the project.
+- Host operations: a heavy process started outside the scheduler is invisible to it.
+- The context guard's "cannot attribute" alert can repeat daily for an idle seat whose sample is attributed.
+- Compact instructions have not run on a live seat, the KEEP hook's command has not run inside Claude Code, and that the keys reach a seat only when its rig is created was measured for one key only.
+- A seat's launch line is judged only on OpenRig 0.7.30; on any other version it reads `review (unknown-source)` and nothing is added.
+- Two rig spec copies with one rig name share one compact record, and a failed installer rename leaves a record for a missing copy.
+- `HACF-install.sh --rig` adds the system-prompt key only; the hook stays `review` until `apply` runs on the launched rig.
+- Lore: a remote apply prompt the person refuses leaves its single-use 300 s ticket bound to that batch and those bytes.
 - **Per-seat models** (v0.6.6): build-execute (`claude-sonnet-5-5`, medium) and desk-scribe (`claude-haiku-5-5`) ship as tiered defaults because they held in the H5 experiment; every other seat, including orch-lead, stays on `claude-opus-5-5`. The result is directional, in API list-price dollars, not the bill (`dev/telemetry/h5-v066.md`). The shipped model ids age while HACF is parked: override a retired id in `overrides.yml`. A fresh `rig up` runs each seat on the harness default until the commands seat-config-upgrade prints are run, and restoring to v0.6.5 leaves `overrides.yml`, which v0.6.5 does not read.
 - **Live seats' first-turn context** (about 48.7k-50.4k tokens) is above the headless probe's 36.9k-41.9k; not re-measured in v0.6.6.
 
@@ -681,6 +708,7 @@ The plan is kept in [docs/ROADMAP.md](docs/ROADMAP.md).
 - v0.6.9: the README standard (`hyper_readme.py check`, `/hyper-readme-kit`), safety guards (the lore origin gate, stricter git hooks, a grant lint, seat-rule merging, never-read denies, per-role git ban lists), procedural bulk lore approval, language-aware rules, OpenRig 0.7.26 accepted, and fixes to the park re-check and the host log
 - v0.6.10: rig state continuity (`hacf-state.py`), two-lane heavy-job scheduling with memory and GPU measurement (off by default), the opt-in README kit and other kit fixes, and fixes to the watcher and context guard
 - v0.6.11: remote CPU test runners (`job run --runner`, the pre-ship scan, the runner entry, `runner check`, local fallback, and `check.sh` on macOS)
+- v0.6.12: lore approval from a phone (single node and batch), drafted warrants, lore consolidation, the per-seat dirty-tree guard, per-seat Compact instructions, and the carried fixes
 
 ### Planned
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -284,6 +285,10 @@ def _summary(row: dict) -> str:
     return argv[argv.index("--summary") + 1]
 
 
+def _utc_now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
 def _assert_row_argv(row: dict, summary: str, evidence: str) -> None:
     """Check the exact R20 argv: queue create, source, destination, summary, body, evidence."""
     argv = row["argv"]
@@ -320,6 +325,46 @@ def test_pass_patch_is_accepted_and_the_update_row_is_exact(w: Watch) -> None:
     assert (w.state / "last-run").exists()
     assert len(w.history()) == 1
     assert list(w.tmpdir.iterdir()) == []  # $T removed
+
+
+@pytest.mark.parametrize("before", ["2026-01-01T06:20:00Z", None, "garbage\nlines"])
+def test_the_host_change_row_names_its_window(before: str | None, w: Watch) -> None:
+    """Between the previous run's last-run and this run's start."""
+    w.state.mkdir()
+    oc.watch_installed(w.state, "0.1.0")
+    if before is not None:
+        (w.state / "last-run").write_text(f"{before}\n", encoding="utf-8")
+    (w.stub / "rig.version").write_text("0.1.1", encoding="utf-8")
+    w.mem(100)
+    start = _utc_now()
+    proc = w.run()
+    assert proc.returncode == 0, proc.stderr
+    (row,) = [r for r in w.rows() if _summary(r) == "OpenRig host: 0.1.0 -> 0.1.1"]
+    print(row["body"])  # the notice, for the slice proof
+    first = row["body"].splitlines()[0]
+    prev = before if before and "\n" not in before else "unknown (no earlier run)"
+    found = re.fullmatch(
+        r"The host's OpenRig changed from 0\.1\.0 to 0\.1\.1 between (.+) and (\S+) "
+        r"\(the watcher runs daily, and only while you are logged in\)\.",
+        first,
+    )
+    assert found, first
+    assert found[1] == prev and start <= found[2] <= _utc_now()
+
+
+def test_an_accept_and_a_self_test_of_it_in_one_run(w: Watch) -> None:
+    """The run accepts V, the host reports V, and the self-test judges this run's result."""
+    w.plan({"verdict": "PASS", "accept": "accepted", "rc": 0})
+    (w.stub / "rig.version").write_text(CAND, encoding="utf-8")
+    proc = w.run()
+    assert proc.returncode == 0, proc.stderr
+    assert len(w.compat_calls()) == 1
+    assert [_summary(r) for r in w.rows()] == [f"OpenRig {CAND}: accepted locally (watcher)"]
+    lines = (w.state / "history.log").read_text().splitlines()
+    accept = next(i for i, ln in enumerate(lines) if ln.startswith(f"{CAND} accepted "))
+    (selftest,) = [i for i, ln in enumerate(lines) if ln.startswith("selftest ")]
+    assert lines[selftest].split()[:3] == ["selftest", CAND, "recorded-watcher"]
+    assert accept < selftest
 
 
 def test_registry_is_passed_through(w: Watch) -> None:

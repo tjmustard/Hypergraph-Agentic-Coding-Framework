@@ -50,7 +50,7 @@
 # leg's full output goes to a log, and pytest's junit XML next to it, in a run dir
 # $HACF_LOG_DIR/<UTC %Y%m%dT%H%M%SZ>-<pid> (HACF_LOG_DIR defaults to
 # ${XDG_STATE_HOME:-~/.local/state}/hacf/check-logs); only the newest 10 run dirs are kept (older
-# ones are removed by exact name; nothing else there is touched). The terminal gets one summary
+# ones are removed by exact name; nothing else there is touched; hacf_run_dirs lists them). The terminal gets one summary
 # per leg from dev/scripts/summarize_pytest.py: status, counts, failing ids with the tail of their
 # tracebacks, and the log path; with no junit XML, the log's last 40 lines.
 # HACF_CHECK_VERBOSE=1 also prints every leg's full output as it runs (the release gate sets it).
@@ -164,14 +164,12 @@ LOGROOT=${HACF_LOG_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/hacf/check-logs}
 RUN_DIR=$LOGROOT/$(date -u +%Y%m%dT%H%M%SZ)-$$
 mkdir -p -- "$LOGROOT"
 mkdir -m 0700 -- "$RUN_DIR"
-# Run dirs only: real directories (never a symlink) named like RUN_DIR, removed one exact path
-# at a time; no glob reaches rm.
+# Run dirs only (hacf_run_dirs: real directories, never a symlink, named like RUN_DIR), removed
+# one exact path at a time; no glob reaches rm.
 runs=()
 while IFS= read -r -d '' name; do
-    if [[ $name =~ ^[0-9]{8}T[0-9]{6}Z-[0-9]+$ && -d $LOGROOT/$name && ! -L $LOGROOT/$name ]]; then
-        runs+=("$name")
-    fi
-done < <(find "$LOGROOT" -mindepth 1 -maxdepth 1 -type d -printf '%f\0' | sort -z)
+    runs+=("$name")
+done < <(hacf_run_dirs "$LOGROOT")
 for ((i = 0; i < ${#runs[@]} - 10; i++)); do
     rm -rf -- "${LOGROOT:?}/${runs[i]}"
 done

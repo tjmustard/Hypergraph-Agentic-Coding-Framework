@@ -15,6 +15,7 @@ from test_check import project, report
 TEMPLATES = REPO_ROOT / ".agents" / "schemas" / "project-templates"
 SKILL = REPO_ROOT / ".agents" / "skills" / "hyper-init" / "SKILL.md"
 PLACEHOLDER_RE = re.compile(r"\{\{[A-Z0-9_]+\}\}")
+CITATION_RE = re.compile(r"\{\{CITATION[^}]*\}\}")
 # The fixed map a filled project uses. Every value is invented.
 VALUES = {
     "{{PROJECT_NAME}}": "Widget",
@@ -67,10 +68,11 @@ def test_filled_templates_pass_check_once_released(tmp_path: Path) -> None:
             "CHANGELOG.md": released_changelog(fill(template("CHANGELOG.md"))),
         },
     )
-    for args in ((), ("--release", "v0.1.0")):
+    no_tag = "DOI move to Built not checked: no v* tag"
+    for args, warnings in (((), []), (("--release", "v0.1.0"), [no_tag])):
         result = report(tmp_path, root, *args)
         assert (result["exit"], result["status"]) == (0, "pass"), result["problems"]
-        assert result["warnings"] == [] and result["problems"] == []
+        assert result["warnings"] == warnings and result["problems"] == []
         assert result["released"] == ["v0.1.0"]
         assert result["lists"] == dict.fromkeys(
             ("pitch", "features", "built", "roadmap"), ["v0.1.0"]
@@ -188,7 +190,31 @@ def test_hyper_init_names_every_template_placeholder_and_keeps_the_date() -> Non
     for name in ("README.md", "ROADMAP.md"):
         for placeholder in sorted(set(PLACEHOLDER_RE.findall(template(name)))):
             assert f"`{placeholder}`" in interview, f"{name}: {placeholder}"
+        for placeholder in sorted(set(CITATION_RE.findall(template(name)))):
+            assert f"`{placeholder}`" in interview, f"{name}: {placeholder}"
+    assert "remove that line" in interview
+    assert "citation line" in skill_step("Step 3 —")
     assert "YYYY-MM-DD" in skill_step("Step 3 —")
+
+
+def test_a_project_with_no_citation_keeps_no_placeholder(tmp_path: Path) -> None:
+    """With "no citation" chosen, the citation line is removed and no placeholder is left."""
+    text = fill(template("README.md"))
+    lines = text.splitlines(keepends=True)
+    kept = [line for line in lines if not CITATION_RE.search(line)]
+    assert len(lines) - len(kept) == 1
+    filled = "".join(kept)
+    assert "{{" not in filled
+    root = project(
+        tmp_path / "p",
+        {
+            "README.md": filled,
+            "docs/ROADMAP.md": released_roadmap(fill(template("ROADMAP.md"))),
+            "CHANGELOG.md": released_changelog(fill(template("CHANGELOG.md"))),
+        },
+    )
+    problems = report(tmp_path, root)["problems"]
+    assert [p for p in problems if "{{" in p["text"] or "placeholder" in p["text"]] == []
 
 
 def test_the_day_one_mismatch_and_the_release_edits_are_stated() -> None:

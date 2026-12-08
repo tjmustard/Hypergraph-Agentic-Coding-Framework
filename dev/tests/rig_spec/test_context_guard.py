@@ -447,13 +447,13 @@ def test_no_lead_entry(world: World) -> None:
 def test_modified_tracked_file(world: World) -> None:
     """A modified tracked file blocks every seat."""
     (world.root / "README").write_text("changed\n")
-    assert_no_restart(world, world.run(apply=True), f"uncommitted work in {world.root}")
+    assert_no_restart(world, world.run(apply=True), NOT_ATTRIBUTED % ("README", world.root))
 
 
 def test_untracked_file(world: World) -> None:
     """An untracked file blocks every seat."""
     (world.root / "new.txt").write_text("x\n")
-    assert_no_restart(world, world.run(apply=True), f"uncommitted work in {world.root}")
+    assert_no_restart(world, world.run(apply=True), NOT_ATTRIBUTED % ("new.txt", world.root))
 
 
 SPEC_SEAT = "spec-resolve@hacf"
@@ -502,8 +502,9 @@ def test_dirty_second_worktree(world: World, where: str) -> None:
         (wt / "new.txt").write_text("x\n")
     world.ps([lead(), seat(), spec_seat(tokens=190000)])
     result = world.run(apply=True)
-    assert_no_restart(world, result, f"uncommitted work in {wt}")
-    assert f"reason=uncommitted work in {wt}" in world.line_for(SPEC_SEAT)
+    held = NOT_ATTRIBUTED % ("README" if where == "tracked" else "new.txt", wt)
+    assert_no_restart(world, result, held)
+    assert f"reason={held}" in world.line_for(SPEC_SEAT)
 
 
 def test_spec_active_in_second_worktree(world: World) -> None:
@@ -787,8 +788,8 @@ def test_real_layout_untracked_blocks_everyone(world: World) -> None:
     resolve = stale_node(world, "spec.resolve", SPEC_SEAT, 310000, profile="resolve")
     world.ps([lead(), audit_stale(world), resolve])
     result = world.run(apply=True)
-    assert_no_restart(world, result, f"uncommitted work in {root}", OTHER)
-    assert f"reason=uncommitted work in {root}" in world.line_for(SPEC_SEAT)
+    assert_no_restart(world, result, NOT_ATTRIBUTED % ("notes.txt", root), OTHER)
+    assert f"reason={NOT_ATTRIBUTED % ('notes.txt', root)}" in world.line_for(SPEC_SEAT)
 
 
 def test_reread_applies_attribution(world: World) -> None:
@@ -1703,3 +1704,560 @@ def test_no_sample_check_never_changes_a_restart(
     ]
     assert "action=restart" in world.line_for(SEAT)
     assert list(unknown_since(world)) == ([SEAT] if flagged else [])
+
+
+# --- v0.6.12: OpenRig's shared-folder attribution and the alert's wording (OPR.99.0.25.4) ---
+
+FOLDER_SID = "dddddddd-0000-0000-0000-000000000000"
+FOLDER_SAMPLED_AT = "2026-11-24T03:02:00.000Z"  # after LAUNCH_AFTER_SAMPLE
+LAUNCH_AFTER_FOLDER_SAMPLE = "2026-11-24T03:03:00.000Z"
+SHARED_PARAGRAPH = (
+    "No context sample since launch: these seats' samples land in OpenRig's per-folder file "
+    "state/context-usage/project.json, which carries one seat's session id, so the other seats "
+    "in that folder look unsampled. This is OpenRig's shared-folder attribution (OpenRig issue "
+    "#4459), not a missing collector; the status line works.\n\n"
+)
+TODAYS_CAUSE = "OpenRig's context collector is not in these seats' status line"
+
+
+def unknown_alert_body(w: World, *nodes: dict) -> str:
+    """Run an applying tick over nodes whose first seat is past the threshold; the alert's body."""
+    w.ps([lead(), *nodes])
+    result = w.run(apply=True)
+    assert result.returncode == 0, result.stderr
+    assert len(alert_creates(w)) == 2 and today_marker(w).exists(), w.log_lines
+    assert not any("unknown tracking failed" in ln for ln in w.log_lines), w.log_lines
+    return (w.fake / "bodies.log").read_text()
+
+
+def folder_sample(w: World, sampled_at: str = FOLDER_SAMPLED_AT) -> Path:
+    """The per-folder sidecar of the world's project root, carrying another seat's session id."""
+    return sidecar(w, "project.json", FOLDER_SID, 1000, sampled_at=sampled_at)
+
+
+def test_shared_folder_cause_named(world: World) -> None:
+    """MR 2: a folder sample after the launch names the shared-folder cause, and only it."""
+    n = unsampled_seat(world)
+    folder_sample(world)
+    write_unknown_since(world, 61, seat=SEAT)
+    body = unknown_alert_body(world, n)
+    assert "shared-folder attribution" in body and "#4459" in body
+    assert "state/context-usage/project.json" in body
+    assert SHARED_PARAGRAPH in body
+    assert TODAYS_CAUSE not in body
+    assert FOLDER_SID not in body and "someone-else" not in body and "https://" not in body
+
+
+def test_shared_folder_file_older_than_launch_keeps_todays_cause(world: World) -> None:
+    """MR 2: a folder sample from before the launch is not shared-folder."""
+    n = unsampled_seat(world)
+    folder_sample(world, SAMPLED_AT)
+    write_unknown_since(world, 61, seat=SEAT)
+    body = unknown_alert_body(world, n)
+    assert "claude-status-line.md" in body and TODAYS_CAUSE in body
+    assert "#4459" not in body
+
+
+def test_shared_folder_no_launch_time_keeps_todays_cause(world: World) -> None:
+    """MR 2: without a launch time the folder sample proves nothing."""
+    usage_dir(world)
+    folder_sample(world)
+    usage = {"availability": "unknown", "fresh": False}
+    write_unknown_since(world, 61, seat=SEAT)
+    body = unknown_alert_body(
+        world, seat(state="running", contextUsage=usage, resumeToken=LAUNCH_SID)
+    )
+    assert TODAYS_CAUSE in body and "#4459" not in body
+
+
+@pytest.mark.parametrize("content", ["not json", "[1]", "[" * 200000], ids=["text", "list", "deep"])
+def test_shared_folder_unreadable_file_keeps_todays_cause(world: World, content: str) -> None:
+    """MR 2: an unreadable or non-object folder file keeps today's cause and raises nothing."""
+    # no resumeToken: the no-sample check then reads no sidecar, so only the cause choice does
+    n = unsampled_seat(world, resumeToken=None)
+    (usage_dir(world) / "project.json").write_text(content)
+    write_unknown_since(world, 61, seat=SEAT)
+    body = unknown_alert_body(world, n)
+    assert TODAYS_CAUSE in body and "#4459" not in body
+
+
+def test_mixed_causes_name_their_seats(world: World) -> None:
+    """MR 2: with both causes, each paragraph starts with the seats it covers."""
+    shared = unsampled_seat(world)
+    missing = node(
+        "build.audit",
+        OTHER,
+        state="running",
+        startupCompletedAt=LAUNCH_AFTER_FOLDER_SAMPLE,
+        contextUsage={"availability": "unknown", "fresh": False},
+        resumeToken=LAUNCH_SID,
+    )
+    folder_sample(world)
+    path = write_unknown_since(world, 61, seat=SEAT)
+    state = json.loads(path.read_text())
+    state[OTHER] = dict(state[SEAT])
+    path.write_text(json.dumps(state))
+    body = unknown_alert_body(world, shared, missing)
+    assert f"seats: {SEAT}\n" + SHARED_PARAGRAPH in body
+    assert f"seats: {OTHER}\nNo context sample since launch: {TODAYS_CAUSE}" in body
+
+
+def test_alert_wording_is_true(world: World) -> None:
+    """MR 3: the alert says what the guard does with the listed seats."""
+    write_unknown_since(world, 61)
+    body = unknown_alert_body(world, unknown_node(world))
+    assert "The context guard cannot attribute a current context sample to these seats:" in body
+    assert (
+        "The guard never restarts a seat it cannot attribute a sample to. A seat listed only for "
+        "having no sample since its launch can still be restarted on an earlier sample that passes "
+        "the stale-sample rule."
+    ) in body
+    assert "so it does not cap them" not in body
+
+
+def test_no_sample_check_failure_is_noted_and_changes_nothing(world: World) -> None:
+    """MR 5: a raising no-sample check is noted; the over-cap seat is decided as without it."""
+    directory = usage_dir(world)
+    usage = dict(known_usage(), totalInputTokens=200000)
+    n = seat(contextUsage=usage, startupCompletedAt=LAUNCH_AFTER_SAMPLE, resumeToken=LAUNCH_SID)
+    world.ps([lead(), n])
+    assert world.run().returncode == 0
+    without = world.line_for(SEAT).split(" ", 1)[1]
+    assert "action=would-restart" in without
+    before = len(world.log_lines)
+    (directory / "deep.json").write_text("[" * 200000)  # json raises RecursionError
+    result = world.run()
+    assert result.returncode == 0, result.stderr
+    new = world.log_lines[before:]
+    assert sum("note=no-sample check failed (RecursionError" in ln for ln in new) == 1, new
+    assert [ln.split(" ", 1)[1] for ln in new if f"seat={SEAT} " in ln] == [without]
+    assert SEAT not in unknown_since(world)
+
+
+# --- v0.6.12: the per-seat dirty-tree guard's ownership contract, tests first (OPR.99.0.25.5) ---
+
+LIVE_STATES = "pending,in-progress,blocked"
+NOT_ATTRIBUTED = "uncommitted work not attributed to another seat's slice: %s in %s"
+
+
+def slice_spec(
+    w: World,
+    mission: str,
+    dirname: str,
+    slice_id: str,
+    touches: list[str],
+    *,
+    status: str = "active",
+    root: Path | None = None,
+    commit: bool = True,
+) -> Path:
+    """Write one slice SPEC.md with its frontmatter into a root and commit it."""
+    root = root or w.root
+    rel = f"missions/{mission}/slices/{dirname}/SPEC.md"
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    front = {
+        "id": slice_id,
+        "slice": dirname,
+        "mission": mission,
+        "status": status,
+        "hacf_touches": touches,
+    }
+    path.write_text(f"---\n{yaml.safe_dump(front, sort_keys=False)}---\nA slice.\n")
+    if commit:
+        _git(root, "add", "--", rel)
+        _git(root, "commit", "-q", "-m", slice_id)
+    return path
+
+
+def row(
+    qitem: str,
+    dest: str,
+    *,
+    source: str | None = LEAD,
+    tags: list[str] | None = None,
+    state: str = "in-progress",
+    handed_off_from: str | None = None,
+) -> dict:
+    """One queue row."""
+    return {
+        "qitemId": qitem,
+        "state": state,
+        "destinationSession": dest,
+        "sourceSession": source,
+        "tags": tags,
+        "handedOffFrom": handed_off_from,
+    }
+
+
+def on_slice(slice_id: str = "S.1", mission: str = "m1") -> list[str]:
+    """The tags of a row on one slice."""
+    return [f"mission:{mission}", f"slice:{slice_id}"]
+
+
+def serve_rows(w: World, session: str, rows: list[dict]) -> None:
+    """Serve these rows for one destination."""
+    w.put(f"queue-{session}.json", json.dumps(rows))
+
+
+def dirty(w: World, relpath: str, text: str = "x\n", root: Path | None = None) -> None:
+    """Write an untracked or modified file."""
+    path = (root or w.root) / relpath
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def ownership_reads(w: World) -> list[list[str]]:
+    """The queue reads of the ownership rules: the calls that carry --limit."""
+    return [c for c in w.calls if "--limit" in c]
+
+
+def audit_seat(tokens: int = 200000) -> dict:
+    """The build-audit entry; under the cap it is a seat but never a candidate."""
+    return node("build.audit", OTHER, tokens)
+
+
+def reason_of(w: World, session: str) -> str:
+    """The reason on a seat's one log line."""
+    return w.line_for(session).split(" reason=", 1)[1]
+
+
+def assert_skips(w: World, reason: str, session: str = SPEC_SEAT) -> None:
+    """Under --apply nothing is launched and the seat's reason is exactly this one."""
+    assert_no_restart(w, w.run(apply=True), reason, session)
+    assert reason_of(w, session) == reason
+
+
+def assert_would_restart(w: World, ending: str, session: str = SPEC_SEAT) -> None:
+    """The dry run would restart the seat and its reason ends as given."""
+    result = w.run()
+    assert result.returncode == 0, result.stderr
+    assert "action=would-restart" in w.line_for(session), w.log_lines
+    assert reason_of(w, session).endswith(ending), w.log_lines
+
+
+def builder_on_s1(w: World, *, qitem: str = "q-b", touches: tuple[str, ...] = ("src/**",)) -> None:
+    """The reported shape: build-execute holds S.1, src/a.py is dirty, resolve is the candidate."""
+    slice_spec(w, "m1", "01-a", "S.1", list(touches))
+    serve_rows(w, SEAT, [row(qitem, SEAT, tags=on_slice())])
+    dirty(w, "src/a.py")
+    w.ps([lead(), seat(), spec_seat()])
+
+
+def test_tj1_builder_dirty_resolve_restarts(world: World) -> None:
+    """Rule 1: the builder's slice explains the dirt, so idle rowless resolve restarts."""
+    builder_on_s1(world)
+    assert_would_restart(world, f", tree dirty: 1 paths attributed to {SEAT} (q-b, slice S.1)")
+
+
+def test_tj2_resolve_holding_a_row_is_skipped(world: World) -> None:
+    """Rule 2a: a seat holding a row is skipped, as today."""
+    builder_on_s1(world)
+    serve_rows(world, SPEC_SEAT, [row("q-x", SPEC_SEAT, tags=on_slice())])
+    assert_skips(world, "holds queue rows (q-x)")
+
+
+def test_tj2_resolve_rowless_dirt_outside_every_slice(world: World) -> None:
+    """Rule 2b: one path no live slice explains blocks the seat and is named."""
+    builder_on_s1(world)
+    dirty(world, "other/x.txt")
+    assert_skips(world, NOT_ATTRIBUTED % ("other/x.txt", world.root))
+
+
+def test_r4_source_of_a_row_to_the_lead(world: World) -> None:
+    """Rule 2c: resolve's handed-off edits stay its own while the row lives."""
+    slice_spec(world, "m1", "01-a", "S.1", ["src/**"])
+    serve_rows(world, LEAD, [row("q-r", LEAD, source=SPEC_SEAT, tags=on_slice())])
+    dirty(world, "src/a.py")
+    world.ps([lead(), spec_seat()])
+    assert_skips(
+        world, f"last handoff source of q-r (slice S.1, held by {LEAD}); its scope is dirty"
+    )
+
+
+def test_r4_builder_after_handoff_to_audit(world: World) -> None:
+    """F1 a: the builder that handed to the audit is not restarted over its own edits."""
+    slice_spec(world, "m1", "01-a", "S.1", ["src/**"])
+    serve_rows(world, OTHER, [row("q-a", OTHER, source=SEAT, tags=on_slice())])
+    dirty(world, "src/a.py")
+    world.ps([lead(), seat(), audit_seat(1000)])
+    assert_skips(
+        world, f"last handoff source of q-a (slice S.1, held by {OTHER}); its scope is dirty", SEAT
+    )
+
+
+def test_r4_builder_after_audit_fail_handback(world: World) -> None:
+    """F1 c: the audit that handed a FAIL back is not restarted while the slice is dirty."""
+    slice_spec(world, "m1", "01-a", "S.1", ["src/**"])
+    serve_rows(world, SEAT, [row("q-f", SEAT, source=OTHER, tags=on_slice())])
+    dirty(world, "src/a.py")
+    world.ps([lead(), seat(), audit_seat()])
+    assert_skips(
+        world, f"last handoff source of q-f (slice S.1, held by {SEAT}); its scope is dirty", OTHER
+    )
+
+
+def test_ownership_queue_read_failed(world: World) -> None:
+    """Rule 3: one seat's failed queue read leaves ownership unknown."""
+    builder_on_s1(world)
+    world.ps([lead(), seat(), spec_seat(), audit_seat(1000)])
+    serve_rows(world, OTHER, [])
+    world.put(f"queue-{OTHER}.exit", "1")
+    assert_skips(world, f"ownership unknown (queue read failed: {OTHER})")
+
+
+def test_ownership_queue_read_truncated(world: World) -> None:
+    """Rule 3: a read that fills its limit of 200 is truncated."""
+    builder_on_s1(world)
+    world.ps([lead(), seat(), spec_seat(), audit_seat(1000)])
+    serve_rows(world, OTHER, [row(f"q-{n}", OTHER) for n in range(200)])
+    assert_skips(world, f"ownership unknown (queue read truncated: {OTHER})")
+
+
+def test_ownership_git_status_unreadable(world: World) -> None:
+    """Rule 3: the -z status failing, after today's status read worked, is unknown."""
+    builder_on_s1(world)
+    wrapper = world.tmp / "bin" / "git"
+    wrapper.write_text(
+        '#!/usr/bin/env bash\ncase " $* " in *" status "*" -z "*) exit 128 ;; esac\n'
+        'exec /usr/bin/git "$@"\n'
+    )
+    wrapper.chmod(0o755)
+    assert_skips(world, f"ownership unknown (git status unreadable: {world.root})")
+
+
+def test_ownership_row_with_no_source(world: World) -> None:
+    """Rule 3: a handed-off row that names no source blocks every candidate."""
+    builder_on_s1(world)
+    world.ps([lead(), seat(), spec_seat(), audit_seat(190000)])
+    serve_rows(world, LEAD, [row("q-n", LEAD, source=None, handed_off_from="q-old")])
+    assert_skips(world, "ownership unknown (q-n: no source)")
+    assert reason_of(world, OTHER) == "ownership unknown (q-n: no source)"
+
+
+def test_ownership_source_row_without_a_readable_slice(world: World) -> None:
+    """Rule 3: unknown means blocked for the source of a row with no readable slice."""
+    builder_on_s1(world)
+    serve_rows(world, LEAD, [row("q-u", LEAD, source=SPEC_SEAT, tags=None)])
+    assert_skips(world, "ownership unknown (source of q-u; slice unreadable)")
+
+
+def test_clean_tree_with_a_broken_slice_row_restarts_as_today(world: World) -> None:
+    """F4, R0: ownership is never evaluated on a clean tree."""
+    serve_rows(world, SEAT, [row("q-b", SEAT, source=SPEC_SEAT, tags=on_slice("NOPE"))])
+    world.ps([lead(), seat(), spec_seat()])
+    assert_would_restart(world, "idle at a durable point")
+    assert ownership_reads(world) == []
+
+
+def test_ownership_reads_are_per_destination_and_limited(world: World) -> None:
+    """F3, L1: one read per seat in ps, with its destination, the live states and a limit."""
+    dirty(world, "other/x.txt")
+    world.ps([lead(), seat(), spec_seat(), audit_seat(1000)])
+    result = world.run()
+    assert result.returncode == 0, result.stderr
+    reads = ownership_reads(world)
+    assert sorted(arg(c, "--destination") for c in reads) == sorted(
+        [LEAD, SEAT, SPEC_SEAT, OTHER]
+    ), world.calls
+    for c in reads:
+        assert c[:2] == ["queue", "list"] and "--json" in c, c
+        assert arg(c, "--state") == LIVE_STATES and arg(c, "--limit") == "200", c
+
+
+def test_dirt_spanning_two_slices_is_not_attributed(world: World) -> None:
+    """F5: paths that fit only two slices together belong to neither commit."""
+    builder_on_s1(world)
+    slice_spec(world, "m1", "02-b", "S.2", ["lib/**"])
+    serve_rows(world, OTHER, [row("q-2", OTHER, tags=on_slice("S.2"))])
+    dirty(world, "lib/b.py")
+    world.ps([lead(), seat(), spec_seat(), audit_seat(1000)])
+    assert_skips(world, f"uncommitted work spans slices S.1, S.2 in {world.root}")
+
+
+def test_done_slice_attributes_nothing(world: World) -> None:
+    """F6: a done slice explains no dirt, and its row's source is unknown."""
+    slice_spec(world, "m1", "01-a", "S.1", ["src/**"], status="done")
+    serve_rows(world, SEAT, [row("q-d", SEAT, source=SPEC_SEAT, tags=on_slice())])
+    dirty(world, "src/a.py")
+    world.ps([lead(), seat(), spec_seat(), audit_seat()])
+    assert_skips(world, "ownership unknown (source of q-d; slice unreadable)")
+    assert reason_of(world, OTHER) == NOT_ATTRIBUTED % ("src/a.py", world.root)
+
+
+def test_row_to_a_session_not_in_ps_is_not_read(world: World) -> None:
+    """F6: a row held outside this tick's ps attributes nothing and is never read."""
+    ghost = "build-ghost@hacf"
+    slice_spec(world, "m1", "01-a", "S.1", ["src/**"])
+    serve_rows(world, ghost, [row("q-g", ghost, tags=on_slice())])
+    dirty(world, "src/a.py")
+    world.ps([lead(), spec_seat()])
+    assert_skips(world, NOT_ATTRIBUTED % ("src/a.py", world.root))
+    assert not [c for c in world.calls if ghost in c]
+
+
+def test_slice_found_in_one_root_does_not_attribute_in_the_other(world: World) -> None:
+    """F7: a scope attributes only in the root its SPEC was found in."""
+    builder_on_s1(world)
+    (world.root / "src" / "a.py").unlink()
+    second = make_repo(world.tmp / "second")
+    world.roots.append(second)
+    dirty(world, "src/a.py", root=second)
+    assert_skips(world, NOT_ATTRIBUTED % ("src/a.py", second))
+
+
+def test_slice_found_in_two_roots_attributes_nothing(world: World) -> None:
+    """F7: a slice id found in two roots is ambiguous."""
+    builder_on_s1(world)
+    second = make_repo(world.tmp / "second")
+    world.roots.append(second)
+    slice_spec(world, "m1", "01-a", "S.1", ["src/**"], root=second)
+    assert_skips(world, NOT_ATTRIBUTED % ("src/a.py", world.root))
+
+
+def test_no_ownership_reason_starts_with_unknown_colon(world: World) -> None:
+    """F8: ownership reasons use their own prefixes, never C-04's `unknown:`."""
+    builder_on_s1(world)
+    serve_rows(world, LEAD, [row("q-u", LEAD, source=SPEC_SEAT, tags=None)])
+    world.ps([lead(), seat(), spec_seat(), audit_seat()])
+    dirty(world, "other/x.txt")
+    result = world.run()
+    assert result.returncode == 0, result.stderr
+    prefixes = (
+        "ownership unknown (",
+        "uncommitted work not attributed",
+        "uncommitted work spans slices",
+        "last handoff source of",
+    )
+    for session in (SPEC_SEAT, OTHER):
+        assert reason_of(world, session).startswith(prefixes), world.log_lines
+    assert reason_of(world, SPEC_SEAT).startswith("ownership unknown (")
+
+
+def test_unknown_since_ignores_ownership_unknown(world: World) -> None:
+    """F8: an ownership unknown is not a usage unknown and starts no alert clock."""
+    builder_on_s1(world)
+    serve_rows(world, LEAD, [row("q-u", LEAD, source=SPEC_SEAT, tags=None)])
+    result = world.run()
+    assert result.returncode == 0, result.stderr
+    assert "action=skip" in world.line_for(SPEC_SEAT)
+    assert SPEC_SEAT not in unknown_since(world)
+
+
+def test_reasons_carry_no_exception_text(world: World) -> None:
+    """F11: a SPEC that is not YAML attributes nothing and prints no exception."""
+    builder_on_s1(world)
+    spec = world.root / "missions" / "m1" / "slices" / "01-a" / "SPEC.md"
+    spec.write_text("---\nid: S.1\nhacf_touches: [unclosed\n---\n")
+    _git(world.root, "commit", "-q", "-a", "-m", "broken")
+    assert_skips(world, NOT_ATTRIBUTED % ("src/a.py", world.root))
+    assert not [ln for ln in world.log_lines if "Error" in ln or "Traceback" in ln]
+
+
+def test_paths_and_seats_are_capped(world: World) -> None:
+    """F11: at most 3 paths and 2 seats are named, then (+N more)."""
+    builder_on_s1(world)
+    holders = (SEAT, OTHER, LEAD)
+    for n, holder in enumerate(holders):
+        serve_rows(world, holder, [row(f"q-{n}", holder, tags=on_slice())])
+    world.ps([lead(), seat(), spec_seat(), audit_seat(1000)])
+    result = world.run()
+    assert result.returncode == 0, result.stderr
+    assert "action=would-restart" in world.line_for(SPEC_SEAT), world.log_lines
+    tail = reason_of(world, SPEC_SEAT).split("tree dirty: ", 1)[1]
+    assert tail.startswith("1 paths attributed to ") and "(+1 more)" in tail, tail
+    assert "slice S.1" in tail and sum(h in tail for h in holders) == 2, tail
+    (world.root / "src" / "a.py").unlink()
+    for name in "edcba":
+        dirty(world, f"other/{name}")
+    result = world.run()
+    assert result.returncode == 0, result.stderr
+    last = [ln for ln in world.log_lines if f" seat={SPEC_SEAT} " in ln][-1]
+    listed = "other/a, other/b, other/c (+2 more)"
+    assert last.split(" reason=", 1)[1] == NOT_ATTRIBUTED % (listed, world.root)
+
+
+def test_tags_null_means_no_slice(world: World) -> None:
+    """F15: a row with null tags attributes nothing."""
+    builder_on_s1(world)
+    serve_rows(world, SEAT, [row("q-b", SEAT, tags=None)])
+    assert_skips(world, NOT_ATTRIBUTED % ("src/a.py", world.root))
+
+
+def test_rename_with_one_side_outside_the_scope(world: World) -> None:
+    """R3: both sides of a rename must fit the scope."""
+    dirty(world, "other/a.py", "moved\n")
+    _git(world.root, "add", "--", "other/a.py")
+    _git(world.root, "commit", "-q", "-m", "outside")
+    builder_on_s1(world)
+    (world.root / "src" / "a.py").unlink()
+    _git(world.root, "mv", "other/a.py", "src/a.py")
+    assert_skips(world, NOT_ATTRIBUTED % ("other/a.py", world.root))
+
+
+def test_dirty_secondary_worktree_is_never_attributed(world: World) -> None:
+    """R6: dirt outside the root's main worktree is unattributable."""
+    builder_on_s1(world)
+    (world.root / "src" / "a.py").unlink()
+    wt = _second_worktree(world)
+    dirty(world, "src/a.py", root=wt)
+    assert_skips(world, NOT_ATTRIBUTED % ("src/a.py", wt))
+
+
+def test_human_row_is_ignored(world: World) -> None:
+    """A row to a person is never read and attributes nothing."""
+    person = "person@external"
+    slice_spec(world, "m1", "01-a", "S.1", ["src/**"])
+    serve_rows(world, person, [row("q-h", person, tags=on_slice())])
+    dirty(world, "src/a.py")
+    world.ps([lead(), spec_seat()])
+    result = world.run(apply=True)
+    assert result.returncode == 0, result.stderr
+    assert world.launches() == [] and "action=skip" in world.line_for(SPEC_SEAT)
+    assert not [c for c in world.calls if person in c]
+
+
+def test_leads_tagged_row_attributes(world: World) -> None:
+    """R11: the lead is never a candidate, but its slice row explains dirt."""
+    slice_spec(world, "m1", "01-a", "S.1", ["src/**"])
+    serve_rows(world, LEAD, [row("q-l", LEAD, tags=on_slice())])
+    dirty(world, "src/a.py")
+    world.ps([lead(), spec_seat()])
+    assert_would_restart(world, f", tree dirty: 1 paths attributed to {LEAD} (q-l, slice S.1)")
+
+
+def test_reread_recomputes_ownership(world: World) -> None:
+    """R9: a holder that appears on the re-read, with a row resolve sourced, stops the restart."""
+    builder_on_s1(world)
+    serve_rows(world, OTHER, [row("q-new", OTHER, source=SPEC_SEAT, tags=on_slice())])
+    world.ps([lead(), seat(), spec_seat(), audit_seat(1000)], n=2)
+    held = f"last handoff source of q-new (slice S.1, held by {OTHER}); its scope is dirty"
+    assert_skips(world, f"changed on re-read ({held})")
+
+
+def test_mission_tag_mismatch_attributes_nothing(world: World) -> None:
+    """R2: the row's mission tag must name the SPEC's mission directory."""
+    builder_on_s1(world)
+    serve_rows(world, SEAT, [row("q-b", SEAT, tags=on_slice(mission="m2"))])
+    assert_skips(world, NOT_ATTRIBUTED % ("src/a.py", world.root))
+
+
+def test_guard_runs_when_invoked_directly(world: World) -> None:
+    """D18, F10: rig-digest.sh runs the file itself, so it needs its exec bit and shebang."""
+    args = [str(GUARD), "--rig", RIG, "--project-root", str(world.root), "--caps", str(world.caps)]
+    result = subprocess.run(args, env=world.env, capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stderr
+    assert "action=would-restart" in world.line_for(SEAT)
+
+
+def test_no_slice_rows_same_actions_as_today(world: World) -> None:
+    """M4: with no slice tag anywhere, every seat's action is what it is without ownership."""
+    dirty(world, "src/a.py")
+    serve_rows(world, LEAD, [row("q-l", LEAD, source=SEAT)])
+    serve_rows(world, OTHER, [row("q-o", OTHER, source=SPEC_SEAT)])
+    world.ps([lead(), seat(), spec_seat(), audit_seat()])
+    result = world.run(apply=True)
+    assert result.returncode == 0, result.stderr
+    assert world.launches() == []
+    for session in (LEAD, SEAT, SPEC_SEAT, OTHER):
+        assert " action=skip " in world.line_for(session), world.log_lines

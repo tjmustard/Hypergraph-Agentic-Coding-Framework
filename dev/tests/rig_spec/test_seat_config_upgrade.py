@@ -38,7 +38,6 @@ ALWAYS = (
     "roles.yml",
     "caps.yml",
     "seat-config.yml",
-    "OPS.md",
     "bin/context-guard.sh",
     "bin/seat-rules.py",
     "bin/brief.sh",
@@ -51,6 +50,7 @@ ALWAYS = (
     "bin/hacf-payload-scan.py",
     "bin/grant-lint.py",
     "host.example.yml",
+    "compact/members.yml",
 )
 LEAD, EXEC = f"orch-lead@{RIG}", f"build-execute@{RIG}"
 RECORDED = FIXTURES / "rig-ps-full-0.7.21.json"  # a real 0.7.21 record, normalised (R79)
@@ -271,6 +271,7 @@ def test_a_plan_writes_nothing(eta: World) -> None:
     assert tree(eta.live) == live and tree(eta.home) == home and eta.backups() == []
     for rel in ALWAYS:
         assert f"  add: {rel}" in r.stdout
+    assert "  add: OPS.md" in r.stdout  # OPS.md is adapted now (slice 01-ops-kept)
     assert f"  replace (unmodified HACF text): {SCRIBE}" in r.stdout
     assert "  keep (locally edited; --take-hacf startup/protocol.md replaces it)" in r.stdout
     assert "+++ HEAD/startup/protocol.md" in r.stdout  # the unified diff against HEAD
@@ -295,16 +296,23 @@ def test_b_apply_eta_like(eta: World) -> None:
         assert (eta.live / rel).read_bytes() == (eta.src / rel).read_bytes(), rel
         if rel.startswith("bin/"):
             assert (eta.live / rel).stat().st_mode & 0o777 == 0o755, rel
+    assert (eta.live / "OPS.md").read_bytes() == (eta.src / "OPS.md").read_bytes()  # added
     assert (eta.live / SCRIBE).read_bytes() == (eta.src / SCRIBE).read_bytes()
     assert (eta.live / "startup/protocol.md").read_bytes() == protocol
     assert (eta.live / "startup/local-notes.md").exists()
     after_rig = (eta.live / "rig.yaml").read_text()
     assert "cwd: /abs/stand-in/path" in after_rig
     added = [ln for ln in after_rig.splitlines() if ln not in before_rig.splitlines()]
-    assert added == ["env:", '  ENABLE_CLAUDEAI_MCP_SERVERS: "false"']
+    prompt = "        append_system_prompt_file: compact/{}.md"
+    env = ["env:", '  ENABLE_CLAUDEAI_MCP_SERVERS: "false"']
+    assert added == [*env, prompt.format("lead"), prompt.format("execute")]
     assert [ln for ln in before_rig.splitlines() if ln not in after_rig.splitlines()] == []
     old, new = yaml.safe_load(before_rig), yaml.safe_load(after_rig)
-    assert new.pop("env") == {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"} and new == old
+    assert new.pop("env") == {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
+    for pod in new["pods"]:  # OPR.99.0.25.25: H on each Claude seat; K is review here
+        for member in pod["members"]:
+            assert member.pop("append_system_prompt_file") == f"compact/{member['profile']}.md"
+    assert new == old
     assert ["spec", "validate", str(eta.live / "rig.yaml")] in eta.argv()
 
 
@@ -455,7 +463,9 @@ def test_h_no_claude_mcp_and_no_set_permissions(tmp_path: Path, fixture: str) ->
     for path in w.live.rglob("*.yaml"):
         assert "claude_mcp:" not in path.read_text(), path
     assert w.argv() and not [a for a in w.argv() if "set-permissions" in a]
-    assert {a[0] for a in w.argv()} <= {"ps", "seat", "spec"}
+    # `rig --version` is the Compact instructions gate (OPR.99.0.25.25)
+    assert {a[0] for a in w.argv()} <= {"ps", "seat", "spec", "--version"}
+    assert all(a == ["--version"] for a in w.argv() if a[0] == "--version")
     # the host probes (`seat set-model|set-effort --help`, MR 5) are the only other seat calls
     seat_calls = [a for a in w.argv() if a[0] == "seat" and "--help" not in a]
     assert seat_calls == [["seat", "status", LEAD, "--json"], ["seat", "status", EXEC, "--json"]]
@@ -721,7 +731,7 @@ def test_o_leftover_marker_refuses_until_restore(eta: World) -> None:
 
 
 def test_i_odd_rig_yaml_is_manual_and_the_rest_applies(tmp_path: Path) -> None:
-    """(i) a flow-style env: rig.yaml: manual; the other files still apply; rig.yaml untouched."""
+    """(i) a flow-style env: rig.yaml: manual and its env untouched; the rest applies."""
     w = World(tmp_path, "odd")
     before = (w.live / "rig.yaml").read_bytes()
     r = w.plan()
@@ -729,7 +739,8 @@ def test_i_odd_rig_yaml_is_manual_and_the_rest_applies(tmp_path: Path) -> None:
     assert "rig.yaml: manual (env: is not a plain block mapping)" in r.stdout
     r = w.apply()
     assert r.returncode == 0, r.stdout + r.stderr
-    assert (w.live / "rig.yaml").read_bytes() == before
+    prompt = rb" +append_system_prompt_file: compact/[a-z]+\.md\n"  # OPR.99.0.25.25
+    assert re.sub(prompt, b"", (w.live / "rig.yaml").read_bytes()) == before
     assert (w.live / "roles.yml").read_bytes() == (w.src / "roles.yml").read_bytes()
 
 
@@ -1938,14 +1949,14 @@ def test_u_an_unrecognised_shape_is_manual_and_the_rest_applies(
     mine = head + mark + tail
     (eta.live / AGENT).write_text(mine)
     root = _render_override(eta)
-    (eta.live / "OPS.md").write_text("old\n")
+    (eta.live / "bin/brief.sh").write_text("old\n")
     time.sleep(1.1)
     r = eta.apply("--project-root", str(root))
     assert r.returncode == 0, r.stdout + r.stderr
     assert f"  {key} execute: manual ({why})" in r.stdout.splitlines()
     assert (eta.live / AGENT).read_text() == mine
     assert not (eta.live / RENDERED).exists()
-    assert (eta.live / "OPS.md").read_bytes() == (eta.src / "OPS.md").read_bytes()
+    assert (eta.live / "bin/brief.sh").read_bytes() == (eta.src / "bin/brief.sh").read_bytes()
 
 
 # --- MR 5: the defaults an override hides, for the new keys -------------------------------------
@@ -2298,3 +2309,111 @@ def test_9i_ops_rollback_paragraph_names_ask() -> None:
     text = (HACF / "OPS.md").read_text(encoding="utf-8")
     section = text.split("## Rollback, per seat", 1)[1].split("\n## ", 1)[0]
     assert "`allow`, `ask` and `deny`" in section and "launch asks" in section
+
+
+# --- slice 01-ops-kept: OPS.md is an adapted file ------------------------------------------------
+
+NOTE = (
+    "  note: OPS.md is locally edited, so this release's OPS.md text is not applied; "
+    "merge the diff below by hand, or --take-hacf OPS.md"
+)
+KEEP_OPS = "  keep (locally edited; --take-hacf OPS.md replaces it): OPS.md"
+
+
+def _commit_ops(w: World, text: str, msg: str) -> bytes:
+    """Change the source's OPS.md, commit it, and return the new bytes."""
+    (w.src / "OPS.md").write_text(text)
+    _git(w.src.parents[1], "commit", "-qam", msg)
+    return (w.src / "OPS.md").read_bytes()
+
+
+def test_an_edited_ops_md_is_kept_with_a_note_and_a_diff(eta: World) -> None:
+    """Edited live OPS.md: keep line, then the note, then the diff; apply leaves it alone."""
+    mine = (eta.src / "OPS.md").read_text() + "local\n"
+    (eta.live / "OPS.md").write_text(mine)
+    r = eta.plan()
+    assert r.returncode == 1, r.stderr
+    lines = r.stdout.splitlines()
+    i = lines.index(KEEP_OPS)
+    assert lines[i + 1] == NOTE
+    assert any(ln.strip().startswith("+++ HEAD/OPS.md") for ln in lines[i + 2 :])
+    assert eta.apply().returncode == 0
+    assert (eta.live / "OPS.md").read_text() == mine
+
+
+def test_take_hacf_replaces_an_edited_ops_md(eta: World) -> None:
+    """--take-hacf OPS.md replaces it and prints no keep or note line."""
+    (eta.live / "OPS.md").write_text((eta.src / "OPS.md").read_text() + "local\n")
+    r = eta.plan("--take-hacf", "OPS.md")
+    assert "  replace (--take-hacf): OPS.md" in r.stdout
+    assert NOTE not in r.stdout and KEEP_OPS not in r.stdout
+    assert eta.apply("--take-hacf", "OPS.md").returncode == 0
+    assert (eta.live / "OPS.md").read_bytes() == (eta.src / "OPS.md").read_bytes()
+
+
+def test_an_ops_md_equal_to_head_is_same(eta: World) -> None:
+    """Byte-equal to the source: no OPS.md line at all."""
+    shutil.copyfile(eta.src / "OPS.md", eta.live / "OPS.md")
+    r = eta.plan()
+    assert "OPS.md" not in r.stdout
+
+
+def test_an_ops_md_equal_to_a_tagged_version_is_unedited(eta: World) -> None:
+    """The blob at the v0.0.1 tag, with HEAD's OPS.md later changed: replaced, not kept."""
+    old = (eta.src / "OPS.md").read_bytes()
+    _commit_ops(eta, old.decode() + "head change\n", "ops head")
+    (eta.live / "OPS.md").write_bytes(old)
+    r = eta.plan()
+    assert "  replace (unmodified HACF text): OPS.md" in r.stdout
+    assert KEEP_OPS not in r.stdout and NOTE not in r.stdout
+
+
+def test_an_ops_md_from_between_two_tags_is_unedited(eta: World) -> None:
+    """MR 3: a version that is neither HEAD's nor at any tag, but in the source's history."""
+    base = (eta.src / "OPS.md").read_text()
+    middle = _commit_ops(eta, base + "middle\n", "ops middle")
+    _commit_ops(eta, base + "latest\n", "ops latest")
+    (eta.live / "OPS.md").write_bytes(middle)
+    r = eta.plan()
+    assert "  replace (unmodified HACF text): OPS.md" in r.stdout
+    assert KEEP_OPS not in r.stdout
+    (eta.live / "OPS.md").write_text(base + "never shipped\n")
+    assert KEEP_OPS in eta.plan().stdout
+
+
+def test_a_history_blob_counts_for_an_adapted_file_too(eta: World) -> None:
+    """MR 3 applies to every adapted file, not only OPS.md."""
+    rel = "startup/protocol.md"
+    base = (eta.src / rel).read_text()
+    (eta.src / rel).write_text(base + "middle\n")
+    _git(eta.src.parents[1], "commit", "-qam", "middle")
+    middle = (eta.src / rel).read_bytes()
+    (eta.src / rel).write_text(base + "latest\n")
+    _git(eta.src.parents[1], "commit", "-qam", "latest")
+    (eta.live / rel).write_bytes(middle)
+    assert f"  replace (unmodified HACF text): {rel}" in eta.plan().stdout
+
+
+def test_a_source_without_ops_md_is_a_usage_error(eta: World) -> None:
+    """MR 2: the Usage error survives OPS.md leaving ALWAYS."""
+    (eta.src / "OPS.md").unlink()
+    _git(eta.src.parents[1], "commit", "-qam", "no ops")
+    r = eta.plan()
+    assert r.returncode == 2
+    assert "the source has no OPS.md" in r.stderr + r.stdout
+
+
+def test_an_always_path_under_an_adapted_dir_is_planned_once(eta: World) -> None:
+    """MR 4: the adapted and live-only loops skip ALWAYS members."""
+    mod = _load_script()
+    rel = "startup/protocol.md"
+    mod.ALWAYS = (*mod.ALWAYS, rel)
+    plan = mod.file_plan(eta.src, eta.live, [])
+    assert [e["rel"] for e in plan].count(rel) == 1
+
+
+def test_only_ops_md_gets_the_note(eta: World) -> None:
+    """MR 5: an edited startup/protocol.md is kept with no note line."""
+    r = eta.plan()
+    assert "  keep (locally edited; --take-hacf startup/protocol.md replaces it)" in r.stdout
+    assert NOTE not in r.stdout and "  note:" not in r.stdout

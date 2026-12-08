@@ -90,12 +90,113 @@ confirmation prompt (the ticketless TTY fallback). Otherwise it exits 4.
 **Permission modes.** Lore approvals need Claude Code's **default or acceptEdits** mode. The gate hook
 denies the gated verbs (approve, reject, retire, reopen, review) in bypassPermissions, dontAsk and plan
 mode with "switch to default or acceptEdits (Shift+Tab) and retry". `apply-review` is denied to an agent
-in every permission mode, and never gets a ticket. Every gated verb, `apply-review` included, is also
+in every permission mode, and never gets a ticket. The one exception is `apply-review --channel remote-batch`:
+while its switch (`LORE_REMOTE_BATCH`) is on, the hook asks the person about that one form, in default mode
+only ([below](#approving-a-batch-from-your-phone)). `auto` is refused like
+bypassPermissions, and `hyper_lore.py preflight`, which `/hyper-lore-approve` runs at step 1, gives the
+refusal before you are asked for a warrant (its exit 0 proves nothing without the hook). Every gated verb, `apply-review` included, is also
 refused under `HACF_AUTONOMOUS=1`, which the workflow engine sets: an engine run can propose lore, never
 approve it.
 
 After an approval session, `/hyper-lore-approve` recommends a commit that touches only lore paths; it
 does not commit for you.
+
+### Approving from your phone
+
+You can take one node through the same flow from a phone, through a **lore session**:
+
+- a plain Claude Code session in the project, started outside any rig, in the default permission mode,
+  with Remote Control on;
+- on its own terminal-multiplexer socket, with no OpenRig environment, and restarted by a user timer.
+
+A rig seat is not a lore session, because other seats can type into its prompt.
+
+Open the lore session remotely and paste two blocks, one at a time:
+
+1. the edits to make to the proposed record, ending with the sentence `Show the diff and stop.`
+2. after you have read the diff, this line alone:
+
+   ```text
+   /hyper-lore-approve <ID>
+   ```
+
+The gate hook's permission prompt is your confirmation: read the id, title, warrant and affected ids
+there before you answer. Setting up the session is the operator's task; HACF does not install it.
+
+### Approving a batch from your phone
+
+The remote batch is on (`LORE_REMOTE_BATCH`). It does nothing until `host.yml`'s `lore_review_remote`
+lists the project.
+
+1. **Opt the project in.** Add its rig name to `lore_review_remote: [<rig>]` in `host.yml`, with that rig's
+   root under `projects`. The list is empty by default. Do not list a project whose lore must not leave the
+   machine.
+2. **Make the page.** From that project, run `hyper_lore.py review-page --remote [--drafts <file>]
+   [--max N]`. It writes one page for that one project, which it names by its rig name and never by a path,
+   and a manifest that stays on your machine. It writes nothing when the payload scan finds something or
+   cannot run, or when a path the page would show is on the never-read list.
+3. **Publish it.** The advisor publishes the page unchanged as a private page. HACF itself sends nothing
+   anywhere.
+4. **Decide.** You choose each node individually: approve, reject, modify or clarify. Nothing is
+   pre-selected and nothing selects all. The page lists what approving each node also moves. Each decision
+   needs your own warrant, or that node's drafted warrant copied with its "Use draft" button; for modify
+   and clarify the box asks what should change or what is unclear. Three kinds of node stay in the
+   terminal: one with a pending single-node request, one that would supersede or retire a node you decided
+   yourself, and one whose body, or an effect's body, is missing or unusable.
+5. **Paste.** Press "Copy decisions" and paste into the project's lore session (see above). Its agent saves
+   the paste unchanged to `.agents/state/lore/remote/<batch_id>.decisions.json`. That is the only place the
+   decisions file goes; `.agents/state/lore/review-exports/` belongs to the terminal path. The agent then
+   runs the read-only `review-check --channel remote-batch --batch <batch_id> --decisions <file>`, and then
+   the line it prints, `apply-review --channel remote-batch --batch <batch_id> --decisions <file>`.
+6. **Confirm.** Claude Code's permission prompt shows the batch id, the number of decisions, the manifest
+   prefix, every node as `<id>:<a|r|m|c>:<o|d>` (the decision, then your own words or the draft) and, under
+   each approved node, every effect by id and title. Answering it is your confirmation.
+
+The apply refuses the whole batch if any effect changed since the page was made, and records the effects you
+were shown (`effects_shown`). The prompt's ticket is single-use and lasts 300 seconds; after that the
+command says "ticket expired, re-run". The hook refuses the command in every mode but default, whenever an
+`OPENRIG_*` variable is set, from any folder but the project's root, and in any form but that one plain
+command.
+
+**A batch that will not fit.** The prompt holds 500 characters. A longer list is refused with "too many
+effects for a remote prompt: use the terminal" and is never shortened. The page shows the length as you
+choose. To split by hand, work in rounds: choose only as many nodes as fit, paste and apply them, then run
+`review-page --remote` again and take the next ones from the new page, because an applied batch cannot be
+used twice. `--max N` makes a smaller page of the first N nodes. A node you sent back with modify or clarify
+stays PROPOSED and appears again. A single node whose effects do not fit on their own is decided in the
+terminal.
+
+**What these checks stop.** They stop accidents and agents that follow the rules; they are not a boundary:
+a seat on the same account can start its own session or type into the lore session.
+
+## Consolidating lore
+
+Consolidation replaces a group of related records with one. It is on (`LORE_CONSOLIDATE`).
+
+**What it is.** A PROPOSED decision or story made by an agent, with context `consolidation` and a table that
+says, member by member, what it carries forward and what it drops and why. The architect drafts it with
+`/hyper-lore-consolidate`, the red-team seat checks it with `hyper_lore.py consolidate check`, and only the
+person approves it. A node the person decided (`origin: user-decision`) is never consolidated, and stories
+and decisions are never mixed.
+
+**What moves and what stays.** Approval moves the listed members, PROPOSED or CANON, to SUPERSEDED, each
+keeping its stale reason. Nothing is deleted: every node, body and canon file stays. Members still appear in
+`list` and `show` and in `MAP.md`'s graveyard, and `list --superseded-by <id>` lists them.
+
+**Reopening.** The gated `reopen` takes a SUPERSEDED node back to PROPOSED; a node that was CANON needs
+approval again, and that approval is refused unless its body is byte for byte its canon file. Superseded members can be reopened too.
+
+**The review page.** Members are nested under their consolidated node, read-only, with no choice of their
+own. To decide a member alone, make the page again with `review-page --exclude <id>`, naming the
+consolidated node. The page states its load as `<N> decisions, <M> member bodies`.
+
+**Applying.** `apply-review` prints `<N> decisions; <M> members move to SUPERSEDED`, and you type N, then the
+manifest's first 8 characters. It skips a consolidated node whose members changed since the page, or that
+shares a member with another chosen node.
+
+**One sitting.** At most 6 consolidated nodes in the first sitting, then at most 12; at most 40 member
+bodies in the first sitting, then at most 80. There is no limit on how many members one node replaces; a
+node larger than the budget is reviewed alone.
 
 ## The lore gate is procedural
 
@@ -168,6 +269,27 @@ human-run path; it cannot prove a human chose".
 **Review it afterwards.** `validate` lists every applied batch (id, node count, date and who), so you can
 check that you recognise each one; `list --json` shows each node's batch id.
 
+### What an approval records
+
+An approval and its history entry may also carry these keys. A record without them stays valid, and no old
+record is rewritten.
+
+| Key | Meaning |
+|---|---|
+| `warrant_source` | `own` or `accepted_draft`. `page_example` is how `list` and `show` name an older page record whose warrant was the page's example. |
+| `draft_sha256` | The hash of the drafted warrant, with `accepted_draft` only. |
+| `channel` | `single`, `terminal` or `remote-batch` are accepted; today only the remote apply writes it. |
+| `batch_id`, `batch_nodes` | The remote batch and the ids decided in it. |
+| `effects_shown` | For a remote approve, each effect as shown: `id`, `title`, `kind`, `status`, `sha`. |
+
+The remote page's two files are:
+
+- the manifest, `hacf.lore-review-remote-manifest/v1`, kept on your machine: `schema`, `batch_id`, `nonce`,
+  `created_at`, `expires_at`, `project` (the rig name), `nodes` (each id's body hash and effects), `drafts`
+  (each text and its hash), `page_sha256`, `export_sha256`;
+- the decisions file, `hacf.lore-review-decisions/v1`, that you paste: `schema`, `batch_id`,
+  `manifest_sha256`, `decisions` (each `id`, `decision`, `warrant`, `warrant_source`).
+
 **Why no seat runs these verbs.** An approval is the person's own decision, and the gate cannot tell who
 answered: it can only rely on seats following the rule. No seat runs `apply-review`, and a seat runs a
 single-node gated verb only to carry out the answer you gave it, behind the permission prompt.
@@ -238,5 +360,9 @@ the installer with `--code-graph=none` does not remove it.
   without naming them.
 - OS-level enforcement exists only in the workflow engine's sandboxed phases: agent phases use bwrap on
   Linux and `sandbox-exec` on macOS; the oracle sandbox (bwrap) is Linux-only.
+- A remote batch's ticket lasts 300 seconds, and a list over 500 characters is refused: "too many effects
+  for a remote prompt: use the terminal".
+- A consolidation sitting holds at most 6 consolidated nodes and 40 member bodies the first time, then 12
+  and 80.
 
 See also: [MasterSOP](MasterSOP.md), [Troubleshooting](Troubleshooting.md#lore).

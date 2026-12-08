@@ -5,8 +5,11 @@
 # context is over its role's cap_tokens in --caps (caps.yml, checked against roles.yml beside it),
 # and only at a durable point — the seat is idle, its usage sample is fresh or provably current
 # (its transcript has not grown since the sample), it holds no pending, in-progress or blocked
-# queue row, and every project root (and each of its worktrees) is clean. An untracked file under
-# spec/active/ (other than the top-level FAILED_WORKFLOWS.md) blocks only the spec.* seats.
+# queue row, and no project root (or any of its worktrees) holds dirt that could be its own. A clean
+# tree needs nothing more; a dirty one is judged per seat: all of a root's dirt must fit the scope of
+# one live slice another seat holds, and the seat must not be the source of a live row whose slice
+# scope is dirty or unreadable. Unknown means blocked. An untracked file under spec/active/ (other
+# than the top-level FAILED_WORKFLOWS.md) blocks only the spec.* seats.
 # A planned_handover role is never restarted. HACF_CTX_MAX is not read.
 #
 # With --arm-checkpoints, each tick first makes sure every running seat whose role's behaviour is
@@ -25,6 +28,18 @@
 #
 #   <UTC ts> rig=<r> mode=<...> note=HACF_CTX_MAX ignored; caps come from --caps   (when it is set)
 #
+# Ownership (v0.6.12): evaluated only when some worktree is dirty; a clean tree is decided as before.
+# It reads each seat's live rows (`rig queue list -A --destination <seat> ... --limit 200`), the
+# `slice:` and `mission:` tags, and the frontmatter of that slice's SPEC.md (status active,
+# hacf_touches); only a root's main worktree is ever attributed, spec/active/ never. The skips:
+#   uncommitted work not attributed to another seat's slice: <paths> in <wt>
+#   uncommitted work spans slices <id>, <id> in <wt>
+#   last handoff source of <qitem> (slice <id>, held by <seat>); its scope is dirty
+#   ownership unknown (<why>), where <why> is one of: queue read failed: <session>;
+#     queue read truncated: <session>; git status unreadable: <wt>; worktree list unreadable: <root>;
+#     <qitem>: no source; source of <qitem>; slice unreadable
+# A restart on a dirty tree ends `, tree dirty: N paths attributed to <seat> (<qitem>, slice <id>)`.
+#
 # Seat config (v0.6.6, R86): when seat-config.yml sits beside the --caps file, each role's
 # cap_tokens, behaviour and reset_scope come from `bin/seat-config.py resolve --section context`
 # (HACF's caps.yml default < a preset < the user's overrides.yml); the CLI and every decision below
@@ -42,7 +57,9 @@
 # A seat unknown for more than `unknown_alert_minutes` (optional key of --caps, default 60) raises
 # one durable alert per rig per UTC day (state: ~/.hacf/<rig>/unknown-since.json). A running Claude
 # seat with no context sample since its launch (`startupCompletedAt`) is unknown whatever its
-# activity, and the alert names that cause.
+# activity, and the alert names that cause. When the samples of a seat's folder land in
+# <folder>.json (OpenRig's shared-folder attribution), the alert names that cause instead of a missing
+# collector.
 #
 # Exit 0 when it ran (restart or not), 1 when a launch or the note to orch-lead failed, 2 on usage
 # or a caps file it refuses.
@@ -58,6 +75,8 @@ import argparse
 import datetime
 import errno
 import fcntl
+import fnmatch
+import glob
 import hashlib
 import json
 import os
@@ -93,6 +112,8 @@ NO_SAMPLE_REASON = "unknown: no context sample since launch"
 SAMPLE_SLACK = 2.0   # seconds: the transcript's mtime and sampledAt come from two writers
 SAMPLED_AT_RE = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})")
 ACTIVE_STATES = ("pending", "in-progress", "blocked")
+OWNERSHIP_LIMIT = 200   # a destination read that returns this many rows may be cut off
+SPEC_ACTIVE_PREFIX = "spec/active/"
 RIG_TIMEOUT = 120
 GIT_TIMEOUT = 60
 # git must answer about the root it is pointed at, never about a repository named in the caller's env
@@ -260,6 +281,185 @@ def parse_args(argv):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.rig):
         p.error("--rig must be a rig name")
     return args
+
+
+def clean_text(value):
+    """A queue or file name made safe for one log line."""
+    return "".join(c if c.isprintable() else "?" for c in str(value))
+
+
+def capped(items, limit, joiner=", "):
+    """At most `limit` sorted names, then (+N more)."""
+    names = sorted(set(clean_text(i) for i in items))
+    more = len(names) - limit
+    return joiner.join(names[:limit]) + (" (+%d more)" % more if more > 0 else "")
+
+
+def unknown_owner(why):
+    return "ownership unknown (%s)" % why
+
+
+def row_tags(row, prefix):
+    tags = row.get("tags")
+    if not isinstance(tags, list):
+        return []
+    return [t[len(prefix):] for t in tags if isinstance(t, str) and t.startswith(prefix)]
+
+
+def row_slice(row):
+    """The row's one slice id, or None when it has no readable slice."""
+    ids = row_tags(row, "slice:")
+    return ids[0] if len(ids) == 1 and ids[0] else None
+
+
+def frontmatter(path):
+    """A SPEC.md's frontmatter mapping, or None. Parsed only: no project code ever runs."""
+    try:
+        import yaml
+        if not os.path.isfile(path):
+            return None
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().split("\n")
+        if lines[0].rstrip() != "---":
+            return None
+        end = next(i for i in range(1, len(lines)) if lines[i].rstrip() == "---")
+        data = yaml.safe_load("\n".join(lines[1:end]))
+    except Exception:  # whatever is wrong with it, it proves nothing
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def resolve_slices(mains, ids):
+    """{slice id: (root index, mission dir, patterns)} for the ids that resolve: SPECs with that id
+    exist in exactly one root's main worktree, exactly one there, active, with a string-list scope."""
+    found = {}
+    for index, main in enumerate(mains):
+        if main is None:
+            continue
+        for path in glob.glob(os.path.join(glob.escape(main), "missions", "*", "slices", "*", "SPEC.md")):
+            data = frontmatter(path)
+            sid = data.get("id") if data else None
+            if isinstance(sid, str) and sid in ids:
+                found.setdefault(sid, []).append((index, path, data))
+    resolved = {}
+    for sid, hits in found.items():
+        if len(hits) != 1:
+            continue
+        index, path, data = hits[0]
+        touches = data.get("hacf_touches")
+        if data.get("status") != "active" or not isinstance(touches, list) \
+                or not all(isinstance(t, str) for t in touches):
+            continue
+        parts = os.path.relpath(path, mains[index]).split(os.sep)
+        mission = parts[1]
+        base = "missions/%s/" % glob.escape(mission)
+        book = [base + "slices/%s/**" % glob.escape(parts[3])]
+        book += [base + name for name in ("SPEC.md", "PROGRESS.md", "NOTES.md", "mission.yaml")]
+        resolved[sid] = (index, mission, touches + book)
+    return resolved
+
+
+def in_scope(path, patterns):
+    if path.startswith(SPEC_ACTIVE_PREFIX):   # the spec/active rule is never attributed
+        return False
+    return any(fnmatch.fnmatchcase(path, p) for p in patterns)
+
+
+def porcelain_z_paths(out):
+    """Every path of `git status --porcelain=v1 -z` (both sides of a rename), or None."""
+    if not out.endswith("\0"):
+        return None
+    paths, fields = [], iter(out[:-1].split("\0"))
+    for entry in fields:
+        if len(entry) < 4 or entry[2] != " ":
+            return None
+        paths.append(entry[3:])
+        if "R" in entry[:2] or "C" in entry[:2]:
+            other = next(fields, "")
+            if not other:
+                return None
+            paths.append(other)
+    return paths
+
+
+class Ownership:
+    """Whose the dirt is, for one reading of a dirty tree.
+
+    dirty: [(root index, worktree, is the main worktree, paths)]; rows: the live rows of this rig's
+    seats; slices: resolve_slices(); blocked: a reason that holds for every seat."""
+
+    def __init__(self, blocked=None, dirty=(), rows=(), slices=None):
+        self.blocked = blocked
+        self.dirty = dirty
+        self.rows = rows
+        self.slices = slices or {}
+
+    def slice_of(self, row):
+        """The row's slice id when it resolves and agrees with the row's mission tag, else None."""
+        sid = row_slice(row)
+        if sid not in self.slices:
+            return None
+        mission = self.slices[sid][1]
+        return sid if all(m == mission for m in row_tags(row, "mission:")) else None
+
+    def held_in(self, index, seat):
+        """{slice id: [rows]} of the slices resolving in a root that a seat other than `seat` holds."""
+        held = {}
+        for row in self.rows:
+            sid = self.slice_of(row)
+            if sid is not None and self.slices[sid][0] == index and row["destinationSession"] != seat:
+                held.setdefault(sid, []).append(row)
+        return held
+
+    def source_reason(self, seat):
+        """A live row this seat sourced keeps the work its own."""
+        unreadable = []
+        for row in sorted(self.rows, key=lambda r: str(r.get("qitemId"))):
+            if row.get("sourceSession") != seat or row["destinationSession"] == seat:
+                continue
+            sid = self.slice_of(row)
+            if sid is None:
+                unreadable.append(row.get("qitemId"))
+                continue
+            index, _, patterns = self.slices[sid]
+            if any(i == index and any(in_scope(p, patterns) for p in paths)
+                   for i, _, _, paths in self.dirty):
+                return "last handoff source of %s (slice %s, held by %s); its scope is dirty" % (
+                    clean_text(row.get("qitemId")), clean_text(sid),
+                    clean_text(row["destinationSession"]))
+        if unreadable:
+            return unknown_owner("source of %s; slice unreadable" % capped(unreadable, 2))
+        return None
+
+    def judge(self, seat):
+        """(reason the seat is blocked or None, text to add to a restart's reason)."""
+        if self.blocked is not None:
+            return self.blocked, ""
+        reason = self.source_reason(seat)
+        if reason is not None:
+            return reason, ""
+        parts = []
+        for index, wt, is_main, paths in self.dirty:
+            held = self.held_in(index, seat) if is_main else {}
+            one = next((s for s in sorted(held)
+                        if all(in_scope(p, self.slices[s][2]) for p in paths)), None)
+            if one is None:
+                loose = [p for p in paths
+                         if not any(in_scope(p, self.slices[s][2]) for s in held)]
+                if loose:
+                    return "uncommitted work not attributed to another seat's slice: %s in %s" % (
+                        capped(loose, 3), wt), ""
+                spanned = [s for s in held if any(in_scope(p, self.slices[s][2]) for p in paths)]
+                return "uncommitted work spans slices %s in %s" % (capped(spanned, 3), wt), ""
+            seats = set(r["destinationSession"] for r in held[one])
+            count, sid = len(set(paths)), clean_text(one)
+            if len(seats) == 1:
+                parts.append("%d paths attributed to %s (%s, slice %s)" % (
+                    count, capped(seats, 2), capped([r.get("qitemId") for r in held[one]], 2), sid))
+            else:
+                parts.append("%d paths attributed to %s (slice %s)" % (
+                    count, capped(seats, 2, " and "), sid))
+        return None, ", tree dirty: " + "; ".join(parts)
 
 
 class Guard:
@@ -508,7 +708,7 @@ class Guard:
         return self.run(["git", "-C", cwd, *argv], timeout=GIT_TIMEOUT, env=GIT_ENV)
 
     def worktrees(self, root):
-        """The root's worktree paths, or None when git cannot list them."""
+        """(worktree paths, the first entry's path or None), or None when git cannot list them."""
         code, out = self.git(root, "worktree", "list", "--porcelain")
         if code != 0:
             return None
@@ -522,7 +722,8 @@ class Guard:
                 if not cur["skip"]:
                     paths.append(cur["path"])
                 cur = None
-        return paths
+        first = out.split("\n", 1)[0]
+        return paths, first[len("worktree "):] if first.startswith("worktree ") else None
 
     def untracked_spec_active(self, wt):
         """True when spec/active/ holds a file git does not track (the top-level
@@ -548,41 +749,92 @@ class Guard:
                     return True
         return None if errors else False
 
-    def roots_problems(self):
-        """(every-seat reason or None, spec-seat reason or None) over every root and worktree."""
+    def roots_problems(self, nodes):
+        """(every-seat reason or None, spec-seat reason or None, Ownership or None when no worktree
+        is dirty) over every root and worktree."""
         spec_only = None
-        for root in self.roots:
+        dirty, mains, unlisted = [], [], []
+        for index, root in enumerate(self.roots):
             code, top = self.git(root, "rev-parse", "--show-toplevel")
             if code != 0 or not top.strip():
-                return "unknown: %s" % root, None
-            wts = self.worktrees(root)
-            if wts is None or not wts:
-                return "unknown: %s" % root, None
+                return "unknown: %s" % root, None, None
+            listed = self.worktrees(root)
+            if listed is None or not listed[0]:
+                return "unknown: %s" % root, None, None
+            wts, main = listed
+            mains.append(main if main in wts else None)
+            if main is None:
+                unlisted.append(root)
             for wt in wts:
                 if not os.path.isdir(wt):
-                    return "unknown: %s" % wt, None
+                    return "unknown: %s" % wt, None, None
                 code, out = self.git(wt, "status", "--porcelain=v1", "--untracked-files=all")
                 if code != 0:
-                    return "unknown: %s" % wt, None
+                    return "unknown: %s" % wt, None, None
                 if out.strip():
-                    return "uncommitted work in %s" % wt, None
+                    dirty.append((index, wt, wt == main))
                 spec = self.untracked_spec_active(wt)
                 if spec is None:
-                    return "unknown: %s" % wt, None
+                    return "unknown: %s" % wt, None, None
                 if spec and spec_only is None:
                     spec_only = "spec/active work in %s (spec seats only)" % wt
-        return None, spec_only
+        if not dirty:
+            return None, spec_only, None
+        if unlisted:
+            blocked = unknown_owner("worktree list unreadable: %s" % unlisted[0])
+            return None, spec_only, Ownership(blocked)
+        return None, spec_only, self.ownership(nodes, dirty, mains)
+
+    def dirty_paths(self, wt):
+        """The worktree's dirty paths, or None when they cannot be read."""
+        try:
+            code, out = self.git(wt, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+        except UnicodeError:
+            return None
+        return porcelain_z_paths(out) if code == 0 else None
+
+    def ownership(self, nodes, dirty, mains):
+        """The Ownership of a dirty tree: the paths, each seat's live rows and their slices."""
+        found = []
+        for index, wt, is_main in dirty:
+            paths = self.dirty_paths(wt)
+            if paths is None:
+                return Ownership(unknown_owner("git status unreadable: %s" % wt))
+            found.append((index, wt, is_main, paths))
+        rows = []
+        sessions = [n.get("canonicalSessionName") for n in nodes]
+        for session in dict.fromkeys(s for s in sessions if isinstance(s, str) and s):
+            got = self.rig_json("queue", "list", "-A", "--destination", session,
+                                "--state", ",".join(ACTIVE_STATES),
+                                "--limit", str(OWNERSHIP_LIMIT), "--json")
+            if not isinstance(got, list) or not all(isinstance(r, dict) for r in got):
+                return Ownership(unknown_owner("queue read failed: %s" % clean_text(session)))
+            if len(got) >= OWNERSHIP_LIMIT:
+                return Ownership(unknown_owner("queue read truncated: %s" % clean_text(session)))
+            rows += [r for r in got
+                     if r.get("state") in ACTIVE_STATES and r.get("destinationSession") == session]
+        sourceless = [r.get("qitemId") for r in rows if r.get("handedOffFrom")
+                      and not (isinstance(r.get("sourceSession"), str) and r["sourceSession"])]
+        if sourceless:
+            return Ownership(unknown_owner("%s: no source" % capped(sourceless, 2)))
+        ids = set(row_slice(r) for r in rows) - {None}
+        return Ownership(None, found, rows, resolve_slices(mains, ids))
 
     @staticmethod
     def root_reason(node, problems):
-        """The roots' reason this seat may not restart, or None."""
-        every, spec_only = problems
+        """(the roots' reason this seat may not restart or None, the restart reason's addition)."""
+        every, spec_only, owner = problems
         if every is not None:
-            return every
+            return every, ""
+        added = ""
+        if owner is not None:
+            reason, added = owner.judge(node.get("canonicalSessionName"))
+            if reason is not None:
+                return reason, ""
         logical = node.get("logicalId")
         if spec_only is not None and isinstance(logical, str) and logical.startswith(SPEC_PREFIX):
-            return spec_only
-        return None
+            return spec_only, ""
+        return None, added
 
     # --- one tick ---------------------------------------------------------------------------
     # --- checkpoint watchdogs ---------------------------------------------------------------
@@ -677,9 +929,54 @@ class Guard:
                 "until then.\n" % self.refusal)
         self.send_alert(summary, body, marker, digest[:12])
 
-    def track_unknown(self, unknown):
+    def folder_samples(self, startup):
+        """The names of the per-folder sidecars (<project root's basename>.json) sampled at or after
+        the launch `startup`. Only sampled_at is read; a missing or bad file counts for nothing."""
+        launch = parse_sampled_at(startup)
+        if launch is None:
+            return set()
+        found = set()
+        for root in self.roots:
+            name = os.path.basename(os.path.normpath(root)) + ".json"
+            try:
+                with open(os.path.join(usage_dir(), name), encoding="utf-8") as f:
+                    sampled = parse_sampled_at(json.load(f).get("sampled_at"))
+            except Exception:  # unreadable, not JSON or not an object
+                continue
+            if sampled is not None and sampled >= launch:
+                found.add(name)
+        return found
+
+    def no_sample_cause(self, seats, launches):
+        """The alert's cause paragraphs for the seats with no sample since launch."""
+        shared, missing, files = [], [], set()
+        for seat in seats:
+            names = self.folder_samples(launches.get(seat))
+            (shared if names else missing).append(seat)
+            files |= names
+        paragraphs = []
+        if missing:
+            paragraphs.append((missing, (
+                "No context sample since launch: OpenRig's context collector is not in these "
+                "seats' status line. Under OpenRig 0.7.28 and later a custom user `statusLine` "
+                "wins over the launch collector. Wrap it as OpenRig's "
+                "`daemon/docs/reference/claude-status-line.md` shows (\"Feed both commands the "
+                "same input\"), then check that `state/context-usage/<seat>.json` advances.")))
+        if shared:
+            paragraphs.append((shared, (
+                "No context sample since launch: these seats' samples land in OpenRig's "
+                "per-folder file %s, which carries one seat's session id, so the other seats in "
+                "that folder look unsampled. This is OpenRig's shared-folder attribution "
+                "(OpenRig issue #4459), not a missing collector; the status line works."
+                % ", ".join("state/context-usage/" + n for n in sorted(files)))))
+        mixed = len(paragraphs) > 1
+        return "".join("%s%s\n\n" % ("seats: %s\n" % ", ".join(who) if mixed else "", text)
+                       for who, text in paragraphs)
+
+    def track_unknown(self, unknown, launches):
         """Record the first sight of each unknown seat; alert once per rig per UTC day when one has
-        been unknown past unknown_alert_minutes. `unknown` maps a seat to why it is unknown."""
+        been unknown past unknown_alert_minutes. `unknown` maps a seat to why it is unknown;
+        `launches` maps a seat with no sample since launch to its startupCompletedAt."""
         path = os.path.join(self.state_dir, "unknown-since.json")
         try:
             with open(path, encoding="utf-8") as f:
@@ -717,17 +1014,14 @@ class Guard:
         summary = "context-guard: %d seat(s) of %s unknown for over %d min (cannot attribute a context sample)" % (
             len(late), self.rig, self.unknown_minutes)
         lines = ["- %s: %s (unknown since %s)" % (seat, rec["reason"], rec["since"]) for seat, rec in late]
-        cause = ""
-        if any(rec["reason"] == NO_SAMPLE_REASON for _, rec in late):
-            cause = ("No context sample since launch: OpenRig's context collector is not in these "
-                     "seats' status line. Under OpenRig 0.7.28 and later a custom user `statusLine` "
-                     "wins over the launch collector. Wrap it as OpenRig's "
-                     "`daemon/docs/reference/claude-status-line.md` shows (\"Feed both commands the "
-                     "same input\"), then check that `state/context-usage/<seat>.json` advances."
-                     "\n\n")
-        body = ("The context guard cannot attribute a context sample to these seats, so it does not "
-                "cap them:\n\n%s\n\n%sCheck each seat's status line collector and `rig ps --nodes "
-                "--full` (resumeToken vs contextUsage.sessionId). One alert per rig per UTC day.\n"
+        cause = self.no_sample_cause(
+            [seat for seat, rec in late if rec["reason"] == NO_SAMPLE_REASON], launches)
+        body = ("The context guard cannot attribute a current context sample to these seats:\n\n"
+                "%s\n\nThe guard never restarts a seat it cannot attribute a sample to. A seat "
+                "listed only for having no sample since its launch can still be restarted on an "
+                "earlier sample that passes the stale-sample rule.\n\n%sCheck each seat's status "
+                "line collector and `rig ps --nodes --full` (resumeToken vs "
+                "contextUsage.sessionId). One alert per rig per UTC day.\n"
                 % ("\n".join(lines), cause))
         self.send_alert(summary, body, marker, "unknown-%s-%s" % (self.rig, day))
 
@@ -756,6 +1050,7 @@ class Guard:
     def restart_tick(self, nodes, lead_session):
         candidates = []
         unknown = {}
+        launches = {}
         for node in nodes:
             reason = self.why_not(node)
             seat = node.get("canonicalSessionName") or node.get("logicalId")
@@ -772,19 +1067,20 @@ class Guard:
                 if (node.get("lifecycleState") == "running" and node.get("runtime") == "claude-code"
                         and isinstance(seat, str) and not self.has_sample_since_launch(node)):
                     unknown[seat] = NO_SAMPLE_REASON
+                    launches[seat] = node.get("startupCompletedAt")
             except Exception as e:  # best effort; it never decides a restart
                 self.write("note=no-sample check failed (%s: %s)" % (type(e).__name__, e))
         try:
-            self.track_unknown(unknown)
+            self.track_unknown(unknown, launches)
         except Exception as e:  # the alert is best effort; it never decides a restart
             self.write("note=unknown tracking failed (%s: %s)" % (type(e).__name__, e))
         if not candidates:
             return 0
 
-        problems = self.roots_problems()
+        problems = self.roots_problems(nodes)
         kept = []
         for node in candidates:
-            problem = self.root_reason(node, problems)
+            problem = self.root_reason(node, problems)[0]
             if problem is None:
                 kept.append(node)
             else:
@@ -808,7 +1104,9 @@ class Guard:
         if node is None:
             self.log(seat, self.tokens_of(chosen), "skip", "changed on re-read (seat not in ps)", cap)
             return 0
-        reason = self.why_not(node) or self.root_reason(node, self.roots_problems())
+        reason, added = self.why_not(node), ""
+        if reason is None:
+            reason, added = self.root_reason(node, self.roots_problems(again))
         if reason is not None:
             self.log(seat, self.tokens_of(node), "skip", "changed on re-read (%s)" % reason,
                      self.cap_of(node))
@@ -821,7 +1119,8 @@ class Guard:
             self.log(seat, tokens, "skip", "not launchable", cap)
             return 0
 
-        why = "%d input tokens > %d, idle at a durable point%s" % (tokens, cap, self.notes.get(seat, ""))
+        why = "%d input tokens > %d, idle at a durable point%s%s" % (
+            tokens, cap, self.notes.get(seat, ""), added)
         if not self.apply:
             self.log(seat, tokens, "would-restart", why, cap)
             return 0

@@ -841,6 +841,10 @@ collector_line() {
         printf 'no wrapper at %s' "$wrapper"
         return
     fi
+    [[ -r $wrapper ]] || {
+        printf 'cannot read the wrapper at %s' "$wrapper"
+        return
+    }
     matches=$(grep -oE '[^[:space:]"'"'"'=;]*context-collector\.cjs' -- "$wrapper" | awk '!seen[$0]++')
     if [[ -z $matches ]]; then
         printf 'the wrapper names no collector path'
@@ -876,8 +880,9 @@ after_step() {
     [[ "; $collector" != *"; MISSING "* ]] || summary+=" (status-line collector missing)"
     notify_verify=yes
     notify "$summary" "request: $request" "$state" \
-        "$(printf 'The host'\''s OpenRig changed from %s to %s.\n\nRequest: %s\nchecker self-test (HACF'\''s checker against a fresh npm copy of %s, not the host'\''s install): %s\nstatus-line collector: %s\n\nState: %s\nHistory: %s/history.log' \
-            "$changed_from" "$installed" "$request" "${selftest_version:-$installed}" "$selftest_line" \
+        "$(printf 'The host'\''s OpenRig changed from %s to %s between %s and %s (the watcher runs daily, and only while you are logged in).\n\nRequest: %s\nchecker self-test (HACF'\''s checker against a fresh npm copy of %s, not the host'\''s install): %s\nstatus-line collector: %s\n\nState: %s\nHistory: %s/history.log' \
+            "$changed_from" "$installed" "$prev_run" "$run_started" \
+            "$request" "${selftest_version:-$installed}" "$selftest_line" \
             "$collector" "$state" "$state")"
     notify_verify=no
 }
@@ -909,6 +914,12 @@ tail_steps() {
     dropped_step
     flush_outbox final
 }
+
+# The window a host change is reported in: the previous run's end (end() writes it) to this start.
+prev_run=$(cat -- "$state/last-run" 2>/dev/null)
+[[ $prev_run =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] ||
+    prev_run="unknown (no earlier run)"
+run_started=$(now)
 
 flush_outbox
 new_version_step

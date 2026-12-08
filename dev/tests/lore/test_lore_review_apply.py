@@ -11,11 +11,13 @@ True. The switch ships on; a test of the off path runs `OFF_SCRIPT`, which sets 
 from __future__ import annotations
 
 import contextlib
+import copy
 import fcntl
 import hashlib
 import json
 import os
 import pty
+import re
 import select
 import shutil
 import signal
@@ -50,11 +52,19 @@ HASH_PROMPT = b"type the manifest's first 8 characters:"
 DRIVER = (
     "import sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]); "
     "import hyper_lore; hyper_lore.LORE_GATE_V2 = True; "
+    "hyper_lore.LORE_DRAFT_WARRANT = False; hyper_lore.LORE_REMOTE_SINGLE = False; "
+    "hyper_lore.LORE_CONSOLIDATE = False; hyper_lore.LORE_REMOTE_BATCH = False; "
     "sys.exit(hyper_lore.main(sys.argv[2:]))"
 )
+# the shipped script with the gate switch on and every lore switch off
+LORE_OFF_SCRIPT = (sys.executable, "-c", DRIVER, str(SCRIPTS_DIR))
 # the shipped script with the switch off: the same driver, setting False
 OFF_DRIVER = DRIVER.replace("LORE_GATE_V2 = True", "LORE_GATE_V2 = False")
 OFF_SCRIPT = (sys.executable, "-c", OFF_DRIVER, str(SCRIPTS_DIR))
+# the shipped script with lore consolidation on (slice 13): the same driver, one more switch
+ON_DRIVER = DRIVER.replace("LORE_CONSOLIDATE = False", "LORE_CONSOLIDATE = True")
+ON_SCRIPT = (sys.executable, "-c", ON_DRIVER, str(SCRIPTS_DIR))
+ON_APPLY = [*ON_SCRIPT, "apply-review"]
 
 
 # ---------------------------------------------------------------------------
@@ -165,6 +175,99 @@ def body_sha(repo: GitRepo, node_id: str) -> str:
     """Return the sha256 of a node's body file."""
     path = repo.path / node(repo, node_id)["pointer"]["path"]
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+TABLE_HEAD = "| member | status at draft | carried forward as | dropped (why) |"
+
+
+def add_node(
+    repo: GitRepo,
+    node_id: str,
+    kind: str,
+    status: str,
+    title: str,
+    *,
+    members: tuple[str, ...] = (),
+    consolidation: bool = False,
+    stale: bool = False,
+    body: str | None = None,
+) -> None:
+    """Add one decision or story (a consolidated node when `consolidation`) to a project."""
+    data = graph(repo)
+    base = {n["id"]: n for n in data["nodes"]}
+    template = copy.deepcopy(base["CANON-0001" if status == "CANON" else "STORY-0001"])
+    folder = "lore/ADRs" if kind == "decision" else "lore/STORIES"
+    rel = f"{folder}/{node_id}.md"
+    rows = "".join(f"| {m} | PROPOSED | kept | nothing |\n" for m in members)
+    table = (
+        f"\n## Supersedes and carries forward\n\n{TABLE_HEAD}\n| --- | --- | --- | --- |\n{rows}"
+    )
+    text = (
+        body if body is not None else f"## Decision\n\n{title} words.\n{table if members else ''}"
+    )
+    (repo.path / rel).parent.mkdir(parents=True, exist_ok=True)
+    (repo.path / rel).write_text(text, encoding="utf-8")
+    template.update(
+        id=node_id,
+        type=kind,
+        title=title,
+        status=status,
+        context="consolidation" if consolidation else None,
+        pointer={"path": rel},
+        supersedes=list(members),
+        content_sha256=hashlib.sha256(text.encode()).hexdigest(),
+        stale=stale,
+        stale_reason="the anchor moved" if stale else None,
+    )
+    data["nodes"].append(template)
+    (repo.path / GRAPH).write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+def consolidated_project(repo: GitRepo) -> None:
+    """Add two consolidated nodes beside the fixture's ordinary ones.
+
+    A decision over three members (one PROPOSED, one CANON, one CANON and stale) and a story over
+    two PROPOSED members.
+    """
+    add_node(repo, "ADR-0010", "decision", "PROPOSED", "Member ten")
+    add_node(repo, "ADR-0011", "decision", "CANON", "Member eleven")
+    add_node(repo, "ADR-0012", "decision", "CANON", "Member twelve", stale=True)
+    add_node(
+        repo,
+        "ADR-0013",
+        "decision",
+        "PROPOSED",
+        "Consolidated rule",
+        members=("ADR-0010", "ADR-0011", "ADR-0012"),
+        consolidation=True,
+    )
+    add_node(repo, "STORY-0010", "story", "PROPOSED", "Story ten")
+    add_node(repo, "STORY-0011", "story", "PROPOSED", "Story eleven <b>&</b>")
+    add_node(
+        repo,
+        "STORY-0012",
+        "story",
+        "PROPOSED",
+        "Consolidated story",
+        members=("STORY-0010", "STORY-0011"),
+        consolidation=True,
+    )
+    repo.commit("consolidated fixture")
+
+
+def bind(repo: GitRepo, *consolidated: str, batch_id: str = BATCH_ID) -> None:
+    """Add the slice-10 `consolidated` and slice-13 `consolidated_status` keys to a batch record."""
+    target = repo.path / BATCHES / f"{batch_id}.json"
+    stored = json.loads(target.read_text(encoding="utf-8"))
+    stored["consolidated"], stored["consolidated_status"] = {}, {}
+    for node_id in consolidated:
+        members = node(repo, node_id)["supersedes"]
+        stored["consolidated"][node_id] = {
+            "supersedes": members,
+            "members": {m: body_sha(repo, m) for m in members},
+        }
+        stored["consolidated_status"][node_id] = {m: node(repo, m)["status"] for m in members}
+    target.write_text(json.dumps(stored), encoding="utf-8")
 
 
 def stamp(delta: timedelta = timedelta()) -> str:
@@ -901,6 +1004,17 @@ def test_modify_rows_go_to_the_fake_rig(host: Host) -> None:
     assert "STORY-0001: clarify: Because STORY-0001 is right." in body
 
 
+def test_the_feedback_row_declares_no_seat_shaped_source(host: Host) -> None:
+    """The only `x@y` in the rig call is the destination."""
+    host.map_rigs(**{"alpha-rig": host.a})
+    assert apply(host, make_export([(host.a, {"CANON-0003": "modify"})]), 1)[0] == 0
+    (call,) = host.rig_calls()
+    assert call[call.index("--source") + 1] == "person:apply-review"
+    argv = " ".join(call[: call.index("--body")])
+    assert re.findall(r"[\w.-]+@[\w.-]+", argv) == ["orch-lead@alpha-rig"]
+    assert re.findall(r"[\w.-]+@[\w.-]+", " ".join(call)) == ["orch-lead@alpha-rig"]
+
+
 def test_no_row_without_a_modify_or_clarify(host: Host) -> None:
     """No row without a modify or clarify."""
     host.map_rigs(**{"alpha-rig": host.a})
@@ -908,3 +1022,180 @@ def test_no_row_without_a_modify_or_clarify(host: Host) -> None:
     assert apply(host, export, 1)[0] == 0
     assert host.rig_calls() == []
     assert not (host.a.path / FEEDBACK).exists()
+
+
+# ---------------------------------------------------------------------------
+# Consolidated nodes (slice 13): switch on
+# ---------------------------------------------------------------------------
+
+
+def apply_on(host: Host, export: dict, *answers: str) -> tuple[int, str]:
+    """Run apply-review with LORE_CONSOLIDATE on and type these answers."""
+    path = save(host, export)
+    return run_tty(host, path, answers, argv=[*ON_APPLY, str(path)])
+
+
+def consolidated_batch(host: Host, decisions: dict[str, str], *bound: str) -> dict:
+    """Return an export of alpha's `decisions`, with the record binding the `bound` nodes."""
+    consolidated_project(host.a)
+    export = make_export([(host.a, decisions)])
+    bind(host.a, *bound)
+    return export
+
+
+def test_consolidated_approve_lists_every_member_and_confirms_n(host: Host) -> None:
+    """The show line keeps its form, the extra total line counts members, the confirm is N."""
+    export = consolidated_batch(
+        host, {"ADR-0013": "approve", "CANON-0003": "approve"}, "ADR-0013", "STORY-0012"
+    )
+    code, shown = apply_on(host, export, "2", manifest(export)[:8])
+    assert code == 0, shown
+    assert (
+        "  ADR-0013  approve  Consolidated rule  "
+        "[supersedes: ADR-0010, ADR-0011, ADR-0012]\n" in shown
+    )
+    assert f"apply 2 decisions in 1 projects (manifest {manifest(export)[:8]})\n" in shown
+    assert "2 decisions; 3 members move to SUPERSEDED\n" in shown
+    assert node(host.a, "ADR-0013")["status"] == "CANON"
+    for member in ("ADR-0010", "ADR-0011", "ADR-0012"):
+        assert node(host.a, member)["status"] == "SUPERSEDED"
+        assert node(host.a, member)["superseded_by"] == "ADR-0013"
+    assert node(host.a, "STORY-0010")["status"] == "PROPOSED"  # not chosen: stays as it is
+
+
+def test_the_confirm_is_n_never_n_plus_members(host: Host) -> None:
+    """Typing the decisions plus the members is refused and writes nothing."""
+    export = consolidated_batch(host, {"ADR-0013": "approve", "CANON-0003": "approve"}, "ADR-0013")
+    before = graph_bytes(host.a)
+    code, shown = apply_on(host, export, "5", manifest(export)[:8])
+    assert code == 4, shown
+    assert "the answer does not match; nothing was written" in shown
+    assert graph_bytes(host.a) == before
+
+
+def _edit_body(repo: GitRepo) -> tuple[str, str]:
+    path = repo.path / node(repo, "ADR-0010")["pointer"]["path"]
+    path.write_text(path.read_text(encoding="utf-8") + "\nA late edit.\n", encoding="utf-8")
+    return "ADR-0010", "sha"
+
+
+def _change_status(repo: GitRepo) -> tuple[str, str]:
+    data = graph(repo)
+    next(n for n in data["nodes"] if n["id"] == "ADR-0010")["status"] = "REJECTED"
+    (repo.path / GRAPH).write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    return "ADR-0010", "status"
+
+
+def _add_member(repo: GitRepo) -> tuple[str, str]:
+    data = graph(repo)
+    next(n for n in data["nodes"] if n["id"] == "ADR-0013")["supersedes"].append("CANON-0001")
+    (repo.path / GRAPH).write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    return "CANON-0001", "added"
+
+
+def _remove_member(repo: GitRepo) -> tuple[str, str]:
+    data = graph(repo)
+    next(n for n in data["nodes"] if n["id"] == "ADR-0013")["supersedes"].remove("ADR-0010")
+    (repo.path / GRAPH).write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    return "ADR-0010", "removed"
+
+
+@pytest.mark.parametrize("drift", [_edit_body, _change_status, _add_member, _remove_member])
+def test_member_drift_skips_the_consolidated_node(host: Host, drift) -> None:
+    """E2/E5: any change to a member's sha, status or the member list skips the node."""
+    export = consolidated_batch(host, {"ADR-0013": "approve"}, "ADR-0013")
+    member, kind = drift(host.a)
+    before = graph_bytes(host.a)
+    code, shown = apply_on(host, export)
+    assert code == 0, shown
+    assert (
+        f"skipped {host.a.path}:ADR-0013: members changed since the review page was made: "
+        f"{member} ({kind})\n" in shown
+    )
+    assert "nothing to apply; nothing was written" in shown
+    assert graph_bytes(host.a) == before
+
+
+def test_a_node_missing_from_the_consolidated_record_is_skipped(host: Host) -> None:
+    """The record must list the node; otherwise its members count as added."""
+    export = consolidated_batch(host, {"ADR-0013": "approve"})
+    code, shown = apply_on(host, export)
+    assert code == 0, shown
+    assert (
+        f"skipped {host.a.path}:ADR-0013: members changed since the review page was made: "
+        "ADR-0010 (added)\n" in shown
+    )
+
+
+def test_two_consolidated_nodes_sharing_a_member_are_both_skipped(host: Host) -> None:
+    """E5: neither approve applies; a member is never moved by two nodes."""
+    consolidated_project(host.a)
+    add_node(
+        host.a,
+        "ADR-0014",
+        "decision",
+        "PROPOSED",
+        "Second consolidated rule",
+        members=("ADR-0010",),
+        consolidation=True,
+    )
+    export = make_export([(host.a, {"ADR-0013": "approve", "ADR-0014": "approve"})])
+    bind(host.a, "ADR-0013", "ADR-0014")
+    before = graph_bytes(host.a)
+    code, shown = apply_on(host, export)
+    assert code == 0, shown
+    assert f"skipped {host.a.path}:ADR-0013: shares member ADR-0010 with ADR-0014\n" in shown
+    assert f"skipped {host.a.path}:ADR-0014: shares member ADR-0010 with ADR-0013\n" in shown
+    assert graph_bytes(host.a) == before
+
+
+def test_reject_of_a_consolidated_node_changes_no_member(host: Host) -> None:
+    """Today's reject path: only the node itself moves."""
+    export = consolidated_batch(host, {"ADR-0013": "reject"}, "ADR-0013")
+    members = {m: node(host.a, m) for m in ("ADR-0010", "ADR-0011", "ADR-0012")}
+    code, shown = apply_on(host, export, "1", manifest(export)[:8])
+    assert code == 0, shown
+    assert "1 decisions; 0 members move to SUPERSEDED\n" in shown
+    assert node(host.a, "ADR-0013")["status"] == "REJECTED"
+    assert {m: node(host.a, m) for m in members} == members
+
+
+def test_a_member_changed_between_show_and_write_refuses_the_project(host: Host) -> None:
+    """Phase 2 re-checks the members inside the locked write; nothing is written."""
+    export = consolidated_batch(host, {"ADR-0013": "approve"}, "ADR-0013")
+    member = host.a.path / node(host.a, "ADR-0010")["pointer"]["path"]
+    script = (
+        "import pathlib, sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1])\n"
+        "import hyper_lore\n"
+        "hyper_lore.LORE_GATE_V2 = True\n"
+        "hyper_lore.LORE_CONSOLIDATE = True\n"
+        "real = hyper_lore.open_tty\n"
+        "def opened():\n"
+        f"    page = pathlib.Path({str(member)!r})\n"
+        "    page.write_bytes(page.read_bytes() + b'changed\\n')\n"
+        "    return real()\n"
+        "hyper_lore.open_tty = opened\n"
+        "sys.exit(hyper_lore.main(sys.argv[2:]))\n"
+    )
+    path = save(host, export)
+    before = graph_bytes(host.a)
+    code, shown = run_tty(
+        host,
+        path,
+        ("1", manifest(export)[:8]),
+        argv=[sys.executable, "-c", script, str(SCRIPTS_DIR), "apply-review", str(path)],
+    )
+    assert code == 1, shown
+    assert f"not applied {host.a.path}:" in shown and "changed after it was shown" in shown
+    assert graph_bytes(host.a) == before
+    assert "used_at" not in record(host.a)
+
+
+def test_switch_off_apply_has_no_total_line_and_ignores_the_record_keys(host: Host) -> None:
+    """With the switch off a consolidated-looking node is an ordinary one and no line is added."""
+    export = consolidated_batch(host, {"ADR-0013": "approve"}, "ADR-0013")
+    code, shown = run_tty(host, save(host, export), ("1", manifest(export)[:8]))
+    assert code == 0, shown
+    assert "members move to SUPERSEDED" not in shown
+    assert "  ADR-0013  approve  Consolidated rule  [supersedes: ADR-0011, ADR-0012]\n" in shown
+    assert node(host.a, "ADR-0010")["status"] == "PROPOSED"

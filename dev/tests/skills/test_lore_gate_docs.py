@@ -22,9 +22,12 @@ LORE_MD = REPO_ROOT / "docs/Lore.md"
 
 STOPS = "approval stops accidents and rule-following agents, not a determined seat"
 CANNOT_PROVE = "it shows a human-run path; it cannot prove that a person, not a seat, chose"
-# sha256 of the single-node steps (from "## How to use it" to the next "## " heading) as they
-# stood before the "Many nodes" section was added: the flow must not move.
-SINGLE_NODE_STEPS_SHA = "7529038f7ab19a31cc15a5427975c02473579302557be68770f4b582b15dcc95"
+# sha256 of the single-node steps (from "## How to use it" to the next "## " heading). The flow
+# was last changed on purpose by the remote single-node slice (09-lore-remote-single): step 1 now
+# runs `hyper_lore.py preflight` and stops on a gate hook refusal, so no warrant is collected in a
+# mode that cannot confirm it. Any other change to these steps must change this value on purpose
+# too.
+SINGLE_NODE_STEPS_SHA = "01e04d79e873474ba354ba1b5a25b0d7b30eed483109268b99633379bf4625bc"
 MISMATCH_REASON = "the example warrant does not match"
 # A claim that the gate proves who acted. "cannot prove" and "does not prove" stay allowed.
 PROOF_CLAIM = re.compile(
@@ -188,3 +191,86 @@ def test_no_text_claims_the_gate_proves_a_human(path: Path) -> None:
 def test_the_claim_pattern_catches_a_claim(claim: str) -> None:
     """The guard itself is not vacuous."""
     assert PROOF_CLAIM.search(claim)
+
+
+LEAD = REPO_ROOT / "openrig/hacf/agents/hacf/guidance/lead.md"
+DECISIONS_PATH = f"{hyper_lore.REMOTE_REL}/<batch_id>.decisions.json"
+
+
+def test_lore_md_consolidating_lore() -> None:
+    """What a consolidated node is, who may do what, what moves, and the switch."""
+    text = section(LORE_MD, "Consolidating lore")
+    for needle in (
+        "SUPERSEDED",
+        "--exclude",
+        "reopen",
+        "never consolidated",
+        "LORE_CONSOLIDATE",
+        "consolidate check",
+        "list --superseded-by",
+        "It is on (`LORE_CONSOLIDATE`)",
+        "Superseded members can be reopened too",
+        "members move to SUPERSEDED",
+    ):
+        assert needle in text, needle
+
+
+def test_lore_md_remote_batch() -> None:
+    """The remote flow, its one save path, its limits and what its checks cannot stop."""
+    text = section(LORE_MD, "The approval flow")
+    text = text[text.index("### Approving a batch from your phone") :]
+    for needle in (
+        "lore_review_remote",
+        "--channel remote-batch",
+        hyper_gate_hook.REMOTE_TOO_MANY,
+        "effects_shown",
+        "300 seconds",
+        "ticket expired, re-run",
+        "not a boundary",
+        "LORE_REMOTE_BATCH",
+        DECISIONS_PATH,
+        "only place",
+        "review-exports/` belongs to the terminal path",
+        "in rounds",
+    ):
+        assert needle in text, needle
+
+
+def test_lore_md_names_the_record_keys_and_schemas() -> None:
+    """Every optional record key and both remote schema names, read from the code."""
+    text = section(LORE_MD, "The lore gate is procedural")
+    for needle in (
+        *hyper_lore.OPTIONAL_RECORD_KEYS,
+        *hyper_lore.RECORD_SOURCES,
+        *hyper_lore.CHANNELS,
+        *hyper_lore.EFFECT_KEYS,
+        hyper_lore.REMOTE_MANIFEST_SCHEMA,
+        hyper_lore.REMOTE_DECISIONS_SCHEMA,
+    ):
+        assert f"`{needle}`" in text, needle
+
+
+def test_lore_md_remote_exception_and_limits() -> None:
+    """The one exception sits beside the gated-verb sentence; the limits are in one place."""
+    assert "The one exception is `apply-review --channel remote-batch`" in section(
+        LORE_MD, "The approval flow"
+    )
+    limits = section(LORE_MD, "Limits in one place")
+    for needle in ("300 seconds", hyper_gate_hook.REMOTE_TOO_MANY, "6 consolidated nodes", "80"):
+        assert needle in limits, needle
+
+
+def test_skill_says_to_read_a_consolidated_nodes_members() -> None:
+    """One paragraph under Many nodes."""
+    assert (
+        "A consolidated node lists every member that approval moves to SUPERSEDED; the request "
+        "binds each member's status and text, and approval refuses if any changed. Read the "
+        "members before you ask the person."
+    ) in section(SKILL, "Many nodes")
+
+
+def test_lead_lore_row_names_the_one_save_path() -> None:
+    """The lead's lore rows send a remote batch's decisions file to one place only."""
+    text = section(LEAD, "Lore")
+    assert DECISIONS_PATH in text
+    assert "review-exports/` belongs to the terminal path" in text

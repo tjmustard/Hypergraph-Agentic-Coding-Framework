@@ -84,7 +84,8 @@ host's swap-in rate over 60 s or more in heavy-job.swap.json. Both files sit bes
 A ticket's rig is --rig, else OPENRIG_SESSION_NAME's, else the one rig host.yml `projects` binds
 to the checkout this script sits in (at openrig/hacf/bin/; never the cwd), else none. With
 HACF_DEV_COPY=1, a development copy, every verb refuses (exit 2) a lock, state or config path under
-~/.local/state/hacf, ~/.config/hacf or ~/.local/share/hacf of the account's home.
+~/.local/state/hacf, ~/.config/hacf or ~/.local/share/hacf of the account's home. Remote placement
+also refuses a results root inside the job's work tree.
 
 Environment of `job`: HACF_HOST_MIN_MB (the floor, 6144), HACF_HEAVY_WAIT_S (3600; --wait-s),
 HACF_HEAVY_POLL_S (10), HACF_TEST_WORKERS_SHARED (4), HACF_HOST_MEMINFO and HACF_HOST_VMSTAT
@@ -131,10 +132,12 @@ reached`, 75 naming what is still in flight, or 1 when no idle point is in force
 verb stops, parks, installs or upgrades anything. A seat of a mapped rig never runs request or
 release.
 
-`runner check <name> [--json]` asks a runner of host.yml's `remote:` section for its state and
-prints it; neither end writes anything, and a cached block window is answered without a call. It
+`runner check <name> [--refresh] [--json]` asks a runner of host.yml's `remote:` section for its
+state and prints it. Without --refresh neither end writes, and a cached window needs no call. It
 runs `ssh` with a fixed command (no remote command, no forwarding, no agent) and five variables of
-the environment. Exit 0 `up`; 1 `blocked` or `down`; 2 an unknown runner or no `remote:`.
+the environment. Exit 0 `up`; 1 `blocked` or `down`; 2 an unknown runner or no `remote:`. Inside a
+cached block window no automatic path calls the runner; when a block was lifted early,
+`runner check <name> --refresh` asks it and stores the answer.
 
 State dir: HACF_HOST_STATE_DIR, else ${XDG_STATE_HOME:-~/.local/state}/hacf/host/
 (XDG_STATE_HOME only when absolute). Every project's copy of this script shares it. Each JSON
@@ -262,7 +265,7 @@ AT_REST = frozenset({"compiled", "audited", "superseded"})
 FRONTMATTER_RE = re.compile(r"^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?=\r?\n|$)")
 SESSION_RE = re.compile(r"[A-Za-z0-9._-]+@[A-Za-z0-9._-]+")
 STATE_SCHEMA_RE = re.compile(r"hacf\.host/v([0-9]+)")
-HACF_HOST_VERSION = "0.6.11"  # the release bumps it with HACF_VERSION; guards the installed copy
+HACF_HOST_VERSION = "0.6.12"  # the release bumps it with HACF_VERSION; guards the installed copy
 TICK_INTERVAL_S = 120  # the timer's period
 TIMEOUT_PARK_S = 300  # TimeoutStartSec's share for a park: its snapshot and `rig down` (P75 a)
 TIMEOUT_MARGIN_S = 60
@@ -342,6 +345,8 @@ DEFAULT_CONFIG: dict = {
     "projects": {},
     "ignore_rigs": [],
     "lore_review": [],
+    "lore_review_remote": [],
+    "lore_desk": None,
     "reserve_mb": 2048,
     "reserve_after_minutes": 10,
     "seat_ram_mb": 330,
@@ -415,7 +420,8 @@ def dev_copy_refusal(env: Mapping[str, str] | None = None, *more: Path) -> str |
 
     With HACF_DEV_COPY=1, the lock, the host state dir, the config and each of `more` are resolved
     and refused when one equals or lies under a LIVE_DIRS dir of the account's home. That home comes
-    from `pwd`, never HOME or an XDG variable. Nothing is opened to decide it.
+    from `pwd`, never HOME or an XDG variable. Nothing is opened to decide it. Placement (`_place`)
+    also refuses a results root inside the job's work tree.
     """
     env = os.environ if env is None else env
     if env.get(DEV_COPY_VAR) != "1":
@@ -574,6 +580,18 @@ class _Check:
             return True
         self.add(key, "expected a mapping")
         return False
+
+    def lore_desk(self, value: object) -> dict[str, str] | None:
+        """The operator's note of the lore session's name; nothing in HACF reads it."""
+        if not self.mapping("lore_desk", value):
+            return None
+        before = len(self.problems)
+        for key, name in value.items():
+            if key != "session":
+                self.add(f"lore_desk.{key}", "unknown key")
+            elif not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9._@-]{1,64}", name):
+                self.add("lore_desk.session", "expected 1 to 64 letters, digits or . _ @ -")
+        return value if len(self.problems) == before else None
 
     def strings(self, key: str, value: object) -> list[str] | None:
         """A list of strings, or None after reporting each problem."""
@@ -821,6 +839,8 @@ def check_config(data: Mapping) -> tuple[dict, list[str]]:
             continue
         if key == "remote":
             checked = check.remote(value)
+        elif key == "lore_desk":
+            checked = check.lore_desk(value)
         elif key == "priority":
             checked = check.priority(value)
         elif key == "projects":
@@ -837,7 +857,7 @@ def check_config(data: Mapping) -> tuple[dict, list[str]]:
             checked = check.integer(key, value, positive=True)
         elif key == "paused_files":
             checked = check.paused_files(value)
-        elif key in ("ignore_rigs", "lore_review"):
+        elif key in ("ignore_rigs", "lore_review", "lore_review_remote"):
             checked = check.strings(key, value)
         elif key == "state":  # only the shape: hacf-state.py checks what is inside
             checked = value if check.mapping(key, value) else None
@@ -848,9 +868,10 @@ def check_config(data: Mapping) -> tuple[dict, list[str]]:
     for i, name in enumerate(config["ignore_rigs"]):
         if name in config["projects"]:
             check.add(f"ignore_rigs[{i}]", f"rig {name} is in both projects and ignore_rigs")
-    for i, name in enumerate(config["lore_review"]):
-        if name not in config["projects"]:
-            check.add(f"lore_review[{i}]", f"rig {name} is not in projects")
+    for key in ("lore_review", "lore_review_remote"):
+        for i, name in enumerate(config[key]):
+            if name not in config["projects"]:
+                check.add(f"{key}[{i}]", f"rig {name} is not in projects")
     return config, check.problems
 
 
@@ -1884,8 +1905,27 @@ def _ask_runner(runner: Mapping) -> dict:
     return entry
 
 
+def _cached_probe(name: str, max_age_s: float) -> dict | None:
+    """The cached entry `probe` answers with instead of asking the runner, else None."""
+    known = _probe_cache(heavy_lock_path().parent / RUNNER_CACHE).get("runners")
+    entry = known.get(name) if isinstance(known, dict) else None
+    if isinstance(entry, dict) and entry.get("state") in ("up", "blocked", "down"):
+        now, at = utcnow(), _parse_utc(entry.get("at"))
+        until = _parse_utc(entry.get("blocked_until"))
+        if entry["state"] == "blocked" and until is not None and now < until:
+            return entry
+        if at is not None and 0 <= (now - at).total_seconds() < max_age_s:
+            return entry
+    return None
+
+
 def probe(
-    name: str, runner: Mapping, *, max_age_s: float = RUNNER_PROBE_AGE_S, store: bool = True
+    name: str,
+    runner: Mapping,
+    *,
+    max_age_s: float = RUNNER_PROBE_AGE_S,
+    store: bool = True,
+    refresh: bool = False,
 ) -> dict:
     """The state of a runner: `up`, `blocked` or `down`, from the cache or a fresh probe.
 
@@ -1897,20 +1937,16 @@ def probe(
         runner: Its checked config.
         max_age_s: How old an entry may be.
         store: Keep a fresh answer in the cache; False writes nothing.
+        refresh: Ignore the cached entry, a block window included, and ask the runner. Only
+            `runner check --refresh` sets it.
 
     Raises:
         NewerSchema: The answer cannot be stored under a newer HACF's state.
     """
     path = heavy_lock_path().parent / RUNNER_CACHE
-    known = _probe_cache(path).get("runners")
-    entry = known.get(name) if isinstance(known, dict) else None
-    if isinstance(entry, dict) and entry.get("state") in ("up", "blocked", "down"):
-        now, at = utcnow(), _parse_utc(entry.get("at"))
-        until = _parse_utc(entry.get("blocked_until"))
-        if entry["state"] == "blocked" and until is not None and now < until:
-            return entry
-        if at is not None and 0 <= (now - at).total_seconds() < max_age_s:
-            return entry
+    held = None if refresh else _cached_probe(name, max_age_s)
+    if held is not None:
+        return held
     entry = _ask_runner(runner)
     if store and entry["reason"] != "interrupted":  # the caller's signal says nothing of it
         with state_lock(state_dir()):
@@ -5771,9 +5807,23 @@ def _place(args: argparse.Namespace, rig_name: str | None) -> _Placed:
     if refusal:
         print(refusal, file=sys.stderr)
         return _Placed(code=EXIT_USAGE)
-    config, _ = load_config()
+    config, problems = load_config()
     wanted = {"runner": args.runner, "runner_tier": args.runner_tier}
     root = source_root(os.getcwd())
+    if root is not None and os.environ.get(DEV_COPY_VAR) == "1":
+        results, tree = os.path.realpath(runner_results_root()), os.path.realpath(root)
+        if results == tree or results.startswith(tree + os.sep):
+            line = "dev copy: refusing the results root inside the work tree"
+            print(f"{line} ({runner_results_root()})", file=sys.stderr)
+            return _Placed(code=EXIT_USAGE)
+    # `check_config` keeps what it can of a faulty `remote:`; never place on what is left
+    prefixes = ("host.yml: remote:", "host.yml: remote.", "host.yml: (top level):")
+    faults = [line for line in problems if line.startswith(prefixes)]
+    if faults:
+        reason = f"host.yml has a problem in remote: {_one_line(faults[0])}"
+        if len(faults) > 1:
+            reason += f" (+{len(faults) - 1} more; run hacf-host.py config check)"
+        raise Refused(reason)
     refusal = remote_refusal(
         config=config, **wanted, gpu=args.gpu, rig=rig_name, job=args.job, work_tree_root=root
     )
@@ -7942,7 +7992,11 @@ def cmd_config_check(args: argparse.Namespace) -> int:
 
 
 def cmd_runner(args: argparse.Namespace) -> int:
-    """`runner check <name>`: ask the runner, write nothing, and print its state."""
+    """`runner check <name>`: print the runner's state.
+
+    Without `--refresh` it writes nothing, and a cached block window is the answer. With it the
+    runner is asked and the answer is stored in the probe cache.
+    """
     config, problems = load_config(config_path())
     remote = config["remote"]
     runners = remote["runners"] if remote else {}
@@ -7952,18 +8006,25 @@ def cmd_runner(args: argparse.Namespace) -> int:
         why = f"unknown runner {args.name}" if runners else "no remote runners configured"
         print(f"hacf-host.py runner check: {_one_line(why)}", file=sys.stderr)
         return EXIT_USAGE
-    found = probe(args.name, runners[args.name], max_age_s=0, store=False)
+    runner = runners[args.name]
+    held = None if args.refresh else _cached_probe(args.name, 0)  # only a block window
+    if held is None:
+        found = probe(args.name, runner, max_age_s=0, store=args.refresh, refresh=args.refresh)
+    else:
+        found = held
     if args.json:
-        print(json.dumps(found, indent=2))
+        print(json.dumps({**found, "cached": held is not None}, indent=2))
     else:
         value = {key: _or(found.get(key)) for key in found}
         reason = f" ({value['reason']})" if found.get("reason") else ""
+        hint = f"; cached until {value['blocked_until']}, --refresh asks the runner" if held else ""
         print(
             f"runner {args.name}: {value['state']}{reason}, "
             f"entry {value.get('entry_version', '-')}, proto {value.get('proto', '-')}, "
             f"os {value.get('os', '-')}, "
             f"slots {value.get('free_slots', '-')}/{value.get('slots', '-')}, "
             f"memory {value.get('mem_avail_mb', '-')} MB (floor {value.get('min_free_mb', '-')})"
+            f"{hint}"
         )
     return EXIT_OK if found["state"] == "up" else EXIT_FAIL
 
@@ -8322,6 +8383,10 @@ def build_parser() -> argparse.ArgumentParser:
                     leaf.add_argument("--json", action="store_true", help="print a JSON report")
                 if verb == "runner":
                     leaf.add_argument("name", help="a runner of host.yml's remote.runners")
+                    leaf.add_argument(
+                        "--refresh", action="store_true",
+                        help="ask the runner even inside a cached block window, and store it",
+                    )  # fmt: skip
                     leaf.add_argument("--json", action="store_true", help="print a JSON report")
                 if (verb, action) == ("idle-point", "status"):
                     leaf.add_argument("--json", action="store_true", help="print a JSON report")

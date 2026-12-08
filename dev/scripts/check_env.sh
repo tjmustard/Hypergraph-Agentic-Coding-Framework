@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Test-environment helpers for dev/scripts/check.sh, which sources this file.
 #
-# Sourcing it has no side effects: it defines three constants and eleven functions, and the
+# Sourcing it has no side effects: it defines three constants and fourteen functions, and the
 # functions only print or return non-zero. They never create a directory, export a variable or
 # change the working directory; check.sh does that with what they print.
 
@@ -59,16 +59,45 @@ _hacf_fs_type() {
     while [[ ! -e $p && $p != / ]]; do
         p=$(dirname -- "$p")
     done
-    stat -f -c %T -- "$p" 2>/dev/null || true
+    # GNU stat only. BSD stat has no -c: it fails, and may print first, so only a success counts.
+    local type
+    if type=$(stat -f -c %T -- "$p" 2>/dev/null); then
+        printf '%s\n' "$type"
+    fi
+}
+
+# _hacf_realpath_m <path>
+# Print <path> resolved, whether or not it exists: GNU `realpath -m`, else (macOS) Python's
+# non-strict os.path.realpath. Status non-zero when neither works.
+_hacf_realpath_m() {
+    local out
+    if out=$(realpath -m -- "$1" 2>/dev/null); then
+        printf '%s\n' "$out"
+        return 0
+    fi
+    python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1"
+}
+
+# hacf_run_dirs <logroot>
+# Print, NUL-separated and sorted, the names of check.sh's run dirs in <logroot>: real directories
+# (never a symlink) named <UTC %Y%m%dT%H%M%SZ>-<pid>. `find -print0`, which BSD find has too.
+hacf_run_dirs() {
+    local path name
+    while IFS= read -r -d '' path; do
+        name=${path##*/}
+        if [[ $name =~ ^[0-9]{8}T[0-9]{6}Z-[0-9]+$ && -d $path && ! -L $path ]]; then
+            printf '%s\0' "$name"
+        fi
+    done < <(find "$1" -mindepth 1 -maxdepth 1 -type d -print0) | sort -z
 }
 
 # hacf_pick_tmpdir <root>
 # Print "<dir>\t<reason>": HACF_TEST_TMPDIR if set; else an inherited TMPDIR that is neither /tmp
 # itself nor on a tmpfs; else ${XDG_CACHE_HOME:-$HOME/.cache}/hacf-tmp/check. The path is resolved
-# with `realpath -m`. A dir equal to or under <root> is refused on stderr with status 1.
+# with _hacf_realpath_m (`realpath -m`, else Python). A dir equal to or under <root> is refused on stderr with status 1.
 hacf_pick_tmpdir() {
     local root dir reason inherited=${TMPDIR-}
-    root=$(realpath -m -- "$1")
+    root=$(_hacf_realpath_m "$1") || return 1
     if [[ -n ${HACF_TEST_TMPDIR-} ]]; then
         dir=$HACF_TEST_TMPDIR
         reason=HACF_TEST_TMPDIR
@@ -76,7 +105,7 @@ hacf_pick_tmpdir() {
         dir="${XDG_CACHE_HOME:-$HOME/.cache}/hacf-tmp/check"
         reason=default
         if [[ -n $inherited ]]; then
-            if [[ $(realpath -m -- "$inherited") == /tmp ]]; then
+            if [[ $(_hacf_realpath_m "$inherited") == /tmp ]]; then
                 reason="default; inherited TMPDIR $inherited is /tmp"
             elif [[ $(_hacf_fs_type "$inherited") == tmpfs ]]; then
                 reason="default; inherited TMPDIR $inherited is on tmpfs"
@@ -86,7 +115,7 @@ hacf_pick_tmpdir() {
             fi
         fi
     fi
-    dir=$(realpath -m -- "$dir")
+    dir=$(_hacf_realpath_m "$dir") || return 1
     if [[ $dir == "$root" || $dir == "$root"/* ]]; then
         printf 'test temp %s is inside the work tree %s; refusing\n' "$dir" "$root" >&2
         return 1

@@ -700,3 +700,79 @@ def test_the_command_line_has_runner_check(host) -> None:
     )
     assert done.returncode == 1 and done.stdout.startswith("runner runner-a: down (ssh)")
     assert host.ssh.calls == [SSH_ARGV]
+
+
+# --- runner check --refresh (OPR.99.0.25.21) ---------------------------------------------------
+
+SUFFIX = "; cached until {}, --refresh asks the runner\n"
+
+
+def blocked_then_lifted(tool, far, host) -> str:
+    """A cached window whose block the runner has since lifted; the cached `until`."""
+    host.write_config(CONFIG)
+    ends = far.set_window(timedelta(minutes=-1), timedelta(hours=1))
+    assert tool.probe("runner-a", RUNNER)["state"] == "blocked"
+    far.set_window(timedelta(hours=-2), timedelta(hours=-1))
+    return ends
+
+
+def test_a_lifted_block_still_reads_cached(tool, far, host, capsys) -> None:
+    """Without --refresh: no ssh, no write, and the line says how to ask."""
+    ends = blocked_then_lifted(tool, far, host)
+    before = cache_path().read_bytes()
+    assert check(tool, "runner-a") == 1
+    line = capsys.readouterr().out
+    assert line.startswith("runner runner-a: blocked (oin window), entry ")
+    assert line.endswith(SUFFIX.format(ends))
+    assert len(host.ssh.calls) == 1 and cache_path().read_bytes() == before
+
+
+def test_refresh_asks_and_stores_the_answer(tool, far, host, capsys) -> None:
+    """One call, `up` stored for that runner alone, and placement's probe reads it."""
+    blocked_then_lifted(tool, far, host)
+    tool.probe("runner-b", RUNNER)
+    other = cached()["runner-b"]
+    assert check(tool, "runner-a", "--refresh") == 0
+    line = capsys.readouterr().out
+    assert line.startswith("runner runner-a: up, entry ") and "cached" not in line
+    assert len(host.ssh.calls) == 3
+    assert cached()["runner-a"]["state"] == "up" and cached()["runner-b"] == other
+    assert tool.probe("runner-a", RUNNER)["state"] == "up" and len(host.ssh.calls) == 3
+
+
+def test_refresh_ignores_a_young_entry(tool, far, host, capsys) -> None:
+    """A young `up` entry is asked again and replaced."""
+    host.write_config(CONFIG)
+    tool.probe("runner-a", RUNNER)
+    far.mem.write_text("1\n")
+    assert check(tool, "runner-a", "--refresh") == 1
+    assert cached()["runner-a"]["state"] == "blocked" and len(host.ssh.calls) == 2
+
+
+def test_refresh_stores_a_new_block(tool, far, host, capsys) -> None:
+    """Still blocked: exit 1 and the new `blocked_until` stored."""
+    blocked_then_lifted(tool, far, host)
+    ends = far.set_window(timedelta(minutes=-1), timedelta(hours=3))
+    assert check(tool, "runner-a", "--refresh") == 1
+    assert capsys.readouterr().out.startswith("runner runner-a: blocked (oin window), entry ")
+    assert cached()["runner-a"]["blocked_until"] == ends and len(host.ssh.calls) == 2
+
+
+def test_refresh_stores_a_down_runner(tool, far, host, capsys) -> None:
+    """A runner that does not answer is stored `down`."""
+    blocked_then_lifted(tool, far, host)
+    host.ssh.reply(rc=255)
+    assert check(tool, "runner-a", "--refresh") == 1
+    assert capsys.readouterr().out.startswith("runner runner-a: down (ssh), ")
+    assert cached()["runner-a"]["state"] == "down"
+
+
+def test_json_says_whether_the_answer_was_cached(tool, far, host, capsys) -> None:
+    """`cached` is true only for an answer from a block window."""
+    blocked_then_lifted(tool, far, host)
+    for argv, expected in ((["--json"], True), (["--json", "--refresh"], False)):
+        check(tool, "runner-a", *argv)
+        assert json.loads(capsys.readouterr().out)["cached"] is expected
+    check(tool, "runner-a", "--json")
+    assert json.loads(capsys.readouterr().out)["cached"] is False
+    assert "cached" not in cached()["runner-a"]

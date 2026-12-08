@@ -2862,12 +2862,12 @@ def watch_selftest(
             return "ok", "matches the expectation"
         return "broke", _one_line(why + _differences(held, got))
 
-    def record(source: str, fields: dict) -> tuple[str, str]:
+    def record(source: str, fields: dict, lead: str = "") -> tuple[str, str]:
         entry = {k: fields[k] for k in RESULT_FIELDS}
         meta = {"help_rule": HELP_RULE, "source": source, "recorded": _utc()}
         write_json(path, {"version": version, **entry, **meta})
         short = {"watcher-verdict": "watcher", "first-result": "first"}.get(source, source)
-        return f"recorded-{short}", _one_line(f"{replaces}source={source}; {_stated(entry)}")
+        return f"recorded-{short}", _one_line(f"{replaces}{lead}source={source}; {_stated(entry)}")
 
     try:
         fixed = _fixed_expectation(worktree, version, harnesses)
@@ -2890,9 +2890,16 @@ def watch_selftest(
         and "FAIL" not in (final["verdict"], final.get("outcome"))
         and (final := _with_current_help(final, version)) is not None
     ):
-        if all(final[k] == got[k] for k in RESULT_FIELDS):
-            return record("watcher-verdict", final)
-        return "broke", _one_line(why + _differences(final, got))
+        # An accept since the final verdict moves the person baseline, so the two are no longer
+        # comparable: refresh from this run (P238). A FAIL or SETUP-ERROR falls through, and a
+        # move of the newest baseline alone is compared like any other field
+        if final["baselines"][1] == got["baselines"][1]:
+            if all(final[k] == got[k] for k in RESULT_FIELDS):
+                return record("watcher-verdict", final)
+            return "broke", _one_line(why + _differences(final, got))
+        if got["verdict"] in ("PASS", "REVIEW"):
+            moved = f"{json.dumps(final['baselines'])} -> {json.dumps(got['baselines'])}"
+            return record("refreshed", got, f"expectation refreshed (baselines {moved}); ")
     if got["verdict"] in ("PASS", "REVIEW"):
         return record("first-result", got)
     if got["verdict"] == "FAIL":

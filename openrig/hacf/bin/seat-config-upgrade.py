@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Carry HACF's seat configuration into a live rig spec: plan, apply, restore (v0.6.5).
+"""Carry HACF's seat configuration into a live rig spec: plan, apply, remove, restore (v0.6.5).
 
 usage:
   seat-config-upgrade.py plan    --live-spec <dir> --rig <name> [--take-hacf <rel>]...
-                                 [--project-root <dir>]
+                                 [--project-root <dir>] [--launch-cwd <dir>] [--add <seat>]...
   seat-config-upgrade.py apply   --live-spec <dir> --rig <name> [--take-hacf <rel>]...
-                                 [--project-root <dir>]
+                                 [--project-root <dir>] [--launch-cwd <dir>] [--add <seat>]...
+  seat-config-upgrade.py plan    ... --json
+  seat-config-upgrade.py remove  --live-spec <dir> --rig <name>
+  seat-config-upgrade.py attach  --live-spec <dir> --rig <name> --final-spec <dir>
+                                 [--launch-cwd <dir>]
   seat-config-upgrade.py restore <backup-dir>
 
 The HACF source is the checkout this script runs from (it must hold openrig/hacf/rig.yaml).
@@ -14,21 +18,24 @@ records; plan and apply print each seat's `rig seat set-permissions` command and
 never run them (OPS.md, "Upgrading a live spec (v0.6.5)"). Live seats change at their next fresh
 launch at a durable point, one seat at a time, never by a mass restart.
 
-- The always-HACF set (OPS.md, bin/*, host.example.yml) is replaced from the source in full; a
-  missing file is added.
+- The always-HACF set (bin/*, host.example.yml, compact/members.yml) is replaced from
+  the source in full; a missing file is added.
 - The defaults files (roles.yml, caps.yml, seat-config.yml) are replaced when the live file is HACF
-  text (its git blob id is HACF's at HEAD or at a v* tag). A locally edited caps.yml or
-  seat-config.yml is kept and plan prints how to move the change into overrides.yml; a locally
-  edited roles.yml is refused (below) unless it parses equal to HEAD's: a difference only in
-  comments or layout is replaced, and plan prints its diff. `--take-hacf <rel>` replaces any of
-  them.
+  text (its git blob id is HACF's at HEAD, at a v* tag or at any earlier commit of the source). A
+  locally edited caps.yml or seat-config.yml is kept and plan prints how to move the change into
+  overrides.yml; a locally edited roles.yml is refused (below) unless it parses equal to HEAD's: a
+  difference only in comments or layout is replaced, and plan prints its diff. `--take-hacf <rel>`
+  replaces any of them.
 - overrides.yml is the user's: it is in no copy, backup, restore or checksum, and is never written.
-- The adapted set (agents/**, startup/**, presets/**, CULTURE.md, README.md, HARDENING.md): a live
-  file that is unmodified HACF text (its git blob id equals the source's at HEAD or at a v* tag) is
-  replaced; any other file is kept and plan prints its diff against HEAD; --take-hacf <rel>
+- The adapted set (agents/**, startup/**, presets/**, compact/**, CULTURE.md, README.md,
+  HARDENING.md, OPS.md): a live file that is unmodified HACF text (its git blob id equals the
+  source's at HEAD, at a v*
+  tag or at any earlier commit of the source) is replaced; any other file is kept and plan prints
+  its diff against HEAD; --take-hacf <rel>
   replaces it. A file only in the source is added; a file only in the live spec is kept and listed.
-- rig.yaml: only the top-level env.ENABLE_CLAUDEAI_MCP_SERVERS: "false" changes, by a line edit
-  of a recognised shape; any other shape is `rig.yaml: manual (<reason>)` and the rest applies.
+- rig.yaml: only the top-level env.ENABLE_CLAUDEAI_MCP_SERVERS: "false" and the two Compact
+  instructions member keys (below) change, by line edits of recognised shapes; any other shape is
+  `rig.yaml: manual (<reason>)` and the rest applies.
 - plan and apply refuse a source checkout with any uncommitted or untracked change under the
   paths they copy (git status), so the printed `source HEAD <sha>` is true; a source that is not
   a git checkout is labelled `source: not a git checkout (files as found)`.
@@ -75,8 +82,39 @@ Seat config v2 (v0.6.7):
 - Hidden defaults. For every role and new key overrides.yml sets, plan prints the default, your
   edit and the resolved value, and names an edit the default already holds.
 
+Compact instructions (v0.6.12): plan and apply end with a section saying, per seat, whether the
+system-prompt file (H) and the PreCompact hook plugin (K) are added, kept (the seat has
+compaction instructions already) or left for review, with a class and a file path, never any
+file's text. OpenRig 0.7.21+ only.
+- apply writes a member's append_system_prompt_file and plugin_dirs only where that says `added`,
+  as inserted lines (or one line appended to a block list); nothing there is replaced, and a key is
+  written only after its file is in the live spec.
+- $HOME/.hacf/<rig>/compact/applied.yml records what HACF added. It is merged, backed up and
+  restored. Each run re-detects: a seat that now has its own instructions loses HACF's entry, a
+  changed entry is left and forgotten, and an entry deleted by hand is not added again.
+- `--add <seat>` is the person's decision to add to a seat left for review or deleted by hand.
+
+Removing them (v0.6.12). remove and attach run only from a HACF checkout, never from a rig spec
+copy (P254).
+- remove takes out, under the lock and with apply's backup and auto-restore, only the recorded
+  member lines that are unchanged and the compact/ files that are unmodified HACF text and that no
+  member still names; everything else is listed as kept. The record stays, each carrier marked
+  `removed_by_hacf`. A second remove writes nothing.
+- Below OpenRig 0.7.21 (or an unknown version) plan says `remove member keys` and apply removes
+  the recorded, unchanged keys; the compact/ files stay.
+- attach is the compaction part of apply for a copy HACF-install.sh --rig is about to rename to
+  --final-spec: no backup and no seat half; the seats are the rig.yaml members.
+
+plan --json prints one object: {"schema": "hacf.seat-config-plan/v1", "rig", "live_spec",
+"source", "changes", "files": [{"rel", "set", "action"}], "rig_yaml": <the env note>, "seats":
+[{"session", "role", "skip"?, "set_permissions"?}], "compact": {"available", "openrig", "reason",
+"seats": [{"seat", "harness", "cwd": {"dir", "source": "flag|openrig|spec"}, "carriers": {"H",
+"K": {"outcome", "class", "where", "action"}}}], "removals": [<lines>]}}. A refused roles.yml
+gives {"schema", "rig", "refused"}. No diff, command output or file text is in it.
+
 HACF_SEAT_CONFIG_SANDBOX=1 (tests): refuse any path under the real OpenRig home
-($OPENRIG_HOME, and ~/.openrig of the real user) before anything is read.
+($OPENRIG_HOME, and ~/.openrig of the real user) before anything is read; the compaction detection
+reads nothing above the parent of HOME.
 
 Exit 0: ok (plan: no change; apply/restore: done). Exit 1: plan has changes, a refusal, or a
 failed apply (auto-restored). Exit 2: usage.
@@ -109,7 +147,6 @@ ALWAYS = (
     "roles.yml",
     "caps.yml",
     "seat-config.yml",
-    "OPS.md",
     "bin/context-guard.sh",
     "bin/seat-rules.py",
     "bin/brief.sh",
@@ -122,17 +159,19 @@ ALWAYS = (
     "bin/hacf-payload-scan.py",
     "bin/grant-lint.py",
     "host.example.yml",
+    "compact/members.yml",
 )
 DEFAULTS = ("caps.yml", "seat-config.yml", "roles.yml")  # kept when locally edited (R87)
 OVERRIDES = "overrides.yml"  # the user's file: in no copy, backup, restore or checksum (R85)
 AGENT = "agents/hacf/agent.yaml"
 LOCAL = "agents/hacf/local"  # the user's guidance files: treated like overrides.yml
 RENDERED = "seat-config.rendered.json"  # the blob ids of the agent.yaml apply rendered
-ADAPTED_DIRS = ("agents", "startup", "presets")
-ADAPTED_FILES = ("CULTURE.md", "README.md", "HARDENING.md")
+ADAPTED_DIRS = ("agents", "startup", "presets", "compact")
+ADAPTED_FILES = ("CULTURE.md", "README.md", "HARDENING.md", "OPS.md")
 ENV_KEY = "ENABLE_CLAUDEAI_MCP_SERVERS"
 ENV_VALUE = '"false"'
 REASON = "hacf seat-config v0.6.5"
+PLAN_SCHEMA = "hacf.seat-config-plan/v1"
 MODEL_REASON = "hacf seat-config v0.6.6"
 RUNTIME_REASON = "hacf seat-config v0.6.7"
 NEXT_LAUNCH = "takes effect at the next fresh launch"
@@ -253,7 +292,10 @@ def blob_id(data: bytes) -> str:
 
 
 def known_blobs(root: Path) -> tuple[dict[str, set[str]], str]:
-    """Map rel to its blob ids at HEAD and every v* tag; also HEAD's short id ('' outside git)."""
+    """Map rel to its blob ids at HEAD, every v* tag and any commit reachable from HEAD.
+
+    Also HEAD's short id ('' outside git).
+    """
     head = git(root, "rev-parse", "--short", "HEAD")
     if head is None:
         return {}, ""
@@ -265,6 +307,24 @@ def known_blobs(root: Path) -> tuple[dict[str, set[str]], str]:
             parts = meta.split()
             if len(parts) == 3 and parts[1] == "blob":
                 blobs.setdefault(path[len("openrig/hacf/") :], set()).add(parts[2])
+    history = git(
+        root,
+        "log",
+        "--format=",
+        "--raw",
+        "--no-abbrev",
+        "--no-renames",
+        "HEAD",
+        "--",
+        "openrig/hacf",
+    )
+    for line in (history or "").splitlines():  # ":<mode> <mode> <old> <new> <status>\t<path>"
+        meta, _, path = line.partition("\t")
+        parts = meta.split()
+        if len(parts) == 5 and path.startswith("openrig/hacf/"):
+            for blob in parts[2:4]:
+                if blob.strip("0"):
+                    blobs.setdefault(path[len("openrig/hacf/") :], set()).add(blob)
     return blobs, head.strip()
 
 
@@ -316,6 +376,8 @@ def file_plan(src: Path, live: Path, take: list[str]) -> list[dict]:
     """One entry per path: action add, replace, same, keep, refuse, take or live-only."""
     blobs, _ = known_blobs(src.parents[1])
     source = files_under(src)
+    if not (src / "OPS.md").is_file():  # OPS.md is adapted now; the check is kept explicit
+        raise Usage("the source has no OPS.md")
     plan = []
     for rel in ALWAYS:
         if not (src / rel).is_file():
@@ -332,7 +394,7 @@ def file_plan(src: Path, live: Path, take: list[str]) -> list[dict]:
                 else:
                     e["action"] = "refuse"  # R158
         plan.append(e)
-    for rel in [r for r in source if adapted(r) and not users(r)]:
+    for rel in [r for r in source if adapted(r) and not users(r) and r not in ALWAYS]:
         e = entry(src, live, rel, "adapted")
         if e["action"] == "replace":  # the live file differs from HEAD's bytes
             if rel in take:
@@ -345,7 +407,11 @@ def file_plan(src: Path, live: Path, take: list[str]) -> list[dict]:
                 elif mine not in ours:
                     e["action"] = "keep"  # not HACF text at HEAD or a v* tag (outside git: kept)
         plan.append(e)
-    for rel in [r for r in files_under(live) if adapted(r) and not users(r) and r not in source]:
+    for rel in [
+        r
+        for r in files_under(live)
+        if adapted(r) and not users(r) and r not in source and r not in ALWAYS
+    ]:
         plan.append({"rel": rel, "set": "adapted", "action": "live-only"})
     return plan
 
@@ -669,10 +735,15 @@ def resolution_dir(src: Path, live: Path | None):
         yield work
 
 
+def rig_nodes(rig: str):
+    """The rig's node records, or None on any failure."""
+    # `profile` (the role) is in the record only with --full; without it every seat looked role-less
+    return rig_json("ps", "--nodes", "--rig", rig, "--full", "--json")
+
+
 def seats(rig: str, src: Path, live: Path | None = None) -> list[dict]:
     """Each seat of the rig: session, role, its status record, new rules and rollback rules."""
-    # `profile` (the role) is in the record only with --full; without it every seat looked role-less
-    nodes = rig_json("ps", "--nodes", "--rig", rig, "--full", "--json")
+    nodes = rig_nodes(rig)
     if not isinstance(nodes, list):
         raise Refusal(f"rig ps --nodes --rig {rig} --full --json: unreadable; nothing written")
     roles = yaml.safe_load((src / "roles.yml").read_text())["roles"]
@@ -1385,6 +1456,1044 @@ def model_plan(src, live, rig_seats, verbs, project_root=None, plan=()) -> tuple
     return lines, rendered
 
 
+# --- compaction detection (v0.6.12): read-only; no hook or plugin is run or imported -------------
+
+COMPACT_FLOOR = (0, 7, 21)  # the 0.7.21 floor: older OpenRig gets no keys
+GATE_TIMEOUT = 10  # seconds
+# Exact OpenRig versions whose added launch-line sources are known to carry no other PreCompact
+# hook (v0612 slice 22's proof, OPR.99.0.25.22, "Detection answers"). Any other is unknown-source.
+LAUNCH_LINE_KNOWN = ("0.7.30",)
+POLICY_ENV = "OPENRIG_POLICIES_CLAUDE_COMPACTION_"
+RESTORE_SCRIPT = "skills/claude-compaction-restore/scripts/precompact-hook.mjs"
+RESTORE_RE = re.compile(
+    r'(?:exec )?(?:(?:"\$\{OPENRIG_NODE:-node\}"|node) )?"\$\{CLAUDE_PLUGIN_ROOT\}/'
+    + re.escape(RESTORE_SCRIPT)
+    + '"'
+)
+HACF_COMMAND = 'sh "${CLAUDE_PLUGIN_ROOT}/keep.sh"'
+HEADING_RE = re.compile(r"#{1,6}\s*(compact(ion)?|summary)\s+(instructions|rules)\b", re.I)
+NEAR_RE = re.compile(r"#{1,6}.*compact", re.I)
+FENCE_RE = re.compile(r"\s*(`{3,}|~{3,})")
+IMPORT_RE = re.compile(r"(?<!\S)@([^\s`]+)")
+IMPORT_DEPTH = 5
+ON_DEMAND_DEPTH = 3
+
+
+def compact_gate() -> tuple[bool, str]:
+    """(available, version) from `rig --version`; anything unreadable is not available."""
+    try:
+        r = subprocess.run(
+            ["rig", "--version"], capture_output=True, text=True, timeout=GATE_TIMEOUT
+        )
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+        return False, "unknown"
+    m = re.match(r"\s*(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(?=[\s+]|$)", r.stdout)
+    if r.returncode != 0 or not m:
+        return False, "unknown"
+    number = tuple(int(n) for n in m.group(1, 2, 3))
+    ok = number > COMPACT_FLOOR or (number == COMPACT_FLOOR and not m[4])
+    return ok, m[0].strip()
+
+
+class Detect:
+    """One seat's findings: (kept | review, class, where). File text never leaves this class."""
+
+    def __init__(self, src: Path, live: Path, seat_root: Path | None) -> None:
+        """Remember the places that decide what may be read."""
+        self.src, self.live, self.seat_root = src, live, seat_root
+        self.home = Path.home()
+        self.openrig = Path(os.environ.get("OPENRIG_HOME") or self.home / ".openrig")
+        self.sandbox = os.environ.get(SANDBOX) == "1"
+        # under the sandbox (tests) nothing above the fake HOME's parent is read
+        etc = self.home.parent / "etc" if self.sandbox else Path("/etc")
+        self.managed = etc / "claude-code"
+        self.found: list[tuple[str, str, str]] = []
+
+    def add(self, level: str, kind: str, where) -> None:
+        """Record one finding."""
+        self.found.append((level, kind, str(where)))
+
+    def unknown(self, which: str, where) -> None:
+        """A source the seat loads that cannot be judged offline."""
+        self.add("review", f"unknown-source: {which}", where)
+
+    def exists(self, path: Path) -> bool:
+        """Whether path is a file this run may look at."""
+        try:
+            if self.sandbox and not under(path, self.home.parent):
+                return False
+            return path.is_file()
+        except (OSError, RuntimeError):
+            return True  # something is there; read() will say it cannot be read
+
+    def read(self, path: Path) -> str | None:
+        """The text of an existing file; None when absent, or (with a finding) not readable."""
+        if not self.exists(path):
+            return None
+        try:
+            other = under(path, self.openrig / "workspace" / "kernel") or (
+                under(path, self.openrig / "specs") and not under(path, self.live)
+            )
+            other = other or (
+                under(path, self.openrig / "state")
+                and not (self.seat_root and under(path, self.seat_root))
+            )
+            if other:
+                self.unknown("not read", path)
+                return None
+            return path.read_text(errors="replace")
+        except (OSError, RuntimeError):
+            self.unknown("unreadable file", path)
+            return None
+
+    def json(self, path: Path) -> dict | None:
+        """The mapping in a JSON file; None when absent, or (with a finding) not readable."""
+        text = self.read(path)
+        if text is None:
+            return None
+        try:
+            data = json.loads(text)
+        except (ValueError, RecursionError):
+            data = None
+        if not isinstance(data, dict):
+            self.unknown("unreadable file", path)
+            return None
+        return data
+
+    # memory files and the system prompt
+
+    def headings(self, text: str) -> tuple[int | None, int | None]:
+        """(first instructions heading, first other compaction heading) outside fences."""
+        fence, exact, near = "", None, None
+        for number, line in enumerate(text.splitlines(), 1):
+            m = FENCE_RE.match(line)
+            if fence:
+                if m and m[1].startswith(fence) and not line[m.end() :].strip():
+                    fence = ""
+            elif m:
+                fence = m[1]
+            elif HEADING_RE.match(line):
+                exact = exact or number
+            elif NEAR_RE.match(line):
+                near = near or number
+        return exact, near
+
+    def judge(self, path: Path, text: str, kind: str, level: str = "kept") -> None:
+        """Apply the heading rule to one file's text."""
+        exact, near = self.headings(text)
+        if exact:
+            self.add(level, kind, f"{path}:{exact}")
+        elif near:
+            self.add("review", kind, f"{path}:{near}")
+
+    def hacfs(self, path: Path) -> bool:
+        """Whether path is one of HACF's own compact/<role>.md files."""
+        parent = path.resolve().parent
+        return path.suffix == ".md" and parent in (
+            (self.live / "compact").resolve(),
+            (self.src / "compact").resolve(),
+        )
+
+    def imports(self, path: Path, text: str) -> list[Path]:
+        """The files `@path` names outside fences and code spans."""
+        out, fence = [], ""
+        for line in text.splitlines():
+            m = FENCE_RE.match(line)
+            if fence:
+                fence = "" if m and m[1].startswith(fence) else fence
+                continue
+            if m:
+                fence = m[1]
+                continue
+            for token in IMPORT_RE.findall(re.sub(r"`[^`]*`", " ", line)):
+                token = token.rstrip(".,;:)]")
+                if token == "~" or token.startswith("~/"):
+                    target = self.home / token[2:]
+                else:
+                    target = path.parent / token
+                if self.exists(target):
+                    out.append(target)
+        return out
+
+    def memory(self, cwd: Path) -> None:
+        """The memory files the seat loads, their imports, then the on-demand files."""
+        start = [self.managed / "CLAUDE.md", self.home / ".claude" / "CLAUDE.md"]
+        start += sorted((self.home / ".claude" / "rules").glob("*.md"))
+        for folder in (cwd, *cwd.parents):
+            start += [folder / "CLAUDE.md", folder / "CLAUDE.local.md"]
+            start += [folder / ".claude" / "CLAUDE.md"]
+            start += sorted((folder / ".claude" / "rules").glob("*.md"))
+        slug = re.sub(r"[/.]", "-", str(cwd))
+        start.append(self.home / ".claude" / "projects" / slug / "memory" / "MEMORY.md")
+        seen: set[Path] = set()
+        queue = [(path, 0) for path in start]
+        for path, depth in queue:  # grows while it is walked: breadth first
+            if not self.exists(path) or path.resolve() in seen or self.hacfs(path):
+                continue
+            seen.add(path.resolve())
+            text = self.read(path)
+            if text is None:
+                continue
+            self.judge(path, text, "memory-file")
+            if depth < IMPORT_DEPTH:
+                queue += [(p, depth + 1) for p in self.imports(path, text)]
+        self.on_demand(cwd, seen)
+
+    def in_work_tree(self, cwd: Path) -> bool:
+        """Whether cwd or a folder above it holds `.git` (a file or a directory)."""
+        return any(
+            os.path.lexists(folder / ".git")
+            for folder in (cwd, *cwd.parents)
+            if not self.sandbox or under(folder, self.home.parent)
+        )
+
+    def on_demand(self, cwd: Path, seen: set[Path]) -> None:
+        """The files below the cwd, inside its own project only; a match is review.
+
+        A cwd in no git work tree may hold other projects, so nothing below it is listed or read.
+        """
+        if not self.in_work_tree(cwd):
+            self.unknown(f"on-demand files below {cwd}", "")
+            return
+        for folder, dirs, files in os.walk(cwd):
+            depth = len(Path(folder).relative_to(cwd).parts)
+            dirs[:] = sorted(
+                d
+                for d in dirs
+                if d not in (".git", "node_modules")
+                and not os.path.lexists(Path(folder) / d / ".git")
+            )
+            if depth >= ON_DEMAND_DEPTH:
+                dirs[:] = []
+            for name in ("CLAUDE.md", "CLAUDE.local.md"):
+                path = Path(folder) / name
+                if depth and name in files and path.resolve() not in seen:
+                    text = self.read(path)
+                    if text is not None and any(self.headings(text)):
+                        self.judge(path, text, "on-demand", level="review")
+
+    # PreCompact hooks
+
+    def precompact(self, hooks, path: Path) -> list:
+        """Every PreCompact hook of a `hooks` mapping; a shape not understood is unknown."""
+        try:
+            return [h for group in hooks.get("PreCompact") or [] for h in group["hooks"]]
+        except (AttributeError, KeyError, TypeError):
+            self.unknown("unreadable file", path)
+            return []
+
+    def plugin(self, root: Path, origin: str) -> None:
+        """Classify a plugin folder's PreCompact hooks by plugin name and command."""
+        if self.sandbox and not under(root, self.home.parent):
+            return
+        manifest_path = root / ".claude-plugin" / "plugin.json"
+        manifest = (self.json(manifest_path) or {}) if self.exists(manifest_path) else {}
+        name = manifest.get("name", root.name)
+        declared = manifest.get("hooks")
+        items = declared if isinstance(declared, list) else [declared]
+        sources: list[tuple[Path, object]] = []
+        files = [root / "hooks" / "hooks.json"]
+        for item in items:
+            if isinstance(item, str):
+                files.append(root / item)
+                if not self.exists(root / item):
+                    self.unknown("unreadable file", root / item)
+            elif isinstance(item, dict):
+                sources.append((manifest_path, item.get("hooks", item)))
+        seen: set[Path] = set()
+        for file in files:
+            if self.exists(file) and file.resolve() not in seen:
+                seen.add(file.resolve())
+                data = self.json(file)
+                if data is not None:
+                    sources.append((file, data.get("hooks", {})))
+        restores = 0
+        for file, hooks in sources:
+            for hook in self.precompact(hooks, file):
+                command = hook.get("command") if isinstance(hook, dict) else None
+                plain = isinstance(command, str) and hook.get("type") == "command"
+                if origin == "openrig-core":
+                    exact = plain and name == "openrig-core" and RESTORE_RE.fullmatch(command)
+                    restores += bool(exact)
+                    if not exact or restores > 1:  # openrig-restore alone does not count (Q9)
+                        self.add("review", "openrig-drift", file)
+                elif origin == "seat":
+                    self.add("review", "openrig-drift", file)
+                elif plain and name == "hacf-compact" and command == HACF_COMMAND:
+                    self.add("kept", "hacf", file)
+                else:
+                    self.add("review", "foreign", file)
+
+    def hooks(self, cwd: Path) -> None:
+        """Hooks from the settings files and from the plugins they enable."""
+        files = [self.home / ".claude" / "settings.json", cwd / ".claude" / "settings.json"]
+        files += [cwd / ".claude" / "settings.local.json", self.managed / "managed-settings.json"]
+        files += sorted((self.managed / "managed-settings.d").glob("*.json"))
+        enabled: dict = {}
+        seen: set[Path] = set()
+        for path in files:
+            data = self.json(path) if path.resolve() not in seen else None
+            seen.add(path.resolve())
+            if data is None:
+                continue
+            for _ in self.precompact(data.get("hooks") or {}, path):
+                self.add("review", "foreign", path)
+            if isinstance(data.get("enabledPlugins"), dict):
+                enabled.update({k: (v, path) for k, v in data["enabledPlugins"].items()})
+        index = self.home / ".claude" / "plugins" / "installed_plugins.json"
+        installed = (self.json(index) or {}).get("plugins")
+        for key, (on, path) in enabled.items():
+            if not on:
+                continue
+            try:
+                roots = [Path(entry["installPath"]) for entry in installed[key]]
+            except (KeyError, TypeError):
+                roots = []
+            if not roots or not all(root.is_dir() for root in roots):
+                self.unknown("enabled plugin", path)
+            for root in roots:
+                self.plugin(root, "enabled")
+
+    def filled(self, path: Path) -> bool:
+        """Whether path is a non-empty file, by its size only."""
+        if self.sandbox and not under(path, self.home.parent):
+            return False
+        try:
+            return path.is_file() and path.stat().st_size > 0
+        except (OSError, RuntimeError, ValueError):
+            self.unknown("unreadable file", path)
+            return False
+
+    def instruction_file(self, given: str, cwd: Path) -> Path:
+        """Expand messageFilePath as openrig-core does; a relative one is under the cwd."""
+        for prefix, root in (
+            ("~/", self.home),
+            ("${OPENRIG_HOME}/", self.openrig),
+            ("$OPENRIG_HOME/", self.openrig),
+        ):
+            if given.startswith(prefix):
+                return root / given[len(prefix) :]
+        return cwd / given
+
+    def policy(self, session: str, cwd: Path) -> None:
+        """OpenRig's own compaction text: key presence and file size only."""
+        path = self.openrig / "config.json"
+        data = self.json(path)
+        policies = (data or {}).get("policies")
+        if not isinstance(policies, dict):
+            return
+        seat = re.sub(r"[^A-Za-z0-9_.@-]", "_", session)
+        extra = self.openrig / "compaction" / "post-compact-extra" / f"{seat}.md"
+        for key in ("claudeCompaction", "claude_compaction"):
+            policy = policies.get(key)
+            if not isinstance(policy, dict):
+                continue
+            inline = any(policy.get(k) for k in ("messageInline", "compactInstruction"))
+            given = policy.get("messageFilePath")
+            filed = bool(given) and self.filled(extra)
+            if given and not filed and isinstance(given, str) and given.strip():
+                filed = self.filled(self.instruction_file(given.strip(), cwd))
+            if inline or filed:
+                self.add("kept", "openrig-policy", path)
+                return
+
+
+def launch_flags(argv: list[str]) -> list[tuple[str, str]]:
+    """(flag, value) for each --flag in a launch argument list, `=` or next-word form."""
+    out = []
+    for i, word in enumerate(argv):
+        if word.startswith("--"):
+            flag, eq, value = word.partition("=")
+            out.append((flag, value if eq else (argv[i + 1] if i + 1 < len(argv) else "")))
+    return out
+
+
+def verdict(found: list[tuple[str, str, str]]) -> str:
+    """The one outcome of a seat's findings: any kept, else any review, else added."""
+    for level in ("kept", "review"):
+        for have, kind, where in found:
+            if have == level:
+                return f"{level} ({kind}, {where})" if where else f"{level} ({kind})"
+    return "added"
+
+
+def seat_outcomes(
+    d: Detect, member: dict, env: dict, session: str, cwd: Path, version: str, variant: str
+) -> tuple[str, str]:
+    """(H, K) for one Claude seat."""
+    strategy = member.get("compaction_strategy")
+    if strategy == "managed-compaction":
+        d.add("kept", "openrig-managed", d.live / "rig.yaml")
+    elif strategy in ("handover", "apprentice-handover"):
+        d.add("review", "openrig-managed", d.live / "rig.yaml")
+    h = None
+    own = f"compact/{member.get('profile')}.md"
+    prompt = member.get("append_system_prompt_file")
+    if prompt == own:
+        h = f"kept (hacf, {d.live / own})"
+        if variant == "sysprompt":
+            d.add("kept", "hacf", d.live / own)
+    elif prompt:
+        path = d.live / str(prompt)
+        h = f"not added (append_system_prompt_file in use: {path})"
+        if d.exists(path):
+            text = d.read(path)
+            if text is not None:
+                d.judge(path, text, "system-prompt")
+        else:
+            d.unknown("unreadable file", path)
+    wrapper = member.get("launch_wrapper")
+    argv = [str(word) for word in wrapper] if isinstance(wrapper, list) else []
+    for flag, value in launch_flags(argv):
+        if not flag.startswith("--append-system-prompt"):
+            continue
+        h = h or "not added (append_system_prompt_file in use: launch arguments)"
+        if flag.endswith("-file"):
+            text = d.read(cwd / value) if value else None
+            if text is not None:
+                d.judge(cwd / value, text, "system-prompt")
+        elif d.headings(value)[0]:
+            d.add("kept", "system-prompt", "launch arguments")
+    d.memory(cwd)
+    d.policy(session, cwd)
+    d.plugin(d.openrig / "plugins" / "openrig-core", "openrig-core")
+    if d.seat_root is None:
+        d.unknown("per-seat plugin path", "rig ps --json")
+    else:
+        d.plugin(d.seat_root / "plugin", "seat")
+    listed_dirs = member.get("plugin_dirs") or []
+    for item in listed_dirs if isinstance(listed_dirs, list) else [listed_dirs]:
+        root = d.live / str(item)
+        if root.is_dir():
+            d.plugin(root, "member")
+        else:
+            d.unknown("plugin folder", root)
+    d.hooks(cwd)
+    if any(str(name).startswith(POLICY_ENV) for name in {**os.environ, **env}):
+        d.unknown("policy env", f"{POLICY_ENV}*")
+    for key in ("launch_wrapper", "agent_file", "plugin_channels"):
+        if member.get(key):
+            d.unknown("launch arguments", f"rig.yaml {key}")
+    if version not in LAUNCH_LINE_KNOWN:
+        d.unknown("launch line", f"OpenRig {version}")
+    k = verdict(d.found)
+    return h or (k if variant == "sysprompt" else "added"), k
+
+
+# test_startup_rules.REQUIRED, without its third column (a test keeps the two equal)
+REQUIRED_PHRASES = (
+    ("footer-line-1", "Agentic-Assistant: OpenRig (Claude Code harness) · model"),
+    ("footer-line-2", "Agentic-Framework: HACF v"),
+    ("no-co-author", "Never add a Claude or Anthropic co-author trailer"),
+    (
+        "push-only-with-the-person",
+        "never push or publish without the person's own word for that specific work",
+    ),
+    (
+        "no-secrets",
+        "Never print, log or commit a secret (a token, a key, a password or an .env value).",
+    ),
+    ("no-no-verify", "Never `--no-verify` a commit or `-n` a hook."),
+    ("no-ask-user-question", "Never use `AskUserQuestion`"),
+    ("no-git-add-all", "never runs `git add -A` or `git add .`"),
+    (
+        "lore-propose-only",
+        "Seats propose lore and never approve or reject it; the person approves it with "
+        "`/hyper-lore-approve`.",
+    ),
+    (
+        "record-before-idle",
+        "a seat records its work (a row, NOTES or a handoff) before it goes idle",
+    ),
+    ("licence-first", "Don't look at any code unless the license is confirmed safe first."),
+)
+RECORD_SCHEMA = "hacf.compact-applied/v1"
+RECORD_BACKUP = "compact-applied.yml"  # in a backup: the record, or the marker that none existed
+RECORD_ABSENT = "compact-applied.absent"
+PLUGIN_DIR = "compact/plugin"
+KEYS = {"H": "append_system_prompt_file", "K": "plugin_dirs"}
+OURS = ("value", "live_spec", "version", "at", "added_by_person", "key_inserted")
+REMOVED = "removed_by_hacf"
+TOMBSTONE = "removed_by_person"
+
+
+def record_path(rig: str) -> Path:
+    """Where HACF records what it added, outside the live spec."""
+    return Path.home() / ".hacf" / rig / "compact" / "applied.yml"
+
+
+def read_record(path: Path) -> dict | None:
+    """The record (a new one when there is none); None when it cannot be trusted."""
+    if not path.exists() and not path.is_symlink():
+        return {"schema": RECORD_SCHEMA, "seats": {}}
+    try:
+        data = yaml.safe_load(path.read_text())
+        ok = data["schema"] == RECORD_SCHEMA and all(
+            isinstance(entry, dict) and all(isinstance(c, dict) for k, c in entry.items()
+                                            if k in KEYS)
+            for entry in data["seats"].values()
+        )  # fmt: skip
+    except (OSError, ValueError, yaml.YAMLError, KeyError, TypeError, AttributeError):
+        return None
+    return data if ok else None
+
+
+def hacf_version(src: Path) -> str:
+    """HACF_VERSION of the source checkout, or unknown."""
+    try:
+        text = (src.parents[1] / "HACF-install.sh").read_text(errors="replace")
+    except OSError:
+        return "unknown"
+    found = re.search(r'^HACF_VERSION="([0-9A-Za-z.+-]+)"', text, re.M)
+    return found[1] if found else "unknown"
+
+
+def phrase_lines(live: Path, plan: list[dict]) -> list[str]:
+    """For each kept, edited compact/<role>.md: the REQUIRED phrases it no longer holds."""
+    out = []
+    for e in plan:
+        rel = e["rel"]
+        if e["action"] != "keep" or not re.fullmatch(r"compact/[^/]+\.md", rel):
+            continue
+        text = re.sub(r"\s+", " ", (live / rel).read_text(errors="replace"))
+        out += [
+            f"  {rel}: edited; missing REQUIRED phrase {name}"
+            for name, phrase in REQUIRED_PHRASES
+            if re.sub(r"\s+", " ", phrase) not in text
+        ]
+    return out
+
+
+def present(member: dict, carrier: str, value: str) -> str:
+    """'same', 'changed' or 'absent': what the member holds where HACF wrote `value`."""
+    have = member.get(KEYS[carrier])
+    if carrier == "H":
+        return "absent" if KEYS[carrier] not in member else "same" if have == value else "changed"
+    items = have if isinstance(have, list) else [have] if have else []
+    if value in items:
+        return "same"
+    near = any(os.path.normpath(str(i)) == os.path.normpath(value) for i in items)
+    return "changed" if near else "absent"
+
+
+def without(member: dict, entry: dict) -> dict:
+    """The member as it would be without HACF's recorded, unchanged entries."""
+    out = dict(member)
+    mine = {c: entry.get(c, {}).get("value") for c in KEYS}
+    if mine["H"] and present(member, "H", mine["H"]) == "same":
+        del out[KEYS["H"]]
+    if mine["K"] and present(member, "K", mine["K"]) == "same":
+        have = out[KEYS["K"]]
+        out[KEYS["K"]] = [i for i in have if i != mine["K"]] if isinstance(have, list) else []
+    return out
+
+
+def decide(
+    carrier: str, outcome: str, review: list[str], member: dict, value: str, was: dict, adding: bool
+) -> tuple[str | None, str, dict]:
+    """(edit: 'add', 'remove' or None; the report text; the carrier's new record)."""
+    now = dict(was)
+
+    def forget() -> None:
+        for key in OURS:
+            now.pop(key, None)
+
+    recorded = was.get("value")
+    if recorded:
+        state = present(member, carrier, recorded)
+        if state == "changed":
+            forget()
+            return None, "changed by the person; left as is, no longer tracked", now
+        if state == "same":
+            if outcome.startswith("kept ("):
+                forget()
+                own = outcome[len("kept (") : -1]
+                return "remove", f"kept (now has its own: {own}); removed HACF's", now
+            if outcome.startswith("review"):
+                return None, f"{outcome}; unchanged", now
+            return None, "unchanged", now
+        forget()
+        now[TOMBSTONE] = utc_now()
+    if TOMBSTONE in now and not adding:
+        return None, "removed by the person; not re-added", now
+    if present(member, carrier, value) == "same":
+        return None, f"{outcome}; unchanged", now
+    approved = was.get("added_by_person")
+    allowed = outcome == "added" or (
+        outcome.startswith("review")
+        and (adding or (isinstance(approved, dict) and approved.get("where") == review))
+    )
+    if not allowed:
+        return None, f"{outcome}; unchanged", now
+    now.pop(TOMBSTONE, None)
+    now.pop(REMOVED, None)
+    now["value"] = value
+    if adding:
+        now["added_by_person"] = {"where": review, "at": utc_now()}
+    return "add", "added", now
+
+
+def utc_now() -> str:
+    """The time now, UTC."""
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def not_claude(runtime: str) -> str:
+    """Why a seat of another harness gets nothing."""
+    return (
+        f"no Compact instructions (harness {runtime}; append_system_prompt_file and "
+        "plugin_dirs are Claude-only)"
+    )
+
+
+def spec_nodes(rig: str, members: dict) -> list[dict]:
+    """The seats a rig.yaml names, for a rig OpenRig does not know yet."""
+    return [
+        {
+            "canonicalSessionName": f"{logical.replace('.', '-', 1)}@{rig}",
+            "logicalId": logical,
+            "runtime": member.get("runtime"),
+        }
+        for logical, member in members.items()
+    ]
+
+
+def carrier_json(outcome: str) -> dict:
+    """{"outcome", "class", "where", "action"} of one outcome line: classes and paths only."""
+    m = re.match(r"(.*?)(?: \((.*)\))?$", outcome, re.S)
+    word, inner = m[1], m[2] or ""
+    if word == "not added":
+        kind, _, where = inner.partition(": ")
+    elif word in ("kept", "review"):
+        kind, _, where = inner.partition(", ")
+    else:  # added, not available, no Compact instructions
+        kind, where = inner, ""
+    return {"outcome": word, "class": kind or None, "where": where or None, "action": None}
+
+
+def removal(live: Path, rig: str, text: str, record: dict) -> dict:
+    """Take HACF's recorded, unchanged member lines out of text (nothing is written).
+
+    Returns {"lines", "text" (the new rig.yaml), "record" (to write, or None)}.
+    """
+    out: list[str] = []
+    result = {"lines": out, "text": text, "record": None}
+    try:
+        spec = yaml.safe_load(text)
+        members = {f"{pod['id']}.{m['id']}": m for pod in spec["pods"] for m in pod["members"]}
+    except (yaml.YAMLError, KeyError, TypeError):
+        out.append("  rig.yaml: manual (it has no member list); no key removed")
+        return result
+    logicals = {n["canonicalSessionName"]: n["logicalId"] for n in spec_nodes(rig, members)}
+    nodes = rig_nodes(rig)
+    for node in nodes if isinstance(nodes, list) else []:
+        if isinstance(node, dict) and node.get("canonicalSessionName"):
+            logicals[node["canonicalSessionName"]] = str(node.get("logicalId"))
+    seats_ = copy.deepcopy(record["seats"])
+    edits = []
+    for session, entry in seats_.items():
+        for carrier, key in KEYS.items():
+            was = entry.get(carrier, {})
+            value = was.get("value")
+            if not value:
+                continue
+            if Path(str(was.get("live_spec"))).resolve() != live.resolve():
+                out.append(f"  kept (another live spec): {session} {key}")
+                continue
+            logical = logicals.get(session)
+            member = members.get(logical)
+            state = "changed" if member is None else present(member, carrier, value)
+            if state == "changed":
+                out.append(f"  kept (edited): rig.yaml {session} {key}")
+            elif state == "same":
+                edits.append(
+                    {"session": session, "logical": logical, "carrier": carrier,
+                     "edit": "remove", "value": value, "was": was}
+                )  # fmt: skip
+    result["text"], manual = patch_members(text, edits)
+    stamp = utc_now()
+    for e in edits:
+        session, carrier = e["session"], e["carrier"]
+        if (session, carrier) in manual:
+            why, todo = manual[(session, carrier)]
+            out.append(f"  rig.yaml: manual ({session}: {KEYS[carrier]} shape {why})")
+            out += [f"    {line}" for line in todo]
+            continue
+        now = {k: v for k, v in e["was"].items() if k not in OURS}
+        now[REMOVED] = stamp
+        seats_[session][carrier] = now
+        out.append(f"  removed: rig.yaml {session} {KEYS[carrier]}")
+    if seats_ != record["seats"]:
+        result["record"] = {**record, "seats": seats_}
+    return result
+
+
+def compact_plan(
+    src: Path,
+    live: Path,
+    rig: str,
+    launch_cwd=None,
+    add=(),
+    rig_text: str | None = None,
+    from_spec: bool = False,
+    final: Path | None = None,
+) -> dict:
+    """Detect, then decide what apply would write. Reads only; prints classes and paths only.
+
+    rig_text is the rig.yaml the member edits apply to (apply's env edit already in it).
+    Returns {"lines", "text" (the new rig.yaml or None), "record" (to write, or None), "needs"
+    (the live paths the written keys point at), "changes", "json"}. from_spec takes the seats from
+    rig.yaml; final is where the spec will be, when live is a temp copy of it.
+    """
+    available, version = compact_gate()
+    out = ["Compact instructions (OpenRig 0.7.21+ only):"]
+    report = {"available": available, "openrig": None if version == "unknown" else version,
+              "reason": None, "seats": [], "removals": []}  # fmt: skip
+    result = {"lines": out, "text": None, "record": None, "needs": [], "changes": False,
+              "json": report}  # fmt: skip
+    try:
+        carriers = yaml.safe_load((src / "compact" / "members.yml").read_text())
+        variant, profiles = carriers["variant"], carriers.get("profiles") or {}
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, KeyError, TypeError, AttributeError):
+        variant, profiles = "hook", {}
+    if not available:
+        report["reason"] = (
+            f"Compact instructions: not available on OpenRig {version} (needs 0.7.21+); "
+            "this rig runs without them"
+        )
+        out.append(f"  {report['reason']}")
+    else:
+        out.append(f"  gate: OpenRig {version} (needs 0.7.21+)")
+        if variant == "sysprompt":
+            out.append("  variant sysprompt: the KEEP list is in H's file; H follows the same rule")
+    try:
+        spec = yaml.safe_load((live / "rig.yaml").read_text())
+        members = {f"{pod['id']}.{m['id']}": m for pod in spec["pods"] for m in pod["members"]}
+        rig_env = dict(spec.get("env") or {})
+    except (OSError, ValueError, yaml.YAMLError, KeyError, TypeError, AttributeError):
+        members, rig_env = {}, {}
+    path = record_path(rig)
+    record = read_record(path)
+    if (
+        not available and record is not None and not from_spec
+    ):  # the downgrade: recorded, unchanged keys only
+        text = rig_text if rig_text is not None else (live / "rig.yaml").read_text()
+        gone = removal(live, rig, text, record)
+        if gone["lines"]:
+            out.append(f"  remove member keys (OpenRig {version} < 0.7.21)")
+            out += gone["lines"]
+            report["removals"] = gone["lines"]
+        if gone["record"] is not None:
+            result.update(text=gone["text"], record=gone["record"], changes=True)
+    nodes = spec_nodes(rig, members) if from_spec else rig_nodes(rig)
+    if not isinstance(nodes, list):
+        report["reason"] = "seats unknown (rig ps --nodes unreadable)"
+        out.append("  seats: unknown (rig ps --nodes unreadable)")
+        return result
+    rigs = None if from_spec else rig_json("ps", "--json")
+    ids = [
+        r.get("rigId")
+        for r in (rigs if isinstance(rigs, list) else [])
+        if isinstance(r, dict) and r.get("name") == rig and r.get("rigId")
+    ]
+    openrig = Path(os.environ.get("OPENRIG_HOME") or Path.home() / ".openrig")
+    nodes = [
+        n
+        for n in nodes
+        if isinstance(n, dict) and n.get("rigName", rig) == rig and n.get("canonicalSessionName")
+    ]
+    unknown = sorted(set(add) - {n["canonicalSessionName"] for n in nodes})
+    if unknown:
+        raise Usage(f"--add {', '.join(unknown)}: not a seat of rig {rig}")
+    if record is None:
+        report["reason"] = "record unreadable"
+        out.append(f"  record unreadable: {path}; no Compact instructions are added or removed")
+    seats_ = {} if record is None else copy.deepcopy(record["seats"])
+    edits: list[dict] = []
+    for node in lead_last(nodes, lambda n: is_lead(n["canonicalSessionName"])):
+        session, logical = node["canonicalSessionName"], str(node.get("logicalId"))
+        member = members.get(logical)
+        if launch_cwd:
+            cwd, source = Path(launch_cwd).resolve(), "flag"
+        elif node.get("cwd"):
+            cwd, source = Path(node["cwd"]), "openrig"
+        else:
+            cwd = (live / str((member or {}).get("cwd") or ".")).resolve()
+            source = "spec, a guess"
+        runtime = node.get("runtime") or (member or {}).get("runtime") or "unknown"
+        blocked = None
+        where = {"dir": str(cwd), "source": source.split(",")[0]}
+        seat = {"seat": session, "harness": runtime, "cwd": where, "carriers": {}}
+        report["seats"].append(seat)
+        if runtime != "claude-code":
+            blocked = not_claude(runtime)
+            out.append(f"  {session}: {blocked}")
+        elif not available:
+            blocked = f"not available (OpenRig {version})"
+        elif member is None:
+            blocked = f"review (unknown-source: rig.yaml member, {live / 'rig.yaml'})"
+        if blocked:
+            out.append(f"  {session}: cwd: {cwd} ({source}); H: {blocked}; K: {blocked}")
+            out += [f"    {session} {c}: {blocked}; unchanged" for c in KEYS]
+            seat["carriers"] = {c: carrier_json(blocked) for c in KEYS}
+            continue
+        seat_root = None
+        if len(ids) == 1:
+            parts = (str(ids[0]), logical, runtime)
+            seat_root = openrig.joinpath(
+                "state", "seats", *(re.sub(r"[^A-Za-z0-9@._-]", "_", x) for x in parts)
+            )
+        own_env = member.get("env")
+        env = {**rig_env, **(own_env if isinstance(own_env, dict) else {})}
+
+        def detected(spec_member: dict) -> tuple[str, str, list[str]]:
+            found = Detect(src, live, seat_root)
+            h, k = seat_outcomes(found, spec_member, env, session, cwd, version, variant)
+            return h, k, [f"{kind}, {where}" for lvl, kind, where in found.found if lvl == "review"]
+
+        h, k, review = detected(member)
+        out.append(f"  {session}: cwd: {cwd} ({source}); H: {h}; K: {k}")
+        seat["carriers"] = {"H": carrier_json(h), "K": carrier_json(k)}
+        if record is None:
+            continue
+        # a new copy starts with no history: an older entry under this rig name is another spec's
+        entry = {} if from_spec else seats_.get(session, {})
+        bare = without(member, entry)
+        if bare != member:  # judge the seat's own instructions, not HACF's
+            h, k, review = detected(bare)
+        profile = str(member.get("profile"))
+        wanted = profiles.get(profile)
+        values = {
+            "H": f"compact/{profile}.md" if wanted else None,
+            "K": PLUGIN_DIR if wanted else None,
+        }
+        for carrier, outcome in (("H", h), ("K", k)):
+            value = values[carrier]
+            if value is None:
+                out.append(f"    {session} {carrier}: not added (no profile {profile}); unchanged")
+                continue
+            review_of = review if outcome.startswith("review") else []
+            was = entry.get(carrier, {})
+            edit, said, now = decide(
+                carrier, outcome, review_of, member, value, was, session in add
+            )
+            edits.append(
+                {"session": session, "logical": logical, "carrier": carrier, "edit": edit,
+                 "value": was.get("value") if edit == "remove" else value, "said": said,
+                 "was": was, "now": now, "line": len(out), "report": seat["carriers"][carrier],
+                 "inserts_key": KEYS[carrier] not in member}
+            )  # fmt: skip
+            out.append(f"    {session} {carrier}: {said}")
+    if record is None:
+        return result
+    text = rig_text if rig_text is not None else (live / "rig.yaml").read_text()
+    new_text, manual = patch_members(text, [e for e in edits if e["edit"]])
+    stamp, version_ = utc_now(), hacf_version(src)
+    for e in edits:
+        key = (e["session"], e["carrier"])
+        if key in manual:
+            why, todo = manual[key]
+            out[e["line"]] = f"    {e['session']} {e['carrier']}: manual ({why}); unchanged"
+            e["report"]["action"] = f"manual ({why}); unchanged"
+            out.append(f"  rig.yaml: manual ({e['session']}: {KEYS[e['carrier']]} shape {why})")
+            out += [f"    {line}" for line in todo]
+            result["changes"] = True
+            continue
+        e["report"]["action"] = e["said"]
+        if e["edit"] == "add":
+            e["now"].update(value=e["value"], live_spec=str(final or live), version=version_,
+                            at=stamp)  # fmt: skip
+            if e["carrier"] == "K":
+                e["now"]["key_inserted"] = e["inserts_key"]
+            result["needs"].append(e["value"])
+        if e["now"] != e["was"]:
+            seats_.setdefault(e["session"], {})[e["carrier"]] = e["now"]
+    if new_text != text:
+        result["text"], result["changes"] = new_text, True
+    if seats_ != record["seats"]:
+        result["record"], result["changes"] = {**record, "seats": seats_}, True
+    return result
+
+
+def compact_lines(src: Path, live: Path, rig: str, launch_cwd: str | None = None) -> list[str]:
+    """The section alone."""
+    return compact_plan(src, live, rig, launch_cwd)["lines"]
+
+
+# --- the member keys: line edits only -----------------------------------------------------------
+
+
+class Shape(Exception):
+    """A rig.yaml shape the line edit does not recognise."""
+
+
+def member_nodes(text: str) -> dict[str, yaml.MappingNode]:
+    """'<pod>.<member>' -> the member's node, with its place in the text."""
+
+    def get(node, key: str):
+        if isinstance(node, yaml.MappingNode):
+            for name, value in node.value:
+                if name.value == key:
+                    return value
+        return None
+
+    out = {}
+    pods = get(yaml.compose(text, Loader=yaml.SafeLoader), "pods")
+    for pod in pods.value if isinstance(pods, yaml.SequenceNode) else []:
+        members = get(pod, "members")
+        for member in members.value if isinstance(members, yaml.SequenceNode) else []:
+            name, ident = get(pod, "id"), get(member, "id")
+            if name is not None and ident is not None:
+                out[f"{name.value}.{ident.value}"] = member
+    return out
+
+
+def member_edit(
+    lines: list[str], node, carrier: str, edit: str, value: str, inserts, drops, drop_key=False
+) -> None:
+    """Record the line inserts and drops of one edit; Shape when the member is not recognised."""
+    if node is None:
+        raise Shape("member not found")
+    if node.flow_style:
+        raise Shape("the member is a flow mapping")
+    indent = " " * node.start_mark.column
+    pairs = {name.value: (name, val) for name, val in node.value}
+    first = node.start_mark.line
+    last = first
+    for token in yaml.scan("".join(lines), Loader=yaml.SafeLoader):
+        at = token.start_mark.index
+        if not node.start_mark.index <= at < node.end_mark.index:
+            continue
+        if isinstance(token, (yaml.AnchorToken, yaml.AliasToken)):
+            raise Shape("an anchor or alias in the member")
+        if isinstance(token, yaml.ScalarToken):
+            if token.end_mark.line != token.start_mark.line:
+                raise Shape("a multi-line scalar in the member")
+        if isinstance(token, (yaml.ScalarToken, yaml.FlowSequenceEndToken,
+                              yaml.FlowMappingEndToken)):  # fmt: skip
+            last = max(last, token.end_mark.line)
+    key = KEYS[carrier]
+    if carrier == "H":
+        line = f"{indent}{key}: {value}\n"
+        if edit == "remove":
+            at = pairs[key][0].start_mark.line
+            if lines[at] != line:
+                raise Shape("not the line HACF wrote")
+            drops.add(at)
+        elif key in pairs:
+            raise Shape("the key is already there")
+        else:
+            inserts.setdefault(last + 1, []).append((1, line))
+        return
+    if key not in pairs:
+        inserts.setdefault(last + 1, []).append((2, f"{indent}{key}:\n{indent}  - {value}\n"))
+        return
+    name, seq = pairs[key]
+    if not isinstance(seq, yaml.SequenceNode):
+        raise Shape("not a block list")
+    if seq.flow_style:
+        raise Shape("a flow list")
+    if any(not isinstance(i, yaml.ScalarNode) or i.style for i in seq.value):
+        raise Shape("an item is not a plain scalar")
+    items = [i.start_mark.line for i in seq.value]
+    body = lines[name.start_mark.line : items[-1] + 1]
+    if any("#" in line for line in body):
+        raise Shape("a comment inside the list")
+    found = [re.match(r"( *)- (\S+)\n?$", lines[at]) for at in items]
+    if not all(found) or items != list(range(name.start_mark.line + 1, items[-1] + 1)):
+        raise Shape("the list is not one `- item` per line")
+    if edit == "add":
+        inserts.setdefault(items[-1] + 1, []).append((0, f"{found[-1][1]}- {value}\n"))
+        return
+    mine = [at for at, m in zip(items, found) if m[2] == value]
+    if len(mine) != 1:
+        raise Shape("not the line HACF wrote")
+    drops.add(mine[0])
+    if len(items) == 1:
+        if not drop_key:  # an empty plugin_dirs is invalid, and the key is not HACF's to cut
+            raise Shape("HACF's line is the only one left in a list HACF did not create")
+        drops.add(name.start_mark.line)
+
+
+def todo_lines(edit: dict) -> list[str]:
+    """The exact lines for the person, for a manual edit."""
+    key, value = KEYS[edit["carrier"]], edit["value"]
+    verb = "add" if edit["edit"] == "add" else "remove"
+    if edit["carrier"] == "H":
+        return [f"{verb}: {key}: {value}"]
+    return [f"{verb}: {key}:", f"{verb}:   - {value}"]
+
+
+def patch_members(text: str, edits: list[dict]) -> tuple[str, dict]:
+    """(new text, {(session, carrier): (why, lines to do by hand)}); lines are only added or cut."""
+    manual: dict = {}
+    if not edits:
+        return text, manual
+
+    def refuse(edit: dict, why: str) -> None:
+        manual[(edit["session"], edit["carrier"])] = (why, todo_lines(edit))
+
+    lines = text.splitlines(keepends=True)
+    try:
+        if "\r" in text:
+            raise Shape("carriage returns in the file")
+        nodes = member_nodes(text)
+        expected = yaml.safe_load(text)
+        members = {f"{p['id']}.{m['id']}": m for p in expected["pods"] for m in p["members"]}
+    except (Shape, yaml.YAMLError, KeyError, TypeError, AttributeError) as exc:
+        for edit in edits:
+            refuse(edit, str(exc) if isinstance(exc, Shape) else "rig.yaml has no member list")
+        return text, manual
+    inserts: dict[int, list[tuple[int, str]]] = {}
+    drops: set[int] = set()
+    done = []
+    for edit in edits:
+        node = nodes.get(edit["logical"])
+        add_in, drop_in = {}, set()
+        ours = edit.get("was", {}).get("key_inserted", False)
+        try:
+            member_edit(
+                lines, node, edit["carrier"], edit["edit"], edit["value"], add_in, drop_in, ours
+            )
+        except Shape as exc:
+            refuse(edit, str(exc))
+            continue
+        for at, found in add_in.items():
+            inserts.setdefault(at, []).extend(found)
+        drops |= drop_in
+        done.append(edit)
+        member, key = members[edit["logical"]], KEYS[edit["carrier"]]
+        if edit["carrier"] == "H":
+            if edit["edit"] == "add":
+                member[key] = edit["value"]
+            else:
+                del member[key]
+        elif edit["edit"] == "add":
+            member[key] = [*(member.get(key) or []), edit["value"]]
+        else:
+            member[key] = [i for i in member[key] if i != edit["value"]]
+            if not member[key]:
+                del member[key]
+    out: list[str] = []
+    for at in range(len(lines) + 1):
+        for _, added in sorted(inserts.get(at, []), key=lambda pair: pair[0]):
+            if out and not out[-1].endswith("\n"):
+                out[-1] += "\n"
+            out.append(added)
+        if at < len(lines) and at not in drops:
+            out.append(lines[at])
+    new = "".join(out)
+    try:
+        same = yaml.safe_load(new) == expected
+    except yaml.YAMLError:
+        same = False
+    if not same:
+        for edit in done:
+            refuse(edit, "the line edit did not verify")
+        return text, manual
+    return new, manual
+
+
 # --- plan text --------------------------------------------------------------------------------
 
 
@@ -1445,6 +2554,11 @@ def plan_text(src, live, rig, plan, rig_note, rig_seats, where, extra) -> tuple[
             )
         elif a == "keep":
             lines.append(f"  keep (locally edited; --take-hacf {rel} replaces it): {rel}")
+            if rel == "OPS.md":
+                lines.append(
+                    "  note: OPS.md is locally edited, so this release's OPS.md text is not "
+                    "applied; merge the diff below by hand, or --take-hacf OPS.md"
+                )
             lines += diff_lines(live, src, rel)
         elif a == "live-only":
             lines.append(f"  keep (only in the live spec): {rel}")
@@ -1485,7 +2599,7 @@ def mode_for(rel: str, target: Path, source: Path) -> int:
     """The mode for a written file: 0755 for bin/*, else the live file's or the source's."""
     if rel.startswith("bin/"):
         return 0o755
-    if target.exists():
+    if target.exists() and not rel.startswith("compact/plugin/"):  # a hook keeps its exec bit
         return target.stat().st_mode & 0o7777
     return source.stat().st_mode & 0o7777
 
@@ -1513,6 +2627,15 @@ def lock(rig: str):
         handle.close()
         raise Refusal("another apply or restore is running") from None
     return handle
+
+
+def restore_record(backup: Path, rig: str) -> None:
+    """Put the Compact record back as the backup found it (an older backup says nothing)."""
+    path, saved = record_path(rig), backup / RECORD_BACKUP
+    if saved.is_file():
+        atomic_write(path, saved.read_bytes(), saved.stat().st_mode & 0o7777)
+    elif (backup / RECORD_ABSENT).is_file():
+        path.unlink(missing_ok=True)
 
 
 def restore_files(backup: Path, live: Path) -> None:
@@ -1604,13 +2727,47 @@ def cmd_plan(ns) -> int:
     """Print the plan; exit 1 when anything would change."""
     live, src, plan, _, rig_note = prepare(ns)
     if any(e["action"] == "refuse" for e in plan):  # R158: only the header and the refusal
+        if ns.json:
+            why = "roles.yml is locally edited; run plan without --json for the lines to move"
+            print(json.dumps({"schema": PLAN_SCHEMA, "rig": ns.rig, "refused": why}))
+            return 1
         print("\n".join([header(src, live, ns.rig), *refusal_lines(src, live)]))
         return 1
     rig_seats = seats(ns.rig, src, live)
     extra, _ = model_plan(src, live, rig_seats, probe_verbs(), ns.project_root, plan)
     lines, changes = plan_text(src, live, ns.rig, plan, rig_note, rig_seats, "<backup>", extra)
-    print("\n".join(lines))
+    compact = compact_plan(src, live, ns.rig, ns.launch_cwd, ns.add, rig_note[0])
+    lines += phrase_lines(live, plan) + compact["lines"]
+    changes = changes or compact["changes"]
+    if ns.json:
+        print(json.dumps(plan_json(src, live, ns.rig, plan, rig_note, rig_seats, compact, changes)))
+    else:
+        print("\n".join(lines))
     return 1 if changes else 0
+
+
+def plan_json(src, live, rig, plan, rig_note, rig_seats, compact, changes) -> dict:
+    """The plan as one object (the shape is in the module docstring): names and classes only."""
+    rows = []
+    for s in rig_seats:
+        row = {"session": s["session"], "role": s.get("role")}
+        if "skip" in s:
+            row["skip"] = s["skip"]
+        else:
+            row["set_permissions"] = f"rig seat set-permissions {s['session']}"
+        rows.append(row)
+    note = rig_note[1] if rig_note[0] is None else f"{rig_note[1]} env.{ENV_KEY}"
+    return {
+        "schema": PLAN_SCHEMA,
+        "rig": rig,
+        "live_spec": str(live),
+        "source": source_label(src.parents[1]),
+        "changes": bool(changes),
+        "files": [{k: e[k] for k in ("rel", "set", "action")} for e in plan],
+        "rig_yaml": note,
+        "seats": rows,
+        "compact": compact["json"],
+    }
 
 
 def reason(exc: BaseException) -> str:
@@ -1627,10 +2784,8 @@ def _raise_interrupted(signum, _frame) -> None:
     raise Interrupted(f"interrupted ({signal.Signals(signum).name})")
 
 
-def write_backup(
-    backup, live, src, rig, plan, rig_note, rig_seats, extra, marker=None
-) -> list[str]:
-    """Write the whole backup (spec, SHA256SUMS, seats, plan.txt, added.json); the plan lines."""
+def copy_spec(backup: Path, live: Path, rig: str) -> None:
+    """The backup's spec/, SHA256SUMS and the Compact record."""
     backup.mkdir(parents=True)
     live_root = live.resolve()
 
@@ -1643,6 +2798,17 @@ def write_backup(
 
     shutil.copytree(live, backup / "spec", symlinks=True, ignore=skip_users)
     (backup / "SHA256SUMS").write_text(sha256sums(backup / "spec"))
+    if record_path(rig).is_file():
+        shutil.copy2(record_path(rig), backup / RECORD_BACKUP)
+    else:
+        (backup / RECORD_ABSENT).write_text("")
+
+
+def write_backup(
+    backup, live, src, rig, plan, rig_note, rig_seats, extra, marker=None
+) -> list[str]:
+    """Write the whole backup (spec, SHA256SUMS, seats, plan.txt, added.json); the plan lines."""
+    copy_spec(backup, live, rig)
     (backup / "seats").mkdir()
     for s in rig_seats:
         if "skip" in s:
@@ -1663,7 +2829,9 @@ def write_backup(
     return lines
 
 
-def write_live(live, src, plan, rig_text, rig_note, rendered) -> subprocess.CompletedProcess:
+def write_live(
+    live, src, plan, rig_text, rig_note, rendered, compact, rig
+) -> subprocess.CompletedProcess:
     """Write the planned files and the rig.yaml edit atomically, then run rig spec validate.
 
     agent.yaml is written with its render, and the render's marker beside it.
@@ -1677,9 +2845,31 @@ def write_live(live, src, plan, rig_text, rig_note, rendered) -> subprocess.Comp
             atomic_write(live / rel, data, mode_for(rel, live / rel, src / rel))
     if rendered["marker"] is not None:
         atomic_write(live / RENDERED, rendered["marker"], 0o644)
-    if rig_note[0] is not None and rig_note[0] != rig_text:
-        target = live / "rig.yaml"
-        atomic_write(target, rig_note[0].encode(), target.stat().st_mode & 0o7777)
+    for value in sorted(set(compact["needs"])):  # no key before its file: OpenRig fails a launch
+        wanted = [value]
+        if value == PLUGIN_DIR:
+            wanted = [f"{value}/{r}" for r in files_under(src / value)] or [f"{value}/hooks"]
+        for rel in wanted:
+            if not (live / rel).is_file():
+                raise Failed(f"{rel} is missing from the live spec; no key may point at it")
+    text = compact["text"] or rig_note[0]
+    if text is not None and text != rig_text:
+        write_rig_yaml(live, text)
+    check = validate(live)
+    if compact["record"] is not None:  # merged: compact_plan kept every key it did not touch
+        data = yaml.safe_dump(compact["record"], sort_keys=False).encode()
+        atomic_write(record_path(rig), data, 0o600)
+    return check
+
+
+def write_rig_yaml(live: Path, text: str) -> None:
+    """Replace rig.yaml atomically, keeping its mode."""
+    target = live / "rig.yaml"
+    atomic_write(target, text.encode(), target.stat().st_mode & 0o7777)
+
+
+def validate(live: Path) -> subprocess.CompletedProcess:
+    """`rig spec validate`; Failed when it times out or exits non-zero."""
     try:
         check = subprocess.run(
             ["rig", "spec", "validate", str(live / "rig.yaml")],
@@ -1690,6 +2880,32 @@ def write_live(live, src, plan, rig_text, rig_note, rendered) -> subprocess.Comp
     if check.returncode != 0:
         raise Failed(f"rig spec validate exited {check.returncode}", check)
     return check
+
+
+def guarded(command: str, backup: Path, live: Path, rig: str, saved: dict, write) -> bool:
+    """Run write() once the backup exists; on any failure restore it, say so, return False."""
+    try:
+        write()
+    except BaseException as exc:
+        why = reason(exc)
+        for s in saved:
+            signal.signal(s, signal.SIG_IGN)  # the restore itself is not interrupted
+        try:
+            restore_files(backup, live)
+            restore_record(backup, rig)
+        except BaseException as exc2:
+            print(f"{command} failed ({why}); AUTO-RESTORE FAILED ({reason(exc2)}): "
+                  f"run restore {backup} by hand")  # fmt: skip
+            return False
+        (backup / MARKER).unlink()
+        check = exc.check if isinstance(exc, Failed) else None
+        if check is not None:
+            sys.stdout.write(check.stdout)
+            sys.stderr.write(check.stderr)
+        print(f"{command} failed ({why}); auto-restored from {backup}")
+        return False
+    (backup / MARKER).unlink()
+    return True
 
 
 def cmd_apply(ns) -> int:
@@ -1707,34 +2923,25 @@ def cmd_apply(ns) -> int:
     held = lock(ns.rig)
     saved = {s: signal.signal(s, _raise_interrupted) for s in (signal.SIGTERM, signal.SIGINT)}
     try:
+        # under the lock, so the record read here is the record merged and written
+        compact = compact_plan(src, live, ns.rig, ns.launch_cwd, ns.add, rig_note[0])
+        tail = phrase_lines(live, plan) + compact["lines"]
         try:
             lines = write_backup(
                 backup, live, src, ns.rig, plan, rig_note, rig_seats, extra, rendered["marker"]
             )
+            with open(backup / "plan.txt", "a") as handle:
+                handle.write("\n".join(tail) + "\n")
+            lines += tail
             (backup / MARKER).write_text(f"apply started {stamp}\n")
         except BaseException as exc:
             print(f"apply failed ({reason(exc)}) before any live write; the live spec is unchanged")
             return 1
-        try:
-            write_live(live, src, plan, rig_text, rig_note, rendered)
-        except BaseException as exc:
-            why = reason(exc)
-            for s in saved:
-                signal.signal(s, signal.SIG_IGN)  # the restore itself is not interrupted
-            try:
-                restore_files(backup, live)
-            except BaseException as exc2:
-                print(f"apply failed ({why}); AUTO-RESTORE FAILED ({reason(exc2)}): "
-                      f"run restore {backup} by hand")  # fmt: skip
-                return 1
-            (backup / MARKER).unlink()
-            check = exc.check if isinstance(exc, Failed) else None
-            if check is not None:
-                sys.stdout.write(check.stdout)
-                sys.stderr.write(check.stderr)
-            print(f"apply failed ({why}); auto-restored from {backup}")
+        if not guarded(
+            "apply", backup, live, ns.rig, saved,
+            lambda: write_live(live, src, plan, rig_text, rig_note, rendered, compact, ns.rig),
+        ):  # fmt: skip
             return 1
-        (backup / MARKER).unlink()
         print("\n".join(lines))
         print(f"applied; backup: {backup}")
         return 0
@@ -1742,6 +2949,137 @@ def cmd_apply(ns) -> int:
         for s, handler in saved.items():
             signal.signal(s, handler)
         held.close()
+
+
+def own_checkout() -> Path:
+    """The source of remove and attach: a HACF checkout with its own history (P254)."""
+    root = checkout()
+    top = git(root, "rev-parse", "--show-toplevel")
+    named = (root / "openrig" / "hacf" / "rig.yaml").read_text(errors="replace")
+    if top is None or Path(top.strip()).resolve() != root or not git(root, "rev-parse", "HEAD"):
+        raise Refusal(f"{root} is not a git checkout of HACF; run the script from one")
+    if not re.search(r"(?m)^name: hacf$", named):
+        raise Refusal(f"{root}/openrig/hacf is a rig spec copy, not HACF's own; refused")
+    return root / "openrig" / "hacf"
+
+
+def removable_files(src: Path, live: Path, text: str) -> tuple[list[str], list[str]]:
+    """(compact/ files to delete, kept lines), judged against the rig.yaml that will remain."""
+    base = live / "compact"
+    if base.is_symlink() or not base.is_dir():
+        return [], []
+    try:
+        spec = yaml.safe_load(text)
+        named = []
+        for member in (m for pod in spec["pods"] for m in pod["members"]):
+            listed_dirs = member.get("plugin_dirs") or []
+            named += listed_dirs if isinstance(listed_dirs, list) else [listed_dirs]
+            named += [member.get("append_system_prompt_file") or None]
+    except (yaml.YAMLError, KeyError, TypeError, AttributeError):
+        return [], ["  kept (rig.yaml unreadable): compact/"]
+    used = [(live / str(n)).resolve() for n in named if n]
+    blobs, _ = known_blobs(src.parents[1])
+    gone, kept = [], []
+    for rel in (f"compact/{r}" for r in files_under(base)):
+        path = live / rel
+        if path.is_symlink() or blob_id(path.read_bytes()) not in blobs.get(rel, set()):
+            kept.append(f"  kept (edited): {rel}")
+        elif any(under(path, u) for u in used):
+            kept.append(f"  kept (still referenced): {rel}")
+        else:
+            gone.append(rel)
+    return gone, kept
+
+
+def cmd_remove(ns) -> int:
+    """Take out what HACF added and nothing else, with apply's backup and auto-restore."""
+    live = Path(ns.live_spec)
+    sandbox_guard(live, Path.home() / ".hacf" / ns.rig)
+    if under(Path(__file__), live):
+        raise Refusal("this script is the live spec's own copy; run the one in a HACF checkout")
+    src = own_checkout()
+    if not (live / "rig.yaml").is_file():
+        raise Usage(f"--live-spec {live} holds no rig.yaml")
+    unfinished(ns.rig)
+    held = lock(ns.rig)
+    saved = {s: signal.signal(s, _raise_interrupted) for s in (signal.SIGTERM, signal.SIGINT)}
+    try:
+        record = read_record(record_path(ns.rig))
+        if record is None:
+            raise Refusal(f"record unreadable: {record_path(ns.rig)}; nothing was removed")
+        rig_text = (live / "rig.yaml").read_text()
+        gone = removal(live, ns.rig, rig_text, record)
+        files, kept = removable_files(src, live, gone["text"])
+        lines = [header(src, live, ns.rig), *gone["lines"]]
+        lines += [f"  removed: {rel}" for rel in files] + kept
+        if gone["record"] is None and not files:
+            print("\n".join([*lines, "nothing to remove"]))
+            return 0
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        backup = Path.home() / ".hacf" / ns.rig / "backups" / f"seat-config-{stamp}"
+        check_backup_place(backup, live)
+        try:
+            copy_spec(backup, live, ns.rig)
+            (backup / "plan.txt").write_text("\n".join(lines) + "\n")
+            (backup / MARKER).write_text(f"remove started {stamp}\n")
+        except BaseException as exc:
+            print(
+                f"remove failed ({reason(exc)}) before any live write; the live spec is unchanged"
+            )
+            return 1
+
+        def write() -> None:
+            if gone["text"] != rig_text:
+                write_rig_yaml(live, gone["text"])
+            for rel in files:
+                (live / rel).unlink()
+            for folder, _, _ in os.walk(live / "compact", topdown=False):
+                if files and not any(Path(folder).iterdir()):
+                    Path(folder).rmdir()
+            validate(live)
+            if gone["record"] is not None:
+                data = yaml.safe_dump(gone["record"], sort_keys=False).encode()
+                atomic_write(record_path(ns.rig), data, 0o600)
+
+        if not guarded("remove", backup, live, ns.rig, saved, write):
+            return 1
+        print("\n".join([*lines, f"removed; backup: {backup}"]))
+        return 0
+    finally:
+        for s, handler in saved.items():
+            signal.signal(s, handler)
+        held.close()
+
+
+def cmd_attach(ns) -> int:
+    """The compaction part of apply, for a new copy before its rename to --final-spec."""
+    live, final = Path(ns.live_spec), Path(ns.final_spec)
+    sandbox_guard(live, final, Path.home() / ".hacf" / ns.rig)
+    src = own_checkout()
+    if not (live / "rig.yaml").is_file():
+        raise Usage(f"--live-spec {live} holds no rig.yaml")
+    # below the floor nothing is written, so nothing under HOME is created either
+    held = lock(ns.rig) if compact_gate()[0] else contextlib.nullcontext()
+    try:
+        compact = compact_plan(src, live, ns.rig, ns.launch_cwd, from_spec=True, final=final)
+        if compact["json"]["available"] and compact["json"]["reason"]:
+            raise Refusal(compact["json"]["reason"])
+        for value in sorted(set(compact["needs"])):
+            if not (live / value).exists():
+                raise Refusal(f"{value} is missing from the copy; no key may point at it")
+        if compact["text"] is not None:
+            write_rig_yaml(live, compact["text"])
+            validate(live)
+        if compact["record"] is not None:
+            data = yaml.safe_dump(compact["record"], sort_keys=False).encode()
+            atomic_write(record_path(ns.rig), data, 0o600)
+        print("\n".join(compact["lines"]).replace(str(live), str(final)))
+        return 0
+    except Failed as exc:
+        raise Refusal(str(exc)) from None
+    finally:
+        if hasattr(held, "close"):
+            held.close()
 
 
 def cmd_restore(ns) -> int:
@@ -1762,6 +3100,7 @@ def cmd_restore(ns) -> int:
     held = lock(rig)
     try:
         restore_files(backup, live)
+        restore_record(backup, rig)
         (backup / MARKER).unlink(missing_ok=True)
     finally:
         held.close()
@@ -1780,13 +3119,29 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--rig", required=True)
         p.add_argument("--take-hacf", action="append", default=[], metavar="REL")
         p.add_argument("--project-root", metavar="DIR", help="the project whose skills count")
+        p.add_argument("--launch-cwd", metavar="DIR", help="the folder the seats are launched in")
+        p.add_argument(
+            "--add", action="append", default=[], metavar="SEAT",
+            help="add Compact instructions to a seat left for review or removed by hand",
+        )  # fmt: skip
+        if name == "plan":
+            p.add_argument("--json", action="store_true", help="print one JSON object")
+    for name in ("remove", "attach"):
+        p = sub.add_parser(name)
+        p.add_argument("--live-spec", required=True)
+        p.add_argument("--rig", required=True)
+        if name == "attach":
+            p.add_argument("--final-spec", required=True, metavar="DIR")
+            p.add_argument("--launch-cwd", metavar="DIR")
     p = sub.add_parser("restore")
     p.add_argument("backup")
     try:
         ns = ap.parse_args(argv)
         if getattr(ns, "rig", "x").strip() == "" or "/" in getattr(ns, "rig", ""):
             raise Usage("--rig must be a rig name")
-        return {"plan": cmd_plan, "apply": cmd_apply, "restore": cmd_restore}[ns.command](ns)
+        commands = {"plan": cmd_plan, "apply": cmd_apply, "remove": cmd_remove,
+                    "attach": cmd_attach, "restore": cmd_restore}  # fmt: skip
+        return commands[ns.command](ns)
     except Usage as exc:
         print(f"seat-config-upgrade: {exc}", file=sys.stderr)
         return 2

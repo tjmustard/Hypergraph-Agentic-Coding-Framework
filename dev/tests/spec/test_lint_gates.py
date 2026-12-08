@@ -313,6 +313,31 @@ def test_open_mission_is_only_a_note(mission: GitRepo) -> None:
     assert "error" not in proc.stdout
 
 
+# --- the scribe's readme refresh note (OPR.99.0.25.2 MR 5) -------------------------------------
+
+
+NOTE = "# README refresh\n\n## CHANGELOG items not in the README\n\n- none\n"
+
+
+def test_a_plain_note_at_the_slice_root_is_not_linted(mission: GitRepo) -> None:
+    """A frontmatter-free `readme-refresh.md` beside SPEC.md raises no finding."""
+    slice_dir = add_slice(mission, "01-notes", "**Score: 9/10.**")
+    (slice_dir / "readme-refresh.md").write_text(NOTE, encoding="utf-8")
+    proc = lint(mission)
+    assert proc.returncode == 0, proc.stdout
+    assert "readme-refresh" not in proc.stdout
+
+
+def test_the_same_note_under_proof_is_not_a_c1_artifact(mission: GitRepo) -> None:
+    """Every `proof/*.md` needs a C1 header, so the note there fails (the reason it moved)."""
+    slice_dir = add_slice(mission, "01-notes", "**Score: 9/10.**")
+    (slice_dir / "proof").mkdir(exist_ok=True)
+    (slice_dir / "proof" / "readme-refresh.md").write_text(NOTE, encoding="utf-8")
+    proc = lint(mission)
+    assert proc.returncode == 1, proc.stdout
+    assert "readme-refresh.md" in proc.stdout and "proof_c1_invalid" in proc.stdout
+
+
 # --- MR 3: default lint is unchanged ----------------------------------------------------------
 
 

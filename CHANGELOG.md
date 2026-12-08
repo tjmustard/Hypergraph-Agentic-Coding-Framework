@@ -7,6 +7,150 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.12] - 2026-12-08
+
+### Added
+- Per-seat Compact instructions work on OpenRig 0.7.21+ only; they were proved on OpenRig 0.7.30, and accepting that version into the contract is the watcher's review, not this release. The operator's recipe is in the rig kit's `OPS.md`. The keys reach a seat only when its rig is created. A locally edited `OPS.md` does not receive the new section: read it in HACF's own `OPS.md` and merge it by hand.
+- `seat-config-upgrade.py remove` takes out only the Compact instructions HACF recorded and you have not changed; below OpenRig 0.7.21 the next `apply` removes the keys; `plan --json` reports per rig, seat and carrier. `HACF-install.sh --rig` attaches Compact instructions to a new copy on OpenRig 0.7.21+, and `HACF-uninstall.sh` prints the `remove` command for each rig spec copy and still leaves the copy.
+- `seat-config-upgrade.py apply` attaches Compact instructions to a live spec on OpenRig 0.7.21+, only where a seat has none, keeps the person's edits and removals, and records what it added in `~/.hacf/<rig>/compact/applied.yml`; `--add <seat>` adds them to a seat left for review or removed by hand. Detection now also counts a non-empty file named by OpenRig's `messageFilePath`.
+- `seat-config-upgrade.py plan` reports, per seat, whether HACF's Compact instructions would be added, kept or left for review, and why (OpenRig 0.7.21+ only); read-only.
+- The rig kit ships per-role Compact instructions files (`openrig/hacf/compact/`), not yet attached to any seat.
+- `hacf-host.py runner check <name> --refresh` asks a runner even inside a cached block window and stores the answer, so a block lifted early stops reading `blocked`; without it a cached answer says so (`cached` in `--json`).
+- `/hyper-init`'s interview asks whether v0.1.0 builds on a published paper or dataset, and writes its citation under the v0.1.0 Built entry or removes the template's placeholder line.
+- `hyper_readme.py check --release` reports a DOI that the version's Planned item cited at the highest `v*` tag and that is not under its Built entry; with no such history it only warns.
+- A new skill, `/hyper-lore-consolidate`: a seat drafts consolidated lore nodes for the person to approve, within per-sitting limits and with no member cap; it never approves.
+- The remote single-node lore path: a read-only `hyper_lore.py preflight`, which `/hyper-lore-approve` runs at step 1, and a gate hook (`LORE_REMOTE_SINGLE`) that refuses it in dontAsk, bypassPermissions, plan and auto before any warrant is asked, and refuses `auto` for every gated lore verb.
+- `docs/Lore.md` documents lore consolidation, remote batch approval (its one save path and how to split a batch that will not fit) and the approval record's new keys and remote schemas, each feature by its switch.
+- `docs/Lore.md` "Approving from your phone" (a lore session, described as roles), an OPS.md note, and the lead's lore-row template with its two paste blocks.
+- An optional `lore_desk: {session: <name>}` key in host.yml, a note nothing in HACF reads; an older kit's `config check` reports `lore_desk` as an unknown key.
+- A drafted warrant for the lore gate (`LORE_DRAFT_WARRANT`): `approval-request <ID> --draft-file <f>` freezes an agent's one-sentence draft (at most 200 characters) and its sha256 into the pending request before the person is asked; the person writes their own warrant or replies exactly `use draft`; a warrant file may start with `warrant_source: own` or `warrant_source: accepted_draft`, and the approval and history records then carry `warrant_source` (and `draft_sha256` for an accepted draft). A single-node warrant that begins `Approved: <id>` or equals the page's example, or is the drafted text recorded as the person's own, is refused, the permission prompt names the source, and `show` and `list --json` print it.
+- Lore consolidation's engine (`LORE_CONSOLIDATE`): approving a structurally valid consolidated decision also supersedes its listed PROPOSED members with every target's status and body sha bound to the request, a superseded node can be reopened to PROPOSED, `list --superseded-by <ID>` shows the lineage, and a user decision is never superseded.
+- The lore review page shows each consolidated node with its members nested and read-only (no control of their own) and states its load, `review-page --exclude <id>` leaves a node off the page, and `apply-review` skips a consolidated node whose members drifted or that shares a member with another chosen node, lists the members that move and still confirms the number of decisions (`LORE_CONSOLIDATE`).
+- Two read-only verbs for drafting consolidated lore: `consolidate plan` lists every live node once, in a supersede-chain or shared-component group of one type, ungrouped or apart (no default group size; `--max N` splits), and `consolidate check [ID ...]` reports why a consolidated node would not pass, by default for the PROPOSED ones.
+- `review-page --remote` and `--drafts` (`LORE_REMOTE_BATCH`, and `LORE_DRAFT_WARRANT` for the terminal page): for the one project host.yml `lore_review_remote` lists, a self-contained page that names it only by its rig name, offers every PROPOSED node with approve, reject, modify or clarify, lists each node's effects (bound to each target's status and sha), shows the exact phone-prompt lines with a fit warning, shows each node's drafted warrant, refuses on a scan hit, an unknown scan or a never-read path, and builds a decisions JSON to copy, with a local manifest binding the batch. The new host.yml key `lore_review_remote` is optional (default `[]`); an older kit's `config check` reports it as an unknown key.
+- `apply-review --channel remote-batch --batch <id> --decisions <file>` (and the same form of `review-check`; `LORE_REMOTE_BATCH`): the gate hook allows it only as one plain command from the project root, in default mode with no `OPENRIG_` variable, after checking the decisions against the batch's manifest, and shows a prompt listing every node, decision, warrant source and effect (refused, never shortened, over 500 characters); a single-use 300 s ticket binds the decisions file; the apply refuses the whole batch on any drift and records the effects shown (`effects_shown`). The terminal `apply-review` is unchanged.
+- The approval and history records of the lore graph accept the optional keys `warrant_source`, `draft_sha256`, `channel`, `batch_id` and `batch_nodes`; records without them stay valid and no old record is rewritten.
+- The team's culture file adds a licence-first rule for reading third-party code, and every seat's compaction core carries it. The safe licences are MIT, BSD, Apache-2.0, ISC, Zlib, PSF-2.0, Unlicense, 0BSD and CC0.
+
+### Fixed
+- `job run --runner` and `--runner-tier` refuse (exit 2, before any ticket) when host.yml's `remote:` section has a problem or the file cannot be read, instead of placing on what is left of it.
+- `seat-rules.py --check --merge-from` takes `--role <role>` and refuses a `--drop` of a deny that role renders, as the merge itself does; without `--role` it refuses a drop of any role's deny, which is stricter than before. The check recipes in `OPS.md` pass `--role`.
+- `dev/scripts/check.sh` and `check_env.sh` no longer need `find -printf`, `stat -f -c` or `realpath -m`: they use `find -print0`, treat a failing `stat` as an unknown filesystem type and fall back to Python for `realpath`. Tested with BSD-like fakes only; no macOS run was made.
+- `apply-review`'s feedback row declares the source `person:apply-review`, no longer a value shaped like a rig address.
+- A development copy (`HACF_DEV_COPY=1`) refuses a remote job whose results directory lies inside the job's work tree.
+- The OpenRig watcher's self-test refreshes its expectation when the accepted baseline moved instead of reporting the checker broke; the host-change row names the window the change happened in; an unreadable status-line wrapper is reported as unreadable.
+- The watcher's other false "checker broke" (`help: expected [] got [...]`) was already fixed in v0.6.10; a test now replays it.
+- On both lore review pages the text box now says what it is for: choosing modify or clarify relabels it, hides "Use draft" and states that the node stays PROPOSED and the text goes to the project lead; the exported file is unchanged.
+- The lore review pages set the body's background and text colours, so a host that paints the body white under a dark system scheme no longer renders the header and text boxes solid black.
+- `hyper_readme.py check` no longer counts `[n]` inside `$…$` or `$$…$$` math as a numbered citation.
+- The scribe writes its readme refresh note to the release slice's folder, not to `proof/`, so the mission lint passes.
+- The lore gate hook accepts a plain `bash -c`/`sh -c` body that runs only non-gated lore verbs, `git -C <dir>`, `--no-pager`, `--git-dir=`, `--work-tree=` and `git grep` reads, and a variable in a commit message; it says a command could not be resolved instead of calling it gated.
+- Command substitution inside any lore command's arguments is no longer resolved as a plain call.
+- The never-read file's parsers strip an inline `#` comment, refuse unbalanced parentheses and report a named path that does not exist.
+- The context guard's unknown alert names OpenRig's shared-folder attribution (OpenRig issue #4459), not a missing collector, when a seat's samples land in its folder's `<folder>.json` after its launch.
+- The unknown alert now says what the guard does: it cannot attribute a current sample to the listed seats, and one listed only for having no sample since launch can still be restarted on an earlier sample.
+- The failure path of the guard's no-sample check is now tested.
+- The context guard no longer blocks an idle seat's restart because of uncommitted work that belongs to another seat's live slice.
+
+### Changed
+- The remote-placement case that was skipped on purpose is now left out of the test's own parameters, and the release gate expects that skip only for 0.6.11.
+- The context guard judges a dirty project tree per seat and skips with `uncommitted work not attributed to another seat's slice`, `uncommitted work spans slices`, `last handoff source of` or `ownership unknown (…)`; a clean tree is decided as before.
+- `seat-config-upgrade.py` keeps a locally edited `OPS.md`, shows its diff and says that this release's OPS.md text is then not applied; `--take-hacf OPS.md` replaces it. A file equal to any earlier HACF version of it, not only a tagged one, now counts as unedited HACF text.
+- Slice work rows carry `mission:` and `slice:` tags on create and handoff, seats record their work before going idle, and OPS.md documents the context guard's per-seat rule for a dirty tree and what it cannot see.
+- The two lore review pages the person approved are kept as test fixtures, byte for byte.
+
+### Known issues
+- `hyper_readme.py check --release` does not check a Built entry that covers a range of versions for a DOI.
+- `dev/scripts/check.sh` and `check_env.sh` are tested with BSD-like fakes only; no macOS run was made.
+- `seat-config-upgrade.py` keeps a locally edited `OPS.md`, which then gets none of this release's OPS text.
+- Host operations: without `--refresh`, remote placement and `runner check` honour a cached block time, now labelled cached.
+- Lore: a consolidated node inside another consolidated node hides its own members on the review page.
+- Lore: the remote review page proposes no rounds for a batch whose prompt is over 500 characters; split it by hand as `docs/Lore.md` describes.
+- Lore: the review pages are not fitted to a phone's width, and the terminal page's heading is the raw project path.
+- Host operations: an idle point drains the queue and does not quiesce it, so new work can start right after it.
+- `slice create --order` appends a slice out of order, and the lint does not report it.
+- The order in which a seat restores itself after a compaction is unproven.
+- Under a home folder that is itself a repository, the on-demand walk is not limited to the project.
+- Host operations: a heavy process started outside the scheduler is invisible to it.
+- The context guard's "cannot attribute" alert can repeat daily for an idle seat whose sample is attributed.
+- Compact instructions have not run on a live seat, the KEEP hook's command has not run inside Claude Code, and that the keys reach a seat only when its rig is created was measured for one key only.
+- A seat's launch line is judged only on OpenRig 0.7.30; on any other version it reads `review (unknown-source)` and nothing is added.
+- Two rig spec copies with one rig name share one compact record, and a failed installer rename leaves a record for a missing copy.
+- `HACF-install.sh --rig` adds the system-prompt key only; the hook stays `review` until `apply` runs on the launched rig.
+- Lore: a remote apply prompt the person refuses leaves its single-use 300 s ticket bound to that batch and those bytes.
+- Host operations: the idle point and slice boundaries do not see a job running on a remote runner, so a remote job can still be running when the host reads as idle.
+- Host operations: the commit and tag messages of the published history that a remote job carries are not scanned; every bundled commit is already on the published branch.
+- Host operations: no job has run on a real runner yet; the first run is a host step, and the macOS test failures, wall times and peak memory of a runner are not yet measured.
+- Host operations: a runner's block file, its 15-minute lead and the stop it causes are tested only against fake block files.
+- Host operations: a remote job's payload follows `git archive`, so it honours `export-ignore` and ships a submodule as an empty directory, and a file marked assume-unchanged or skip-worktree can hide an edit from the clean-tree check.
+- Host operations: a SIGKILL of the runner entry itself leaves its job running past the slot lock until the next host action, and a process that leaves the job's process group survives unless the installed sweep runs.
+- Host operations: the runner's one-commit repository follows the payload's `.gitignore`, so a file that is tracked but ignored is on disk and not committed.
+- Host operations: the runner entry refuses a payload member under `.git` by case-folded name only, not by HFS+ ignorable-character spellings.
+- Host operations: a caller that stops reading a remote job's output blocks the relay, and Ctrl-C waits behind it.
+- Host operations: the runner entry is checked against Python 3.9 by syntax only, because no 3.9 interpreter was available.
+- HACF's own `check` is not a verdict on macOS, and the `linux_only` and `needs_git_history` markers are applied to no test.
+- On Python 3.10 the TOML fallback reads only the `[tool.hacf.runners.history]` header form.
+- A remote job from a clone whose `origin` is not the published repository is refused (exit 2); run it from the main checkout or a public clone.
+- State continuity: a plain `restore` clone has no `boundaries` branch and no hooks, so `sync` and `push` exit 2 there; `restore --take-lease` leaves a ready checkout.
+- State continuity: a plain `restore` and `restore --show-state` clone an ssh remote with your own ssh config.
+- State continuity: a rejected `push` followed by a move of the remote leaves local `main` diverged; re-clone as `openrig/hacf/OPS.md` describes.
+- A SIGTERM or an `age` failure is tested only through `restore`; in `sync` it is untested.
+- State continuity: a global `core.hooksPath` bypasses the state checkout's hooks, and a second `init` does not rewrite the hooks of an existing checkout. `push` is the gate on what leaves the host.
+- The credential scan misses some shapes, such as the second value of `token = password = <value>`, and does not check the grammar of an age file's header; `openrig/hacf/OPS.md` ("The scan, and what it misses") lists the scan's limits.
+- Not yet observed live: state continuity against a running rig, a real remote, ssh or branch protection; two-lane scheduling and the swap-in guard on a real workload; and the GPU-busy measure against a real `nvidia-smi`, a GPU load or several GPUs.
+- State continuity: `restore --show-state` takes the rig lock and may clone `state-repo/`.
+- A `--gpu` job queued by an older kit that fits in memory, and is held only by that kit's own GPU check, still holds a reservation, so jobs behind it wait. This lasts until every rig on the host runs a rig spec that carries the measured GPU check.
+- `job status` runs `nvidia-smi` on every call, and a busy `--gpu` job at the head of the queue costs about 1 s per evaluation.
+- Memory measurement has limits: the peaks file is not locked against two samplers; a job held in-process has no peak; a job that ends before the first sample (0.2 s) logs no `peak_mb`; shared pages are counted more than once; a double-forked process is neither measured nor stopped; the stop snapshot misses process groups made later; the memory of an older kit's in-process holder is not counted; and the `ps` fallback and the macOS path are untested.
+- With two lanes (off by default), a memory or swap freeze also holds a nested job that carries no lane token, and the cannot-fit rule has no 6,144 MB floor for a second job, so a job that could be admitted can be judged unfit.
+- `host_gate.py status --json` prints the legacy holder record, including its token. The record is a local file of the same user.
+- `--readme-kit` with `--files=`, `--mode=skills`, `--mode=ide` or `--mode=repair` writes no kit file and does not say so.
+- State continuity: `sync` records a rig spec or topology it cannot resolve as `absent` and still commits.
+- State continuity: a SIGKILL leaves the staging directory behind (under `$XDG_RUNTIME_DIR` until logout), and a restore that fails partway through writing leaves the files already written.
+- State continuity: on a new machine, `restore` needs the rig's spec to be listed by `rig specs ls`; the restore order in `openrig/hacf/OPS.md` says to install the spec but does not say this.
+- State continuity: `restore --drill` still clones into `~/.hacf/<rig>/state-repo/`.
+- State continuity: `restore --take-lease` can take the lease and then fail while writing, and the history check does not scan file names for key markers.
+- State continuity: `scan` runs without an approved rules hash, and shares `plan`'s exit 7.
+- Stopping a heavy job signals the process group of every descendant, including a group the descendant joined that is not the job's own.
+- Bulk and remote lore approval are on, and the lore gate is procedural: a record of `apply-review` shows a human-run path and cannot prove that a person chose, and a remote apply shows a hook prompt and a single-use ticket, neither of which proves that the person on the phone chose.
+- The grant lint (`grant-lint.py`) is a consistency check: it cannot prove that a person answered.
+- Seat-rule merging, the never-read file and the git ban lists hold on a seat only after the operator applies the rules and the probe in `openrig/hacf/OPS.md` passes.
+- Bash ban lists are defense in depth only, not a boundary.
+- The context guard still reports some seats as unknown: its daily alert lists the seats it cannot attribute a current context sample to, a running Claude seat with no sample since its launch among them; fixing that seat's status line is a manual step.
+- Removing a recorded `ask` rule is not supported by `seat-rules.py --merge-from`, because it would loosen a seat.
+- OpenRig's own launch asks are a pinned copy in `seat-rules.py` (`OPENRIG_LAUNCH_ASK`) with no compat capture, so a change upstream is not detected.
+- A bulk apply that fails in one project cannot be run again from the same export once another project marked it used: a new review page is needed.
+- `apply-review` has no mapping for retire or review: a decision on a node that is not PROPOSED is skipped.
+- Some documents still list only the five single-node gated verbs and not `apply-review`: the rig's `startup/protocol.md` and `guidance/resolve.md`, `GEMINI.md` and its installed template, and `.agents/schemas/autonomy_prompt.md`.
+- `review-check` accepts a hand-built export whose `warrant_source` is `none` while a warrant is present, and records it as `none`.
+- `dev/scripts/check.sh` does not run `hyper_firewall.py check`, so a drift of the rendered settings is caught only by the compat run.
+- A detected project language `none` is sticky, so its `--lang` notice prints once.
+- `--files=python-rules` on an install that has no recorded language is refused until the next full upgrade.
+- The README's `--files` table names the Python rule targets and not the Node ones.
+
+### Carried
+- Carried: many component ledger descriptions are near the size limit, some nodes list no inputs or outputs, and one component is not resolved cleanly in the code graph.
+- Carried: a consolidated node nested in another hiding its own members on the review page.
+- Carried: the remote review page proposing rounds for a batch over 500 characters.
+- Carried: the review pages at a phone's width, and the raw project path as the terminal page's heading.
+- Carried: the tag on a question for the person being fixed text in the shipped guidance.
+- Carried: an idle point that drains the queue and does not quiesce it.
+- Carried: `slice create --order` appending out of order, which the lint does not report.
+- Carried: proof of the restore order after a compaction.
+- Carried: the on-demand walk under a home folder that is a repository.
+- Carried: heavy processes started outside the scheduler, which it cannot see.
+- Carried: the context guard's daily repeat of "cannot attribute" for an attributed idle seat.
+- Carried: the compact record shared by two rig spec copies with one rig name, and the record a failed rename leaves.
+
+### Upgrade note
+- The four lore features are on. A single-node warrant that begins `Approved: <id>`, or equals the page's example, is refused, and the terminal bulk page's example is unchanged. `auto` is refused for every gated lore verb. `preflight` is refused in non-prompting modes. A superseded node can be reopened.
+- The remote batch does nothing until host.yml's `lore_review_remote` lists the project.
+- An older kit's `config check` reports `lore_desk` and `lore_review_remote` as unknown keys.
+- An edited OPS.md is kept and gets none of this release's OPS text.
+- An edited CULTURE.md is kept too: merge the new licence-first section by hand.
+- Compact instructions are added only by `seat-config-upgrade.py apply` on OpenRig 0.7.21+, and reach a seat only when its rig is created.
+- A runner installed from the previous release reads "outdated" until its entry is reinstalled from this release's files.
+
 ## [0.6.11] - 2026-12-06
 
 ### Added

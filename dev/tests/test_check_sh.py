@@ -1067,3 +1067,79 @@ def test_neither_marker_is_applied_to_any_test():
         for name in names:
             assert f"mark.{name}" not in text, f"{path}: {name} is applied"
             assert f"pytest.mark.{name}" not in text
+
+
+# --- OPR.99.0.25.19: BSD-like find, stat and realpath (argv shapes only; no macOS run) ----------
+
+
+def _real(tmp_path: Path, name: str, refuse: str = "") -> None:
+    """A fake `name` that runs the real tool, after the optional `refuse` shell line."""
+    _fake(tmp_path, name, f'{refuse}\nexec "{shutil.which(name)}" "$@"')
+
+
+def test_run_dirs_are_listed_with_a_bsd_find(tmp_path):
+    """A find without -printf: the run dirs, sorted; no symlink, other name or file."""
+    logs = tmp_path / "log root"
+    names = ["20200102T000000Z-2", "20200101T000000Z-1", "20200103T000000Z-3"]
+    for name in [*names, "notes"]:
+        (logs / name).mkdir(parents=True)
+    (logs / "20200104T000000Z-4").symlink_to(logs / "notes", target_is_directory=True)
+    (logs / "20200105T000000Z-5").write_text("a file\n")
+    refuse = 'for a; do test "$a" = -printf && { echo "find: -printf: unknown" >&2; exit 1; }; done'
+    _real(tmp_path, "find", refuse)
+    _real(tmp_path, "sort")
+    proc = _fn(f'hacf_run_dirs "{logs}"', tmp_path)
+    assert (proc.stdout, proc.returncode) == ("".join(f"{n}\0" for n in sorted(names)), 0)
+    assert proc.stderr == ""
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        # BSD stat reads `-c` as -f's format: it prints it for the path, then fails on `%T`.
+        ('echo -c; echo "stat: %T: stat: No such file or directory" >&2; exit 1', ""),
+        ("echo tmpfs", "tmpfs\n"),
+    ],
+    ids=["bsd", "gnu"],
+)
+def test_the_fs_type_is_unknown_with_a_bsd_stat(tmp_path, body, expected):
+    """Only a successful `stat -f -c %T` is a type; a failure prints nothing, status 0."""
+    _fake(tmp_path, "stat", body)
+    proc = _fn(f'_hacf_fs_type "{tmp_path}"', tmp_path)
+    assert (proc.stdout, proc.returncode, proc.stderr) == (expected, 0, "")
+
+
+_BSD_REALPATH = 'echo "realpath: illegal option -- m" >&2; exit 1'
+
+
+def test_realpath_falls_back_to_python_with_a_bsd_realpath(tmp_path):
+    """A realpath without -m: the existing prefix is resolved, the rest normalised."""
+    (tmp_path / "real").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "real", target_is_directory=True)
+    _fake(tmp_path, "realpath", _BSD_REALPATH)
+    proc = _fn(f'_hacf_realpath_m "{tmp_path}/link/./absent//deeper"', tmp_path)
+    expected = f"{os.path.realpath(tmp_path / 'real')}/absent/deeper\n"
+    assert (proc.stdout, proc.returncode, proc.stderr) == (expected, 0, "")
+
+
+def test_pick_tmpdir_refuses_a_dir_in_the_tree_with_a_bsd_realpath(tmp_path):
+    """The refusal still holds when the path is resolved by Python."""
+    root = tmp_path / "tree"
+    root.mkdir()
+    _fake(tmp_path, "realpath", _BSD_REALPATH)
+    inside = root / "absent" / "temp"
+    proc = _fn(f'hacf_pick_tmpdir "{root}"', tmp_path, HACF_TEST_TMPDIR=str(inside))
+    assert (proc.stdout, proc.returncode) == ("", 1), proc.stderr
+    assert "is inside the work tree" in proc.stderr and "refusing" in proc.stderr
+    outside = tmp_path / "outside" / "temp"
+    proc = _fn(f'hacf_pick_tmpdir "{root}"', tmp_path, HACF_TEST_TMPDIR=str(outside))
+    expected = f"{os.path.realpath(outside)}\tHACF_TEST_TMPDIR\n"
+    assert (proc.stdout, proc.returncode) == (expected, 0), proc.stderr
+
+
+def test_pick_tmpdir_fails_when_no_realpath_works(tmp_path):
+    """Both realpath -m and python3 fail: status 1, nothing printed."""
+    _fake(tmp_path, "realpath", _BSD_REALPATH)
+    _fake(tmp_path, "python3", "exit 1")
+    proc = _fn(f'hacf_pick_tmpdir "{tmp_path}"', tmp_path, HACF_TEST_TMPDIR="/synthetic/t")
+    assert (proc.stdout, proc.returncode) == ("", 1), proc.stderr

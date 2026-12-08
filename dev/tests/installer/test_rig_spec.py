@@ -34,6 +34,33 @@ from .conftest import (
 MANIFEST_REL = ".agents/hacf-manifest.json"
 PAYLOAD = REPO_ROOT / "openrig" / "hacf"
 REFUSED = "Nothing was written."
+SCRIPT_REL = "openrig/hacf/bin/seat-config-upgrade.py"
+HINT = "to remove HACF's Compact instructions from it first: python3 "
+
+
+@pytest.fixture(autouse=True)
+def fake_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A fake HOME for every run here, and a fake `rig` (0.7.20 by default).
+
+    Returns the fake's directory: a run that passes it as `path_prefix` gets it instead of the
+    failing `rig` shim; its `version` and `validate.exit` files steer it.
+    """
+    home, tools = tmp_path / "fake-home", tmp_path / "fake-rig"
+    home.mkdir()
+    tools.mkdir()
+    rig = tools / "rig"
+    rig.write_text(
+        '#!/bin/sh\nd=$(dirname "$0")\n'
+        'case "$1 $2" in\n'
+        '"--version ") cat "$d/version" ;;\n'
+        '"spec validate") [ ! -f "$d/validate.exit" ] || exit 1 ;;\n'
+        "*) exit 1 ;;\nesac\n",
+        encoding="utf-8",
+    )
+    rig.chmod(0o755)
+    (tools / "version").write_text("0.7.20\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    return tools
 
 
 def manifest_of(project: Path) -> dict:
@@ -326,3 +353,134 @@ def test_failed_copy_leaves_no_dest(
         assert "could not" in run.output and "rig spec" in run.output
     assert not dest.exists() and not dest.is_symlink()
     assert [p.name for p in parent.iterdir()] == []
+
+
+# ---------------------------------------------------------------------------
+# v0612 slice 26: --rig attaches Compact instructions; uninstall names `remove`
+# ---------------------------------------------------------------------------
+
+
+def keys_of(copy: Path) -> list[str]:
+    """The member key lines of the copy's rig.yaml."""
+    text = (copy / "rig.yaml").read_text(encoding="utf-8")
+    return [
+        line.strip()
+        for line in text.splitlines()
+        if line.strip().startswith(("append_system_prompt_file:", "plugin_dirs:"))
+    ]
+
+
+def record_of(home: Path) -> Path:
+    """The Compact record under the fake HOME."""
+    return home / ".hacf" / "project-hacf" / "compact" / "applied.yml"
+
+
+def test_rig_attaches_on_a_new_openrig(
+    tmp_path: Path, project: Path, run_install, fake_host: Path
+) -> None:
+    """0.7.30: H keys in the copy, none for K, the record names the final path."""
+    (fake_host / "version").write_text("0.7.30\n", encoding="utf-8")
+    run = run_install(project, "-y", "--ides=claude", "--rig", path_prefix=fake_host)
+    assert run.returncode == 0, run.output
+    copy = project / "openrig" / "hacf"
+    keys = keys_of(copy)
+    assert "append_system_prompt_file: compact/execute.md" in keys
+    assert not [k for k in keys if k.startswith("plugin_dirs")]
+    record = record_of(tmp_path / "fake-home").read_text(encoding="utf-8")
+    assert f"live_spec: {copy}" in record and ".hacf-rig." not in record
+    assert "Rig spec: Compact instructions (OpenRig 0.7.21+ only):" in run.output
+    assert ".hacf-rig." not in run.output
+    assert os.access(copy / "bin" / "brief.sh", os.X_OK)
+
+
+def test_rig_below_the_floor_writes_no_key(
+    tmp_path: Path, project: Path, run_install, fake_host: Path
+) -> None:
+    """0.7.20: the payload copy, the not-available line and nothing under HOME."""
+    run = run_install(project, "-y", "--ides=claude", "--rig", path_prefix=fake_host)
+    assert run.returncode == 0, run.output
+    assert_is_payload_copy(project / "openrig" / "hacf", "project-hacf")
+    assert "not available on OpenRig 0.7.20 (needs 0.7.21+)" in run.output
+    assert not (tmp_path / "fake-home" / ".hacf").exists()
+
+
+def test_a_failed_attach_still_copies(
+    tmp_path: Path, project: Path, run_install, fake_host: Path
+) -> None:
+    """Validate fails on the keys: the copy is made without them and the report says why."""
+    (fake_host / "version").write_text("0.7.30\n", encoding="utf-8")
+    (fake_host / "validate.exit").write_text("1", encoding="utf-8")
+    run = run_install(project, "-y", "--ides=claude", "--rig", path_prefix=fake_host)
+    assert run.returncode == 0, run.output
+    assert_is_payload_copy(project / "openrig" / "hacf", "project-hacf")
+    assert "Compact instructions: not added (rig spec validate exited 1)" in run.output
+    assert not record_of(tmp_path / "fake-home").exists()
+
+
+def test_dry_run_runs_no_attach(
+    tmp_path: Path, project: Path, run_install, fake_host: Path
+) -> None:
+    """--dry-run says it would attach and writes nothing."""
+    (fake_host / "version").write_text("0.7.30\n", encoding="utf-8")
+    run = run_install(project, "-y", "--ides=claude", "--dry-run", "--rig", path_prefix=fake_host)
+    assert "would attach Compact instructions (detection runs at install)" in run.output
+    assert not (tmp_path / "fake-home" / ".hacf").exists()
+
+
+@pytest.mark.parametrize("from_checkout", [True, False])
+@pytest.mark.parametrize("where", ["inside", "outside"])
+def test_uninstall_names_remove_and_leaves_the_copy(
+    tmp_path: Path,
+    project: Path,
+    scratch: Path,
+    run_install,
+    upstream,
+    where: str,
+    from_checkout: bool,
+) -> None:
+    """One suggestion line per copy; the checkout's path only when run from one (P254)."""
+    dest = tmp_path / "outside" / "x"
+    arg = "--rig" if where == "inside" else f"--rig={dest}"
+    assert run_install(project, "-y", "--ides=claude", arg).returncode == 0
+    copy = project / "openrig" / "hacf" if where == "inside" else dest
+    before = snapshot(copy)
+    script, shown = UNINSTALLER, str(REPO_ROOT / SCRIPT_REL)
+    if not from_checkout:
+        script = tmp_path / "lone" / "HACF-uninstall.sh"
+        script.parent.mkdir()
+        shutil.copy(UNINSTALLER, script)
+        shown = f"<HACF checkout>/{SCRIPT_REL}"
+    run = run_uninstall_script(scratch, upstream.url, project, "-y", script=script)
+    assert run.returncode == 0, run.output
+    target = (
+        "openrig/hacf --rig project-hacf"
+        if where == "inside"
+        else "<path to the copy> --rig <name>"
+    )
+    assert f"{HINT}{shown} remove --live-spec {target}" in run.output
+    assert snapshot(copy) == before
+
+
+def test_a_source_without_history_still_copies(
+    tmp_path: Path, project: Path, run_install, fake_host: Path
+) -> None:
+    """P254: attach refuses a source that is no git checkout; the copy is made without keys.
+
+    A python3 stand-in hides the source's .git for the attach call only.
+    """
+    (fake_host / "version").write_text("0.7.30\n", encoding="utf-8")
+    wrapper = fake_host / "python3"
+    wrapper.write_text(
+        '#!/bin/sh\ncase "$1" in\n*/bin/seat-config-upgrade.py)\n'
+        '  src=${1%/openrig/hacf/bin/*}\n  mv "$src/.git" "$src.git-away"\n'
+        f'  "{sys.executable}" "$@"\n  rc=$?\n  mv "$src.git-away" "$src/.git"\n  exit $rc ;;\n'
+        f'esac\nexec "{sys.executable}" "$@"\n',
+        encoding="utf-8",
+    )
+    wrapper.chmod(0o755)
+    run = run_install(project, "-y", "--ides=claude", "--rig", path_prefix=fake_host)
+    assert run.returncode == 0, run.output
+    assert_is_payload_copy(project / "openrig" / "hacf", "project-hacf")
+    assert "Compact instructions: not added (" in run.output
+    assert "is not a git checkout of HACF" in run.output
+    assert not record_of(tmp_path / "fake-home").exists()

@@ -27,7 +27,18 @@ import hyper_lore
 import pytest
 import yaml
 from conftest import SCRIPTS_DIR
-from test_lore_review_apply import BATCHES, OFF_SCRIPT, Host, body_sha, graph, node, run_tty
+from test_lore_review_apply import (
+    BATCHES,
+    LORE_OFF_SCRIPT,
+    OFF_SCRIPT,
+    ON_SCRIPT,
+    Host,
+    body_sha,
+    consolidated_project,
+    graph,
+    node,
+    run_tty,
+)
 
 SCRIPT = SCRIPTS_DIR / "hyper_lore.py"
 NOT_OPTED_IN = "no projects opted in: add lore_review: [<rig>, …] to host.yml"
@@ -141,10 +152,13 @@ def records(root: Path) -> list[dict]:
     return [json.loads(p.read_text()) for p in sorted(folder.glob("*.json"))]
 
 
-def make_page(host: Host, *args: str, cwd: Path | None = None) -> tuple[str, Page, Path]:
+def make_page(
+    host: Host, *args: str, cwd: Path | None = None, script: tuple | None = None
+) -> tuple[str, Page, Path]:
     """Write a page to a new file and return (its text, the parsed page, its path)."""
     out = host.tmp / "page.html"
-    done = run(host, cwd or host.a.path, "--out", str(out), *args)
+    extra = {"script": script} if script else {}
+    done = run(host, cwd or host.a.path, "--out", str(out), *args, **extra)
     assert done.returncode == 0, done.stderr
     assert f"review page: {out}" in done.stdout
     text = out.read_text(encoding="utf-8")
@@ -387,7 +401,7 @@ def test_review_page_closing_lines_name_the_paste_flow(host: Host) -> None:
 def test_the_batch_record_is_written_and_equals_the_page(host: Host) -> None:
     """R247's shape; the page embeds the same values; no node changes."""
     before = (host.a.path / "lore_hypergraph.yml").read_bytes()
-    _, page, out = make_page(host)
+    _, page, out = make_page(host, script=LORE_OFF_SCRIPT)
     (record,) = records(host.a.path)
     assert set(record) == {"batch_id", "nonce", "created_at", "expires_at", "nodes"}
     assert record["nodes"] == {node_id: body_sha(host.a, node_id) for node_id in proposed(host)}
@@ -594,3 +608,308 @@ def test_the_three_node_sample_page(host: Host) -> None:
     if target:
         Path(target).mkdir(parents=True, exist_ok=True)
         (Path(target) / "sample-three-nodes.html").write_text(text, encoding="utf-8")
+
+
+# --- OPR.99.0.25.3 (v0612 slice 03): the never-read parser follows the carried note ------------
+
+
+def _never_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str):
+    """Write a synthetic never-read file under an isolated XDG_CONFIG_HOME and parse it."""
+    path = tmp_path / "xdg" / "hacf" / "never-read.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    return hyper_lore._never_read_lines
+
+
+def test_never_read_inline_comment_is_stripped_after_whitespace(tmp_path, monkeypatch) -> None:
+    """`<path> # note` matches the path alone; a `#` inside a path stays part of it."""
+    parse = _never_lines(tmp_path, monkeypatch, "/tmp/x/a.txt # note\n/tmp/x/a#b\n/tmp/x/c\t#t\n")
+    assert parse() == [(1, "/tmp/x/a.txt"), (2, "/tmp/x/a#b"), (3, "/tmp/x/c")]
+
+
+def test_never_read_unbalanced_parentheses_are_refused_by_number(tmp_path, monkeypatch) -> None:
+    """Line 3 `/tmp/x/(a` is refused naming its number and not its text."""
+    parse = _never_lines(tmp_path, monkeypatch, "# c\n/tmp/x/ok\n/tmp/x/(a\n")
+    with pytest.raises(hyper_lore.Refused) as caught:
+        parse()
+    assert str(caught.value) == "refused: never-read line 3 has unbalanced parentheses"
+
+
+def test_never_read_classes_spaces_and_balanced_parentheses_are_accepted(
+    tmp_path, monkeypatch
+) -> None:
+    """A `[…]` class, a space and balanced parentheses are left alone."""
+    parse = _never_lines(tmp_path, monkeypatch, "/tmp/x/[ab].txt\n/tmp/x/a b.txt\n/tmp/x/(a)\n")
+    assert [line for _, line in parse()] == ["/tmp/x/[ab].txt", "/tmp/x/a b.txt", "/tmp/x/(a)"]
+
+
+def test_never_read_absent_named_path_is_a_note_and_still_used(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """A glob-free line naming nothing is noted on stderr by number; the line is still used."""
+    here = tmp_path / "present.txt"
+    here.write_text("x", encoding="utf-8")
+    absent = f"{tmp_path}/absent"
+    parse = _never_lines(tmp_path, monkeypatch, f"{here}\n{absent}\n{tmp_path}/gl*b\n")
+    assert [number for number, _ in parse()] == [1, 2, 3]
+    captured = capsys.readouterr()
+    assert captured.err == "note: never-read line 2 names no existing path\n"
+    assert captured.out == "" and absent not in captured.err
+
+
+# ---------------------------------------------------------------------------
+# Consolidated nodes (slice 13)
+# ---------------------------------------------------------------------------
+
+BODY_COLOURS = "body { background: Canvas; color: CanvasText; }\n"
+SWITCH_OFF_PAGE = Path(__file__).parent / "fixtures" / "review_page" / "switch_off.html"
+PAGE_META = {
+    "batch_id": "review-20261207T000000Z-00000000",
+    "nonce": "0" * 32,
+    "created_at": "2026-12-07T00:00:00+00:00",
+    "expires_at": "2026-12-08T00:00:00+00:00",
+}
+TOP_LEVEL = ["ADR-0001", "ADR-0013", "CANON-0003", "STORY-0001", "STORY-0012"]
+
+
+def make_on_page(host: Host, *args: str) -> tuple[str, Page, Path]:
+    """Write a page with LORE_CONSOLIDATE on, over the consolidated fixture project."""
+    out = host.tmp / "page-on.html"
+    done = run(host, host.a.path, "--out", str(out), *args, script=ON_SCRIPT)
+    assert done.returncode == 0, done.stderr
+    return out.read_text(encoding="utf-8"), Page(out.read_text(encoding="utf-8")), out
+
+
+def members_html(text: str, node_id: str) -> str:
+    """Return the nested members section of one article."""
+    article = re.search(rf'<article data-project="0" data-id="{node_id}".*?</article>', text, re.S)
+    assert article, node_id
+    nested = re.search(
+        r'<section class="members">.*?</section>\n</section>\n', article.group(), re.S
+    )
+    assert nested, node_id
+    return nested.group()
+
+
+def test_members_are_nested_read_only_and_off_the_decision_list(host: Host) -> None:
+    """MR 1-2: a member has no radio of its own; each is a section with its escaped body."""
+    consolidated_project(host.a)
+    text, page, _ = make_on_page(host)
+    assert sorted(a["data-id"] for a in page.all("article")) == TOP_LEVEL
+    names = {a["name"] for a in page.all("input")}
+    assert names == {f"d0-{node_id}" for node_id in TOP_LEVEL}
+    assert len(page.all("textarea")) == len(TOP_LEVEL)
+    nested = members_html(text, "ADR-0013")
+    assert nested.index("Members that approval moves to SUPERSEDED (3)") < nested.index("ADR-0010")
+    inner = Page(nested)
+    assert [tag for tag, _ in inner.elements if tag in CONTROLS] == []
+    assert (
+        sum(1 for tag, a in inner.elements if tag == "section" and a.get("class") == "member") == 3
+    )
+    assert [tag for tag, _ in inner.elements if tag == "article"] == []
+    for member in ("ADR-0010", "ADR-0011", "ADR-0012"):
+        body = (host.a.path / node(host.a, member)["pointer"]["path"]).read_text(encoding="utf-8")
+        assert body in inner.text
+        assert (
+            f"To decide {member} alone, regenerate the page with review-page --exclude ADR-0013."
+            in inner.text
+        )
+    assert "not stale" in inner.text and "the anchor moved" in inner.text
+    story = members_html(text, "STORY-0012")
+    assert "Story eleven <b>&</b>" in Page(story).text and "<b>" not in story  # escaped
+    for member in ("ADR-0010", "STORY-0011"):
+        assert f"d0-{member}" not in text
+
+
+def test_the_page_states_its_load_and_has_no_bulk_control(host: Host) -> None:
+    """MR 3 and the no-bulk rule: the load line counts, and BULK finds no control text."""
+    consolidated_project(host.a)
+    text, page, _ = make_on_page(host)
+    assert "5 decisions, 5 member bodies" in page.text
+    assert text.index("5 decisions, 5 member bodies") < text.index('id="message"')
+    assert not [words for words in page.control_text if BULK.search(words)]
+    for tag, attrs in page.elements:
+        assert not [key for key in attrs if key.startswith("on")], (tag, attrs)
+    assert [a.get("id") for a in page.all("button")][:2] == ["copy", "save"]
+    assert len(page.all("button")) == 2 + len(TOP_LEVEL)
+
+
+def test_the_load_line_without_consolidated_nodes(host: Host) -> None:
+    """With no consolidated node on the page the line still appears, with 0 member bodies."""
+    _, page, _ = make_on_page(host)
+    assert "3 decisions, 0 member bodies" in page.text
+
+
+def test_the_batch_record_binds_members_and_their_status(host: Host) -> None:
+    """The record lists the decision nodes only, plus slice 10's key and P221's status key."""
+    consolidated_project(host.a)
+    make_on_page(host)
+    (stored,) = records(host.a.path)
+    assert sorted(stored["nodes"]) == TOP_LEVEL
+    members = ["ADR-0010", "ADR-0011", "ADR-0012"]
+    assert stored["consolidated"]["ADR-0013"] == {
+        "supersedes": members,
+        "members": {m: body_sha(host.a, m) for m in members},
+    }
+    assert stored["consolidated_status"] == {
+        "ADR-0013": {"ADR-0010": "PROPOSED", "ADR-0011": "CANON", "ADR-0012": "CANON"},
+        "STORY-0012": {"STORY-0010": "PROPOSED", "STORY-0011": "PROPOSED"},
+    }
+
+
+def test_exclude_brings_the_members_back_as_ordinary_entries(host: Host) -> None:
+    """MR 4: the node is off the page and the record; its members are decided on their own."""
+    consolidated_project(host.a)
+    text, page, _ = make_on_page(host, "--exclude", "ADR-0013")
+    listed = sorted(a["data-id"] for a in page.all("article"))
+    assert listed == ["ADR-0001", "ADR-0010", "ADR-0012", "CANON-0003", "STORY-0001", "STORY-0012"]
+    assert {a["name"] for a in page.all("input")} == {f"d0-{n}" for n in listed}
+    assert 'data-id="ADR-0013"' not in text
+    (stored,) = records(host.a.path)
+    assert "ADR-0013" not in stored["nodes"] and "ADR-0013" not in stored["consolidated"]
+    assert "STORY-0012" in stored["consolidated"]
+    assert "ADR-0013" not in stored["consolidated_status"]
+
+
+def test_exclude_repeats_and_an_unknown_id_is_a_notice(host: Host) -> None:
+    """MR 4: a repeatable option; an id that is not on the page is one notice, not an error."""
+    consolidated_project(host.a)
+    out = host.tmp / "p.html"
+    done = run(
+        host,
+        host.a.path,
+        "--out",
+        str(out),
+        "--exclude",
+        "STORY-0001",
+        "--exclude",
+        "ADR-9999",
+        script=ON_SCRIPT,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.count("notice: --exclude ADR-9999: not on the page\n") == 1
+    assert "notice: --exclude STORY-0001" not in done.stdout
+    assert 'data-id="STORY-0001"' not in out.read_text(encoding="utf-8")
+
+
+def test_exclude_works_with_the_switch_off(host: Host) -> None:
+    """The option exists with the switch off and only leaves the node off."""
+    out = host.tmp / "p.html"
+    done = run(host, host.a.path, "--out", str(out), "--exclude", "STORY-0001")
+    assert done.returncode == 0, done.stderr
+    assert 'data-id="STORY-0001"' not in out.read_text(encoding="utf-8")
+    assert 'data-id="CANON-0003"' in out.read_text(encoding="utf-8")
+
+
+def test_every_dark_capable_page_style_colours_its_body() -> None:
+    """P224: a style that allows a dark scheme paints the body itself, in every page mode."""
+    for style in (hyper_lore.PAGE_STYLE, hyper_lore.REMOTE_STYLE):
+        assert re.search(r"color-scheme:[^;}]*dark", style)
+        bodies = " ".join(re.findall(r"(?m)^body \{([^}]*)\}", style))
+        assert "background: Canvas;" in bodies and "color: CanvasText;" in bodies
+
+
+def test_switch_off_page_bytes_equal_start(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The page of a fixed project with the switch off is Start's, plus P224 and P232.
+
+    The fixture was rendered by the code at this test's own commit, then gained that rule (P224)
+    and the choice-following box (P232): taking each out gives the earlier bytes. {TOP} is the path.
+    """
+    monkeypatch.setattr(hyper_lore, "LORE_CONSOLIDATE", False)
+    monkeypatch.setattr(hyper_lore, "LORE_DRAFT_WARRANT", False)
+    consolidated_project(host.a)
+    top = host.a.path
+    project = hyper_lore._page_project(top, hyper_lore.read_graph(top)[1])
+    text = hyper_lore.render_review_page([project], PAGE_META)
+    text = text.replace(hyper_lore._page_text(top), "{TOP}")
+    text = text.replace(str(top).replace("/", "\\u002f"), "{TOP}")
+    assert text == SWITCH_OFF_PAGE.read_text(encoding="utf-8")
+    assert text.count(BODY_COLOURS) == 1
+    before = without_p232(text)
+    assert hashlib.sha256(before.encode()).hexdigest() == (
+        "ff5a21df831660202d5f42ce3edf5af9723fb9742bf28f5766a1b9e4d0aed954"
+    )
+    start = hashlib.sha256(before.replace(BODY_COLOURS, "").encode()).hexdigest()
+    assert start == "baa5e5f7f89e619b58df5fe3d19046b8e577549fe46bb3bb05f1b0ccdf16868b"
+    assert "member bodies" not in text and 'class="members"' not in text
+    assert 'data-id="ADR-0010"' in text  # members are ordinary entries with the switch off
+
+
+def test_switch_off_batch_record_has_no_consolidated_keys(host: Host) -> None:
+    """Off: the record keeps exactly today's keys."""
+    consolidated_project(host.a)
+    make_page(host, script=LORE_OFF_SCRIPT)
+    (stored,) = records(host.a.path)
+    assert set(stored) == {"batch_id", "nonce", "created_at", "expires_at", "nodes"}
+
+
+# ---------------------------------------------------------------------------
+# P232: the box under a choice says what the text is for
+# ---------------------------------------------------------------------------
+
+CHANGE_ASK = "What should change (sent to the project lead)"
+UNCLEAR_ASK = "What is unclear (sent to the project lead)"
+STAYS = (
+    "This node stays PROPOSED. Your text goes to the project lead: applying saves it to a "
+    "feedback file, and sends a queue row only when host.yml maps this project."
+)
+
+
+def without_p232(text: str) -> str:
+    """Take the P232 change out of a page: its script lines, its markup and so its CSP hash."""
+    text = re.sub(
+        r"  var ASK = \{.*?\n  function relabel\(node\) \{\n.*?\n  \}\n", "", text, flags=re.S
+    )
+    text = re.sub(r" *nodes\.forEach\(relabel\);\n", "", text)
+    text = re.sub(r'<span class="ask">(.*?)</span>(?=<textarea)', r"\1", text)
+    text = re.sub(r'\n<p class="stays" hidden>.*?</p>', "", text)
+    code = text.rsplit("<script>", 1)[1].split("</script>", 1)[0]
+    digest = base64.b64encode(hashlib.sha256(code.encode()).digest()).decode()
+    return re.sub(r"script-src 'sha256-[^']*'", f"script-src 'sha256-{digest}'", text)
+
+
+def asks(code: str) -> dict:
+    """Return the script's table {choice: [label, placeholder]}."""
+    return json.loads(re.search(r"var ASK = (\{.*?\});\n", code).group(1))
+
+
+def test_the_terminal_box_follows_the_choice(host: Host) -> None:
+    """Label, placeholder and the stays line per choice; a CANON node keeps its plain box."""
+    text, page, _ = make_page(host)
+    code = page.code()
+    table = asks(code)
+    assert table["modify"][0] == CHANGE_ASK and table["modify"][1]
+    assert table["clarify"][0] == UNCLEAR_ASK and table["clarify"][1]
+    for choice in ("", "approve", "reject", "keep"):
+        assert table[choice] == ["Warrant (required unless keep)", ""], choice
+    block = handler(code, "function relabel(")
+    for needle in (
+        'node.querySelector(".ask").textContent = ask[0];',
+        'node.querySelector("textarea").placeholder = ask[1];',
+        "stays.hidden = !ask[1];",
+        "draft.hidden = !!ask[1];",
+    ):
+        assert needle in block, needle
+    assert "nodes.forEach(relabel);" in handler(code, "function count(")
+    for article in re.findall(r"<article.*?</article>", text, re.S):
+        canon = "<dt>status</dt><dd>CANON</dd>" in article
+        assert article.count('<span class="ask">Warrant (required unless keep)</span>') == (
+            0 if canon else 1
+        )
+        assert article.count(f'<p class="stays" hidden>{STAYS}</p>') == (0 if canon else 1)
+
+
+def test_the_box_is_hidden_by_attribute_not_by_style() -> None:
+    """P233: no rule names the new elements, so the phone and dark layouts are as they were.
+
+    The terminal page, with or without drafts, uses PAGE_STYLE; the remote page REMOTE_STYLE.
+    """
+    for style in (hyper_lore.PAGE_STYLE, hyper_lore.REMOTE_STYLE):
+        assert not re.search(r"\.(ask|stays|draft)\b|\[hidden\]", style)
+        for selector, rule in re.findall(r"([^{}]+)\{([^}]*)\}", style):
+            if "display:" in rule:
+                assert selector.strip() == "dl", selector
+    for script in (hyper_lore.PAGE_SCRIPT, hyper_lore.PAGE_SCRIPT_DRAFTS, hyper_lore.REMOTE_SCRIPT):
+        assert "stays.hidden = !ask[1];" in script and "draft.hidden = !!ask[1];" in script
+        assert ".style" not in script

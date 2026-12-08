@@ -32,6 +32,7 @@ The Hypergraph framework leverages a modular skill system to route specialized r
 | **`hyper-execute`** | `/hyper-execute` | Implements a slice `SPEC.md` (or a legacy flat MiniPRD) precisely and marks the touched ledger nodes with `hypergraph_updater.py`. |
 | **`hyper-audit`** | `/hyper-audit` | Strictly verifies the build against its slice spec, reconciles the ledger through `hyper_ledger.py review-template` and `apply-review`, and runs the lore gate. |
 | **`hyper-lore-approve`** | `/hyper-lore-approve` | Walks one PROPOSED or stale CANON lore node at a time through the nonce, warrant and ticket gate: approve, reject, retire, or review a stale node. Only a person approves; it needs Claude Code's default or acceptEdits mode. See [docs/Lore.md](docs/Lore.md). |
+| **`hyper-lore-consolidate`** | `/hyper-lore-consolidate` | Drafts consolidated lore decisions: groups related nodes, writes one PROPOSED node per group that supersedes its members, and checks it. It never approves; the person does. |
 | **`hyper-clear`** | `/hyper-clear` | Idempotently flushes conversation context between build cycles while preserving specifications and metrics. |
 | **`hyper-contextualize`** | `/hyper-contextualize` | Audits `CLAUDE.md`, `AGENTS.md`, and `GEMINI.md` in installed projects to ensure HACF is framed as a development toolchain rather than the project subject. Offers Replace-with-template, Inject-banner, or Per-file-diff fix modes, and reports HACF bleed found in `README.md`. |
 

@@ -1,0 +1,27 @@
+# Per-profile Compact instructions: the two member keys a live spec gets for each profile.
+# OpenRig never reads this file, and the shipped rig.yaml carries no member key.
+# The person chose a system-prompt file plus a PreCompact hook (their answer Q1), for
+# OpenRig 0.7.21+ only (their answer Q2).
+variant: hook
+profiles:
+  lead:
+    append_system_prompt_file: compact/lead.md
+    plugin_dirs: [compact/plugin]
+  architect:
+    append_system_prompt_file: compact/architect.md
+    plugin_dirs: [compact/plugin]
+  red-team:
+    append_system_prompt_file: compact/red-team.md
+    plugin_dirs: [compact/plugin]
+  resolve:
+    append_system_prompt_file: compact/resolve.md
+    plugin_dirs: [compact/plugin]
+  execute:
+    append_system_prompt_file: compact/execute.md
+    plugin_dirs: [compact/plugin]
+  audit:
+    append_system_prompt_file: compact/audit.md
+    plugin_dirs: [compact/plugin]
+  scribe:
+    append_system_prompt_file: compact/scribe.md
+    plugin_dirs: [compact/plugin]

@@ -23,7 +23,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[3]
 INSTALLER = REPO_ROOT / "HACF-install.sh"
 BUILDER = REPO_ROOT / "dev" / "tests" / "fixtures" / "build_user_project_v059.py"
-SHIMS = ("curl", "wget", "pip", "pip3", "uv", "uvx", "npx", "npm")
+SHIMS = ("curl", "wget", "pip", "pip3", "uv", "uvx", "npx", "npm", "rig")
 DEFAULT_URL = "https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework.git"
 
 

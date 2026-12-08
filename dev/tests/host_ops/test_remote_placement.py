@@ -29,6 +29,7 @@ from conftest import REPO_ROOT, clean_env
 
 from .conftest import TOOL
 from .test_remote_transport import Far, final
+from .test_rig_dev_copy import Guard
 from .test_scheduler import Sched, finish, still_waiting, wait_for
 
 PY = sys.executable
@@ -621,20 +622,27 @@ def test_busy_fallback_0_never_falls_back(remote) -> None:
     assert remote.sched.ran() == [] and remote.tickets() == {} and remote.log() == []
 
 
+NAMED = ("--runner", "runner-a")
+OTHER_OS = ("--runner", "runner-m")
+NO_TIER = ("--runner-tier", "macos" if LOCAL == "linux" else "linux")
+
+
+# ("--runner", "runner-m") × down is F16: it answers at once; its own test covers it
 @pytest.mark.parametrize(
-    "flags",
+    "flags,state",
     [
-        ("--runner", "runner-a"),
-        ("--runner", "runner-m"),
-        ("--runner-tier", "macos" if LOCAL == "linux" else "linux"),
+        pytest.param(NAMED, "full", id="named-full"),
+        pytest.param(NAMED, "blocked", id="named-blocked"),
+        pytest.param(NAMED, "down", id="named-down"),
+        pytest.param(OTHER_OS, "full", id="named other os-full"),
+        pytest.param(OTHER_OS, "blocked", id="named other os-blocked"),
+        pytest.param(NO_TIER, "full", id="tier without this os-full"),
+        pytest.param(NO_TIER, "blocked", id="tier without this os-blocked"),
+        pytest.param(NO_TIER, "down", id="tier without this os-down"),
     ],
-    ids=["named", "named other os", "tier without this os"],
 )
-@pytest.mark.parametrize("state", ["full", "blocked", "down"])
 def test_what_never_falls_back(remote, flags, state: str) -> None:
     """75 after --wait-s, with the reason; nothing runs here."""
-    if flags == ("--runner", "runner-m") and state == "down":
-        pytest.skip("F16 answers at once: its own test")
     other = flags[1] if flags[0] == "--runner" else "runner-m"
     remote.seed(**{other.replace("-", "_"): state, "runner_a": state})
     proc = remote.start(*flags, "--wait-s", "1")
@@ -655,6 +663,52 @@ def test_a_named_runner_of_another_os_that_is_down_is_75_at_once(remote) -> None
     code, _, err = remote.run("--runner", "runner-m", "--wait-s", "600")
     assert code == 75 and "runner down; retry later (exit 75)" in err
     assert time.monotonic() - began < 30 and remote.sched.ran() == []
+
+
+def test_a_dev_copy_refuses_a_results_root_inside_the_work_tree(
+    remote, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """U18: exit 2 before any ticket, payload or ssh call."""
+    monkeypatch.setenv("HACF_DEV_COPY", "1")
+    monkeypatch.setenv("XDG_STATE_HOME", str(remote.repo / "state"))
+    code, out, err = remote.run("--runner", "runner-a")
+    results = remote.repo / "state" / "hacf" / "runner-results"
+    line = f"dev copy: refusing the results root inside the work tree ({results})"
+    assert (code, out, err.splitlines()) == (2, "", [line])
+    assert remote.tickets() == {} and remote.host.ssh.calls == [] and remote.sched.ran() == []
+    assert list(remote.tmpdir.iterdir()) == []
+
+
+def test_a_dev_copy_still_refuses_a_live_results_root(remote, tmp_path: Path) -> None:
+    """The live-dir rule and its line are unchanged, with `pwd` answering a temp home."""
+    base = tmp_path / "guard"
+    base.mkdir()
+    guard = Guard(base)
+    argv = ["job", "run", "--runner", "runner-a", "--job", "pytest-x", "--rig", "rig-x", "--"]
+    env = clean_env(HACF_DEV_COPY="1", XDG_STATE_HOME=str(guard.real / ".local" / "state"))
+    proc = subprocess.run(
+        [PY, guard.script, guard.real, TOOL, *argv, *remote.sched.record("pytest-x")],
+        cwd=remote.repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert proc.returncode == 2, (proc.stdout, proc.stderr)
+    assert "dev copy: refusing the live lock (" in proc.stderr
+    assert remote.tickets() == {} and remote.host.ssh.calls == [] and remote.sched.ran() == []
+
+
+def test_without_a_dev_copy_a_results_root_in_the_work_tree_places(
+    remote, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing changes without HACF_DEV_COPY=1."""
+    monkeypatch.delenv("HACF_DEV_COPY", raising=False)
+    monkeypatch.setenv("XDG_STATE_HOME", str(remote.repo / "state"))
+    code, _, err = remote.run("--runner", "runner-a", command=exit_with(0))
+    assert (code, err) == (0, "")
+    assert remote.aliases() == ["alias-a", "alias-a"]
 
 
 def test_removing_remote_falls_queued_tickets_back(remote) -> None:
@@ -953,3 +1007,56 @@ def test_a_local_run_is_exactly_v0610(
     during, after = seen["after"]
     assert any(k.startswith("host-state/queue/") for k in during)
     assert not any("runner" in k or "queue-remote" in k for k in [*during, *after])
+
+
+# --- a faulty remote: section (OPR.99.0.25.21) -------------------------------------------------
+
+FAULTY = CONFIG.format(busy=20)
+BAD_ALIAS = FAULTY.replace(
+    "  runners:\n", "  runners:\n    runner-z: {ssh: a@b, os: linux, max_job_s: 600}\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("config", "named"),
+    [
+        (BAD_ALIAS, "remote.runners.runner-z.ssh"),
+        (FAULTY.replace("['^pytest', '^check']", "7"), "remote.remote_jobs"),
+        (FAULTY + "  runner_jobs: []\n", "remote.runner_jobs: unknown key"),
+        ("remote: [\n", "(top level): not valid YAML"),
+        ("remote: 7\n", "remote: expected a mapping"),
+    ],
+    ids=["bad alias", "jobs not a list", "unknown key", "not yaml", "not a mapping"],
+)
+def test_a_faulty_remote_section_refuses_placement(remote, config: str, named: str) -> None:
+    """Exit 2 naming the problem: no ticket, no payload and no ssh."""
+    remote.config(config)
+    rc, out, err = remote.run("--runner-tier", "linux")
+    assert (rc, out) == (2, "")
+    assert "host.yml has a problem in remote: host.yml: " in err and named in err
+    assert len(err.splitlines()) == 1 and "more; run" not in err
+    assert remote.tickets() == {} and remote.host.ssh.calls == []
+    assert list(remote.tmpdir.glob("hacf-remote-*")) == []
+
+
+def test_further_remote_problems_are_counted(remote) -> None:
+    """The first problem is shown and the others counted."""
+    remote.config(FAULTY + "  one: 1\n  two: 2\n")
+    rc, _, err = remote.run("--runner", "runner-a")
+    assert rc == 2 and "remote.one: unknown key (+1 more; run hacf-host.py config check)" in err
+    assert "remote.two" not in err
+
+
+def test_a_problem_outside_remote_does_not_refuse_placement(remote) -> None:
+    """A bad `priority:` is the local scheduler's business."""
+    remote.config("priority: 7\n" + FAULTY)
+    assert remote.run("--runner", "runner-a", command=exit_with(0))[0] == 0
+    assert remote.aliases() == ["alias-a", "alias-a"]
+
+
+def test_a_local_job_ignores_a_faulty_remote_section(remote) -> None:
+    """With no runner flag the job runs here, as before."""
+    remote.config(BAD_ALIAS)
+    rc, out, err = remote.run(command=exit_with(0))
+    assert (rc, out) == (0, "") and "problem in remote" not in err
+    assert remote.host.ssh.calls == []

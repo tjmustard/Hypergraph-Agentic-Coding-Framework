@@ -39,7 +39,7 @@ Available skills: `hyper-architect`, `hyper-audit`, `hyper-baseline`, `hyper-cle
 `hyper-co-research`, `hyper-consult-cto`, `hyper-contextualize`, `hyper-create-issue`,
 `hyper-create-skill`, `hyper-deepdive`, `hyper-discover`, `hyper-document`, `hyper-execute`,
 `hyper-grill-docs`, `hyper-handoff`, `hyper-init`, `hyper-learning-opportunity`,
-`hyper-lore-approve`, `hyper-new-workflow`, `hyper-peer-review`, `hyper-process-document`,
+`hyper-lore-approve`, `hyper-lore-consolidate`, `hyper-new-workflow`, `hyper-peer-review`, `hyper-process-document`,
 `hyper-prompt-engineer`, `hyper-publish`, `hyper-redteam`, `hyper-refresh-memory`, `hyper-resolve`,
 `hyper-session-update`, `hyper-sop`, `hyper-status`, `hyper-stitch-design`,
 `hyper-template-architect`, `hyper-troubleshooting`, `hyper-tutorial-audit`,

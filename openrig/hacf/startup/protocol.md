@@ -69,6 +69,25 @@ rig queue handoff <your-qitem> --to <address> \
   handoff fail outright.
 - `handoff` closes your row as handed off and opens the successor already owned by the
   destination. You do not need to close anything yourself.
+- **Record before idle:** a seat records its work (a row, NOTES or a handoff) before it goes idle.
+
+**Slice rows carry tags.** Every row that carries one slice's build or audit work is created
+**and** handed off with `--tags mission:<mission>,slice:<id>`:
+
+```sh
+rig queue handoff <your-qitem> --to <address> --summary "<stage>: <feature>" --body-file "$BODY" \
+  --tags "mission:<mission>,slice:<SPEC id>"
+```
+
+- `<mission>` is the mission's directory name under `missions/` (for example `v0612`).
+- `<id>` is the `id` in the slice SPEC's frontmatter (for example `slice:OPR.99.0.25.7`). It is the
+  only valid form: a directory-name tag is unreadable.
+- `rig queue handoff` does not carry tags over by itself, so each handoff repeats them.
+- The lead closes the slice's last row once the slice's commit exists
+  (`rig queue update <qitem> --state done --closure-reason no-follow-on`, or a handoff to the next
+  stage).
+- Why: the context guard reads these tags to tell whose uncommitted files are in the tree; a slice
+  row without them blocks restarts until it closes.
 
 ## Asking the person
 
@@ -92,7 +111,8 @@ the address it gives:
 
 When the command fails or prints no JSON, use the discovery steps.
 
-**Tags.** Every row carries `--tags`, built from the `value` of `"tags"`:
+**Tags.** Work rows follow "Handing work on", not this format. Every question, update or answer row
+carries `--tags`, built from the `value` of `"tags"`:
 `<tags.question>,rig:<rig>[,release:<v>][,slice:<id>][,<each of tags.extra>]`. An update carries
 `<tags.update>` in place of `<tags.question>`, and a row that relays the person's answer carries
 `<tags.answer>`. `rig:<rig>` is always there (`rig whoami --json`); add `release:<v>` and

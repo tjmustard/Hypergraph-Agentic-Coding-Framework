@@ -44,8 +44,9 @@ roadmap file in line with the release. The roadmap file is `docs/ROADMAP.md`, or
    person dates that section; you never invent the version. If no dated `## [X.Y.Z]` section
    exists, do not write one: say so in your handback.
 2. **Write the gap list** into the release evidence file
-   `missions/<release mission>/slices/<release slice>/proof/readme-refresh.md`, or, for a project
-   without missions, into the handback body. It has four headings, each with its items or `none`:
+   `missions/<release mission>/slices/<release slice>/readme-refresh.md`, or, for a project
+   without missions, into the handback body. It is a working note, not proof: `proof/` holds only C1
+   evidence files. It has four headings, each with its items or `none`:
    - "CHANGELOG items not in the README"
    - "Roadmap changes not in the README"
    - "Citations to check (doc seat judgment)"

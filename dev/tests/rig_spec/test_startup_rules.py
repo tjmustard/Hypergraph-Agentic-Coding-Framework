@@ -52,6 +52,16 @@ REQUIRED = [
         "`/hyper-lore-approve`.",
         "CULTURE.md",
     ),
+    (
+        "record-before-idle",
+        "a seat records its work (a row, NOTES or a handoff) before it goes idle",
+        "startup/protocol.md",
+    ),
+    (
+        "licence-first",
+        "Don't look at any code unless the license is confirmed safe first.",
+        "CULTURE.md",
+    ),
 ]
 
 
@@ -90,9 +100,26 @@ ROLES = list(
 )
 
 
-def test_seven_profiles_and_nine_rules() -> None:
-    """The table names 9 rules (P25 added the lore rule) and the rig has the 7 HACF profiles."""
-    assert len(REQUIRED) == 9 and len({r[0] for r in REQUIRED}) == 9
+def test_culture_has_the_licence_first_section() -> None:
+    """CULTURE.md states the licence-first rule: the sentence, the safe list and the scope."""
+    text = (RIG_DIR / "CULTURE.md").read_text(encoding="utf-8")
+    assert "\n## Licence first for third-party code\n" in text
+    assert "Don't look at any code unless the license is confirmed safe first." in text
+    assert (
+        "\n- **Safe:** MIT, BSD, Apache-2.0, ISC, Zlib, PSF-2.0, Unlicense, 0BSD or CC0, or a dual "
+        "licence that lets you pick one of them.\n"
+    ) in text
+    assert (
+        "\n- **Not safe:** GPL, LGPL, AGPL, MPL, EUPL, a non-commercial or no-derivatives licence, "
+        "a source-available licence (Commons Clause, BUSL, SSPL), no licence, or one you cannot "
+        "identify. Work from the documentation, the specification or papers only.\n"
+    ) in text
+    assert "whoever wrote it" in text and "not safe until the person says otherwise" in text
+
+
+def test_seven_profiles_and_eleven_rules() -> None:
+    """The table names 11 rules (the licence rule is last) and the rig has the 7 HACF profiles."""
+    assert len(REQUIRED) == 11 and len({r[0] for r in REQUIRED}) == 11
     assert ROLES == ["lead", "architect", "red-team", "resolve", "execute", "audit", "scribe"]
 
 
@@ -164,3 +191,53 @@ def test_step_7_says_what_to_do_without_a_challenge() -> None:
         "If your startup text carries no such challenge, say so in your first report instead."
         in squash(step.group(0))
     )
+
+
+def test_lead_lore_row_names_the_lore_session_and_two_paste_blocks() -> None:
+    """OPR.99.0.25.9 MR 8: roles only; the section names no session, socket or host."""
+    text = (RIG_DIR / "agents" / "hacf" / "guidance" / "lead.md").read_text(encoding="utf-8")
+    found = re.search(r"^## Lore\n.*?(?=^## )", text, re.M | re.S)
+    assert found, "lead.md has no Lore section"
+    lore = squash(found.group(0))
+    for needle in (
+        "the project's lore session (`lore_desk.session` in the host config, else ask the "
+        "operator)",
+        "Show the diff and stop.",
+        "/hyper-lore-approve <ID>",
+    ):
+        assert needle in lore, needle
+    for pattern in ("@", "/tmp/", ".sock", "tmux -S"):
+        assert pattern not in lore, pattern
+
+
+def test_slice_row_tag_contract() -> None:
+    """OPR.99.0.25.7: the tags the guard reads; `slice:` takes the SPEC id, never a directory."""
+    for name in ("startup/protocol.md", "agents/hacf/guidance/lead.md"):
+        text = squash((RIG_DIR / name).read_text(encoding="utf-8"))
+        assert "--tags mission:<mission>,slice:<id>" in text, name
+        assert '--tags "mission:<mission>,slice:<SPEC id>"' in text, name
+        assert "a directory-name tag is unreadable" in text, name
+    for name in ("startup/protocol.md", "agents/hacf/guidance/lead.md", "OPS.md"):
+        text = (RIG_DIR / name).read_text(encoding="utf-8")
+        assert not re.search(r"slice:(<NN|[0-9]{2}-)", text), name
+
+
+def test_ops_guard_section() -> None:
+    """OPR.99.0.25.7: OPS.md documents the guard's per-seat rule before the host operations."""
+    text = (RIG_DIR / "OPS.md").read_text(encoding="utf-8")
+    heading = "## The context guard and a dirty tree (v0.6.12)\n"
+    assert heading in text and text.index(heading) < text.index("## Host operations\n")
+    section = squash(text.split(heading, 1)[1].split("\n## ", 1)[0])
+    for needle in (
+        "ownership unknown (",
+        "before it goes idle",
+        "a directory-name tag is unreadable",
+    ):
+        assert needle in section, needle
+    assert "blocked is durable" not in section
+
+
+def test_readme_guard_rule_is_per_seat() -> None:
+    """OPR.99.0.25.7: the rig README no longer says that any dirt blocks every seat."""
+    text = squash((RIG_DIR / "README.md").read_text(encoding="utf-8"))
+    assert "blocks **every** seat, because the rig's seats work in all of them" not in text
