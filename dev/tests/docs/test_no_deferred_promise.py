@@ -1,6 +1,6 @@
-"""No document promises a version for an item v0.6.6 to v0.6.12 deferred (OPR.0.6.6.1 to .12.1).
+"""No document promises a version for an item v0.6.6 to v0.6.13 deferred (OPR.0.6.6.1 to .13.1).
 
-The README and the CHANGELOG's `[Unreleased]` and `[0.6.12]` to `[0.6.6]` sections may name a
+The README and the CHANGELOG's `[Unreleased]` and `[0.6.13]` to `[0.6.6]` sections may name a
 deferred item but never pair one with a `v0.6.` or `v0.7.` version as a target.
 A "line" here is one bullet (a bullet and its wrapped continuation lines). Released sections
 (`[0.6.5]` and older) are history and are not scanned. `docs/ROADMAP.md` is deliberately not
@@ -109,6 +109,15 @@ DEFERRED = (
     re.compile(r"compact record"),  # U33
     re.compile(r"adds the system-prompt key only"),  # U34
     re.compile(r"refuses leaves its single-use"),  # U35
+    # v0.6.13's deferrals and carried items (OPR.0.6.13.1)
+    re.compile(r"older kit's CPU job queues behind its ticket"),  # U1
+    re.compile(r"older kit's `--gpu` job can join beside"),  # U2
+    re.compile(r"first run over its declared memory is not caught"),  # U3
+    re.compile(r"lanes are off by default and have not been observed"),  # U4
+    re.compile(r"per-seat relaunch does not deliver"),  # U21
+    re.compile(r"compat test that pins the baseline count"),  # U18
+    re.compile(r"copy test's compaction verdict"),  # U19
+    re.compile(r"migration hint and detect"),  # U20
 )
 TARGET = re.compile(r"\bv0\.[67]\.\d+")
 
@@ -132,12 +141,12 @@ def _bullets(text: str) -> list[str]:
 
 
 def _changelog_sections() -> str:
-    """The `[Unreleased]` and `[0.6.12]` to `[0.6.6]` sections of the CHANGELOG."""
+    """The `[Unreleased]` and `[0.6.13]` to `[0.6.6]` sections of the CHANGELOG."""
     text = CHANGELOG.read_text(encoding="utf-8")
     start = text.index("## [Unreleased]")
     end = text.index("## [0.6.5]")
     section = text[start:end]
-    assert all(f"## [0.6.{n}]" in section for n in (12, 11, 10, 9, 8, 7, 6))
+    assert all(f"## [0.6.{n}]" in section for n in (13, 12, 11, 10, 9, 8, 7, 6))
     return section
 
 

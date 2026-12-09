@@ -58,6 +58,8 @@ gpu_min_free_mb: 2048
 # Heavy-job lanes: 1 runs one heavy job at a time; 2 also lets one --gpu job and one CPU job run
 # together when both fit. Absent means 1. Left commented out until you decide to turn lanes on:
 #   heavy_lanes: 1
+# 2 adds a second CPU lane; read only with heavy_lanes: 2.
+#   cpu_lanes: 1
 
 # With two lanes, a second job starts only if this much memory, in MB, would still be free after
 # its need and the first job's unused need.

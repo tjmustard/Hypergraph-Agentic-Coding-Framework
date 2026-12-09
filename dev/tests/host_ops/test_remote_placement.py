@@ -946,8 +946,16 @@ out.write_text(json.dumps(seen))
 """
 
 
-def _normal(text: str) -> str:
-    """A state file or log line without its times, pids, tokens and ticket names."""
+def _normal(text: str, lanes: int = 1) -> str:
+    """A state file or log line without its times, pids, tokens and ticket names.
+
+    With two lanes a lane lease also writes `proto` 3, ends its acquire line in `kit=` (P278) and
+    its release line in `exit=` (P281); only then are those hidden, so one lane compares raw.
+    """
+    if lanes == 2:
+        text = re.sub(r'"proto": 3', '"proto": 2', text)
+        text = re.sub(r" kit=\S+", "", text)
+        text = re.sub(r" exit=\d+", "", text)
     text = re.sub(r"\d{8}T\d{12}Z-\d+-[0-9a-f]{8}\.json", "<ticket>", text)
     text = re.sub(r"\d{4}-\d\d-\d\dT[0-9:.]+Z", "<time>", text)
     text = re.sub(r"\b(waited|held)=[0-9.]+s", r"\1=<s>", text)
@@ -1001,7 +1009,8 @@ def test_a_local_run_is_exactly_v0610(
         found = json.loads(look.read_text()).items()
         during = {k: v for k, v in found if not {"swap", "peaks"} & set(k.split("."))}
         seen[label] = [
-            {_normal(k): _normal(v) for k, v in files.items()} for files in (during, after)
+            {_normal(k, lanes): _normal(v, lanes) for k, v in files.items()}
+            for files in (during, after)
         ]
     assert seen["after"] == seen["before"]
     during, after = seen["after"]

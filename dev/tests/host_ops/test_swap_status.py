@@ -101,7 +101,13 @@ def second(here, sched, job: str = "B") -> str:
 
 
 def test_the_swap_guard_blocks_with_hysteresis(here, sched, swap) -> None:
-    """R280: blocked above the limit, still after one low window, free after two in a row."""
+    """R280: blocked above the limit, still after one low window, free after two in a row.
+
+    It opens with a calm window: a first reading has no rate, and a joiner then refuses it as
+    unknown (R363, P281), which `test_a_joiner_refuses_a_swap_sample_that_is_unknown_or_diluted`
+    in test_real_ram.py pins.
+    """
+    swap.window(0)
     assert second(here, sched) == ""
     assert "blocked_since" not in swap.window(LIMIT)  # at the limit is not above it
     assert second(here, sched) == ""
@@ -200,8 +206,8 @@ def test_the_guard_is_off_without_a_limit_or_a_second_lane(here, sched, swap, co
 def test_the_guard_is_judged_again_under_the_mutex(here, sched, swap, monkeypatch) -> None:
     """A job found lone, then not, is refused by the guard under the mutex, holding nothing."""
     swap.window(4000)
-    seen = iter([None, ("H.json", 0)])
-    monkeypatch.setattr(here, "_other_lane", lambda *a: next(seen))
+    seen = iter([[], [("H.json", 0)]])
+    monkeypatch.setattr(here, "_co_holders", lambda *a: next(seen))
     lease, reason = take(here, sched, new_waiter(here, "B", ram=1000, gpu=True), 32000)
     assert lease is None and reason.startswith("swap-in "), reason
     for name in ("heavy-job.gpu.lock", "heavy-job.admit.lock"):

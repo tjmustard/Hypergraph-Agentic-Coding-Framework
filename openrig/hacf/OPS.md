@@ -635,6 +635,28 @@ python3 <Rig spec>/bin/hacf-host.py job status
   `heavy-job.swap.json` the swap-in sample and the guard's state.
 - **Reading the lanes.** `job status` and `status` show whether the lanes are on and, with them
   on, each lane's holder, the queue by lane, the budget for a second job and the guard.
+- **The second CPU lane.** `cpu_lanes` (1 or 2, default 1) is read only with `heavy_lanes: 2`;
+  without it the key is ignored. With 2 it adds a second CPU lane, `cpu2`, beside `cpu` and `gpu`.
+  Up to three jobs may hold at once (`cpu`, `cpu2`, `gpu`), and each join is judged against every
+  other holder. An older kit's `config check` reports `cpu_lanes` as an unknown key.
+- **When a job may join another.** With `heavy_lanes: 2` a job beside another is admitted only if:
+  the summed committed RAM of every other holder leaves `concurrent_headroom_mb`; the lone-job memory
+  floor still holds after it; no holder has peaked over its budget (its declaration, or
+  `undeclared_ram_mb`) at any time in that holder's run; its rig has had no release over budget in
+  the last 7 days; and the swap guard, when set, has a fresh reading. A job nested in a holder is
+  never held by its own holder: that holder's lane, reservation and memory do not count against it.
+- **Older kits.** A v0.6.10 to v0.6.12 kit cannot see `cpu2`. Its CPU job queues behind a `cpu2`
+  holder's ticket while that ticket fits the free memory or holds a reservation; otherwise it can
+  take `cpu` without counting `cpu2`. Its `--gpu` job may be admitted beside a `cpu2` holder
+  without counting it. Lane acquire lines carry `kit=`, so a v0.6.13 job never joins as a third holder, or
+  in `cpu2`, beside an older or unknown kit, and an older kit's job admitted beside `cpu2` shows as
+  an `alarm` in `job status` and as an `alarm` line with `mixed-kit` in `heavy-job.log`.
+- **What the second lane records.** On an acquire line `need=` is the job's RAM plus the others'
+  committed RAM, `concurrent=` lists the other holders and `kit=` marks a kit that knows `cpu2`.
+  While jobs are paired `heavy-job.log` also gets `swap` lines, and a lane release line ends with
+  `exit=`. Lane holder records carry `proto: 3`. `hacf-host.py job report --hours 24` is read
+  only: it summarises pairs, waits, undeclared peaks against `undeclared_ram_mb`, swap-in while
+  paired, SIGKILL exits and alarms.
 
 ### Remote runners
 
@@ -786,6 +808,37 @@ python3 <Rig spec>/bin/hacf-host.py config check
 operator sets it to 2, after the watched rollout. `heavy_lanes: 1` is the instant rollback, and the
 switch is safe to flip either way, even while jobs run: a one-lane or older job waits for both
 lanes, and a lane job waits for it.
+
+`heavy_lanes: 1` is also the emergency off: running jobs finish, nothing restarts, and new jobs
+wait until every lane holder has gone. `cpu_lanes: 1` only stops new `cpu2` jobs.
+
+**Turning on the second CPU lane.** Do these in order, once, and stop at the first failure:
+
+1. **CANON.** The person approves the decision record that succeeds the current host-lanes record.
+2. **Kit gate.** Every project rig that runs `job run` on this host has a `hacf-host.py` with
+   `HACF_HOST_VERSION` 0.6.13 or later, in its rig spec's `bin/` or, without one, in its checkout's
+   `openrig/hacf/bin/`. Check each with `grep -m1 '^HACF_HOST_VERSION' <path>/hacf-host.py`. A
+   v0.6.10 to v0.6.12 kit cannot see the second CPU lane, so three jobs at once are safe only when
+   every such rig passes this gate.
+3. **Swap first.** With one lane, read `pswpin` from `/proc/vmstat` every 60 seconds for 24 hours
+   (for example the `sh` loop below, which assumes 4 KiB pages and prints kB/s),
+   and set `swapin_max_kbps` from a high percentile of the rate. Without the limit, the swap guard
+   is off.
+
+   ```sh
+   p=; while :; do c=$(awk '/^pswpin/ {print $2}' /proc/vmstat); [ -n "$p" ] && echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $(( (c - p) * 4 / 60 )) kB/s"; p=$c; sleep 60; done
+   ```
+4. **Lanes.** Set `heavy_lanes: 2` and `cpu_lanes: 2`, with `undeclared_ram_mb` started near the
+   95th percentile of the undeclared peaks that `job report` shows.
+5. **Check.** With the v0.6.13 script, `config check` is clean and `job status` shows lanes `cpu`,
+   `cpu2`, `gpu`.
+6. **Watch.** For 24 hours read `job report --hours 24`, the kernel log for OOM kills
+   (`journalctl -k | grep -i 'killed process'` on Linux), and the refusals and alarms in
+   `job status`. Any `alarm` line with `mixed-kit` means the kit gate failed: turn off and fix the
+   kit.
+7. **Retune.** After 24 hours set the final `undeclared_ram_mb` (up, down or kept) from the report
+   and the kernel log, and record the report and the value chosen.
+8. **Off.** `heavy_lanes: 1`.
 
 **Development copies.** With `HACF_DEV_COPY=1`, for development copies only, the tool refuses the
 live lock, state and config under your home; it refuses them only while that variable is set.

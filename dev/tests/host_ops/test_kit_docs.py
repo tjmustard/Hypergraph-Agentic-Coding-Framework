@@ -157,3 +157,77 @@ def test_lead_holds_new_handoffs_during_a_drain() -> None:
     assert "While one is in force, don't hand off" in text
     assert "waiting on the drain" in text
     assert "A slice already in flight finishes, its oracle and check.sh included" in text
+
+
+# OPR.99.0.26.4: the second CPU lane, its admission rules and the gated turn-on recipe.
+
+RECIPE_LEADS = (
+    "1. **CANON.**",
+    "2. **Kit gate.**",
+    "3. **Swap first.**",
+    "4. **Lanes.**",
+    "5. **Check.**",
+    "6. **Watch.**",
+    "7. **Retune.**",
+    "8. **Off.**",
+)
+HOST_FIGURES = ("3,072", "3072", "11.4 GB", "31 GB", "59 waits")
+
+
+def test_host_operations_documents_the_second_cpu_lane() -> None:
+    """MR 1 (R368): `cpu_lanes`, three holders, `kit=`, the alarm, `job report`, the join rules."""
+    words = flat(section("OPS.md", HEADING))
+    for wanted in (
+        "`cpu_lanes`",
+        "read only with `heavy_lanes: 2`",
+        "`cpu2`",
+        "Up to three jobs may hold at once",
+        "`kit=`",
+        "an `alarm` in `job status`",
+        "`alarm` line",
+        "`mixed-kit`",
+        "`job report --hours 24`",
+        "`exit=`",
+        "no release over budget in the last 7 days",
+        "`undeclared_ram_mb`",
+        "A job nested in a holder is never held by its own holder",
+        "`cpu_lanes: 1` only stops new `cpu2` jobs",
+    ):
+        assert wanted in words, wanted
+
+
+def test_the_turn_on_recipe_has_eight_steps_in_order() -> None:
+    """MR 2 (R369, P268 F10, P272): CANON, kit gate, swap, lanes, check, watch, retune, off."""
+    text = flat(section("OPS.md", HEADING))
+    positions = [text.index(lead) for lead in RECIPE_LEADS]
+    assert positions == sorted(positions)
+    for wanted in (
+        "the decision record that succeeds the current host-lanes record",
+        "The person approves the decision record",
+        "`HACF_HOST_VERSION` 0.6.13 or later",
+        "grep -m1 '^HACF_HOST_VERSION'",
+        "three jobs at once are safe only when every such rig passes this gate",
+        "`pswpin` from `/proc/vmstat`",
+        "Without the limit, the swap guard is off",
+        "95th percentile",
+        "lanes `cpu`, `cpu2`, `gpu`",
+        "killed process",
+        "turn off and fix the kit",
+        "record the report and the value chosen",
+    ):
+        assert wanted in text, wanted
+
+
+def test_ops_md_holds_none_of_this_hosts_figures() -> None:
+    """MR 3 (F13): no figure from the mission's host notes, anywhere in OPS.md."""
+    text = (KIT / "OPS.md").read_text(encoding="utf-8")
+    for figure in HOST_FIGURES:
+        assert figure not in text, figure
+
+
+def test_the_existing_rollback_pin_is_kept() -> None:
+    """`heavy_lanes: 1` is still the rollback and the off switch (MR 3 keeps the old pins)."""
+    words = flat(section("OPS.md", HEADING))
+    assert "`heavy_lanes: 1` is the instant rollback" in words
+    assert "running jobs finish, nothing restarts" in words
+    assert "new jobs wait until every lane holder has gone" in words

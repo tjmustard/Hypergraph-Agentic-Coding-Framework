@@ -6,6 +6,7 @@
     hacf-host.py boundary <rig> [--json]
     hacf-host.py job run --job <name> [--ram-mb N] [--gpu] [--rig <r>] [--wait-s N] -- argv...
     hacf-host.py job status [--json]
+    hacf-host.py job report [--hours N] [--json]
     hacf-host.py pause <rig> --reason <text> [--stop]
     hacf-host.py resume <rig>
     hacf-host.py park <rig>
@@ -70,8 +71,25 @@ the first job's unused need; a job that declares none counts as `undeclared_ram_
 `swapin_max_kbps` set (no default), no second job starts once the host's swap-in rate passes it,
 until two windows in a row are below half of it; a lone job is never held. `job status` and
 `status` show both lanes, that budget and the guard.
-A GPU-lane job's command inherits HACF_HEAVY_WAIT_S=30, or the caller's lower value, so an older
-kit nested under it gives up instead of queueing behind its own parent.
+`cpu_lanes: 2`, read only with `heavy_lanes: 2`, lets two CPU jobs hold together: lanes cpu and
+cpu2, one CPU order, so up to three jobs may hold; a co-holder's headroom counts every other one.
+A lane job's acquire line ends with `kit=`. No job takes cpu2, or joins as the third, beside a
+holder whose record and `kit=` line do not show a kit that knows cpu2. An older two-lane kit does
+not see cpu2 and may still join beside it: `job status` and heavy-job.log then show a mixed-kit
+alarm naming both.
+Setting `cpu_lanes: 1` stops new cpu2 jobs and stops none that runs.
+With two lanes a job that joins other holders is also judged by measured RAM: no lane opens
+beside a holder whose peak passed its budget (an undeclared one's budget is the admitter's
+`undeclared_ram_mb`); the 6,144 MB floor holds after the other holders' committed RAM; a rig
+with an over-budget release in heavy-job.log in the last 7 days runs alone; and while jobs
+hold, the swap rate is sampled and a reading too old or unknown refuses a joiner. A lone job
+is never held by these. heavy-job.log gains `swap` lines while two lane jobs hold and `exit=`
+on a lane job's release line; `job report` summarises the last N hours of it (read only).
+A job nested in a holder, with or without a token, is never held by its own holder's lane,
+reservation or memory: no other class's head freezes it, it skips its class's reservation and
+the fits-ahead scan, and it is judged without its ancestor holder's committed RAM.
+A GPU-lane or cpu2 job's command inherits HACF_HEAVY_WAIT_S=30, or the caller's lower value,
+so an older kit nested under it gives up instead of queueing behind its own parent.
 
 Measurement; only the two-lane rules above read it. It covers the job's process tree (its group
 and every descendant), so work moved to a new session (`setsid`) counts; a process that leaves the
@@ -193,6 +211,7 @@ import select
 import shutil
 import signal
 import stat
+import statistics
 import struct
 import subprocess
 import sys
@@ -201,7 +220,7 @@ import tempfile
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import NamedTuple
@@ -265,7 +284,7 @@ AT_REST = frozenset({"compiled", "audited", "superseded"})
 FRONTMATTER_RE = re.compile(r"^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?=\r?\n|$)")
 SESSION_RE = re.compile(r"[A-Za-z0-9._-]+@[A-Za-z0-9._-]+")
 STATE_SCHEMA_RE = re.compile(r"hacf\.host/v([0-9]+)")
-HACF_HOST_VERSION = "0.6.12"  # the release bumps it with HACF_VERSION; guards the installed copy
+HACF_HOST_VERSION = "0.6.13"  # the release bumps it with HACF_VERSION; guards the installed copy
 TICK_INTERVAL_S = 120  # the timer's period
 TIMEOUT_PARK_S = 300  # TimeoutStartSec's share for a park: its snapshot and `rig down` (P75 a)
 TIMEOUT_MARGIN_S = 60
@@ -301,14 +320,19 @@ DEV_COPY_VAR = "HACF_DEV_COPY"  # "1": a development copy, which never opens the
 LIVE_DIRS = ((".local", "state", "hacf"), (".config", "hacf"), (".local", "share", "hacf"))
 DEFAULT_MIN_MB = 6144
 DEFAULT_WAIT_S = 3600
-GPU_CHILD_WAIT_S = 30  # the most a GPU-lane job's child inherits (R284)
+# the most a GPU-lane or cpu2 job's child inherits (R284, R362 d): an older kit's child cannot
+# validate a token against a lane record it does not read
+GPU_CHILD_WAIT_S = 30
 DEFAULT_POLL_S = 10.0
 DEFAULT_SHARED_WORKERS = 4
 KILL_GRACE_S = 10.0
 REPORT_EVERY_S = 60.0
 PS_TIMEOUT_S = 30.0
 GPU_SAMPLE_GAP_S = 1.0  # between the two utilisation readings of a busy-looking GPU
-RECORD_PROTO = 2  # a record without it (and without `pgid`) is an older kit's holder
+# A record without `proto` (and without `pgid`) is a v1 holder's. A lane lease writes 3, which
+# tells it from a kit that cannot see cpu2; a one-lane lease writes 2, as before.
+RECORD_PROTO = 3
+ONE_LANE_PROTO = 2
 PEAK_SAMPLE_S = 1.0  # a job's tree is sampled at most this often
 SWAP_WINDOW_S = 60  # the shared swap-in sample is rewritten once it is this old
 SWAP_PAGE_KB = 4  # one pswpin page
@@ -318,7 +342,10 @@ PEAKS_KEPT = 50  # entries of heavy-job.peaks.json; the oldest are dropped
 PEAKS_SHOWN = 5  # entries `job status` shows
 # A busy-GPU reason that came from a measurement (which a holder's own use explains), not a failure.
 GPU_MEASURED_RE = re.compile(r"gpu busy: (utilisation |\d+ MB free )")
-LANES = ("cpu", "gpu")  # with `heavy_lanes: 2`: a --gpu job's lane is gpu, else cpu
+# Lanes have a lock and a record each; classes have an order, a reservation and a freeze. With
+# `heavy_lanes: 2` a --gpu job is of class gpu, else cpu; the cpu class has lanes cpu and cpu2.
+LANES = ("cpu", "cpu2", "gpu")
+LANE_CLASSES = ("cpu", "gpu")
 FIT_POLLS = 2  # the fitting polls an unfit head needs before it is reserved again
 UNFIT_FYI_MIN = 30  # minutes unfit before the rig gets its one FYI row
 INTERPRETER_RE = re.compile(r"(python[0-9.]*|bash|sh|dash|zsh)\Z")
@@ -355,6 +382,7 @@ DEFAULT_CONFIG: dict = {
     "gpu_min_free_mb": 2048,
     "paused_files": [],
     "heavy_lanes": 1,  # 1: one heavy job; 2: one CPU job and one --gpu job (R274)
+    "cpu_lanes": 1,  # 2, read only with heavy_lanes 2: a second CPU lane
     "concurrent_headroom_mb": 2048,
     "undeclared_ram_mb": 6144,
     "swapin_max_kbps": None,  # no default: absent means no swap limit
@@ -849,6 +877,8 @@ def check_config(data: Mapping) -> tuple[dict, list[str]]:
             checked = check.patterns(value)
         elif key == "gpu_busy_util_pct":
             checked = check.ranged(key, value, 1, 100)
+        elif key == "cpu_lanes":
+            checked = check.ranged(key, value, 1, 2)
         elif key == "heavy_lanes":
             checked = check.ranged(key, value, 1, 2)
         elif key in ("gpu_min_free_mb", "concurrent_headroom_mb", "undeclared_ram_mb"):
@@ -2379,12 +2409,10 @@ def pid_alive(pid: object) -> bool:
 
 
 def _holder_problems(rig_name: str) -> list[str]:
-    """Each holder record (the legacy one and the GPU lane's) that is the rig's or unjudgeable."""
+    """Each lane's holder record that is the rig's or unjudgeable."""
     lock = heavy_lock_path()
     return [
-        problem
-        for lane in (None, "gpu")
-        for problem in _record_problems(rig_name, record_path(lock, lane))
+        problem for lane in LANES for problem in _record_problems(rig_name, record_path(lock, lane))
     ]
 
 
@@ -3743,15 +3771,17 @@ def workers_hint(lines: list[str] | None = None) -> int | None:
 
 
 def record_path(lock: Path, lane: str | None = None) -> Path:
-    """A holder record beside the lock: `heavy-job.gpu.json` for the GPU lane, else the legacy one.
+    """A holder record beside the lock: `heavy-job.<lane>.json` for cpu2 and gpu, else the legacy.
 
     The CPU lane and a one-lane holder write `heavy-job.json`, which older kits read.
     """
-    return lock.parent / "heavy-job.gpu.json" if lane == "gpu" else lock.with_suffix(".json")
+    # By name: the cpu lane's record is the legacy one.
+    own = lane in ("cpu2", "gpu")
+    return lock.parent / f"heavy-job.{lane}.json" if own else lock.with_suffix(".json")
 
 
 def lane_lock_path(lock: Path, lane: str) -> Path:
-    """`heavy-job.cpu.lock` or `heavy-job.gpu.lock`, in the legacy lock's directory."""
+    """`heavy-job.<lane>.lock`, in the legacy lock's directory."""
     return lock.parent / f"heavy-job.{lane}.lock"
 
 
@@ -3794,9 +3824,12 @@ def _comm(pid: int) -> str:
 def _log(lease: Lease, event: str, seconds: float) -> None:
     """Append one line: UTC time, event, pid, job, seconds waited (or held), rig and needs.
 
-    A second lane's acquire line ends with `concurrent=<other ticket> need=<n> available=<a>`,
-    where `need` is this job's RAM plus the other job's unused RAM. A release line ends with
-    `peak_mb=` when the job's tree was sampled, then `over-budget` when it passed its declaration.
+    A second lane's acquire line ends with `concurrent=<t1>[,<t2>] need=<n> available=<a>`,
+    the other holders' tickets in lane order, where `need` is this job's RAM plus the other
+    jobs' unused RAM. A lane's acquire line then
+    has `kit=<version>`. A release line ends with
+    `peak_mb=` when the job's tree was sampled, then `over-budget` when it passed its declaration,
+    then, for a lane's lease, `exit=<code>`.
     A lease's note follows: where a remote job runs, on both lines; why a job fell back to this
     host, on its acquire line.
     """
@@ -3808,12 +3841,16 @@ def _log(lease: Lease, event: str, seconds: float) -> None:
     if event == "acquire" and lease.rig is None:  # who started a job no rig is named for
         line += f" rigless_parent={_comm(os.getppid())}"
     if event == "acquire" and lease.concurrent is not None:
-        other, needed, available = lease.concurrent
-        line += f" concurrent={other} need={needed} available={available}"
+        others, needed, available = lease.concurrent
+        line += f" concurrent={','.join(others)} need={needed} available={available}"
+    if event == "acquire" and lease.lane is not None:
+        line += f" kit={HACF_HOST_VERSION}"
     if event == "release" and lease.peak_mb is not None:
         line += f" peak_mb={lease.peak_mb}"
         if _over_budget(lease.ram_mb, lease.peak_mb):
             line += " over-budget"
+    if event == "release" and lease.lane is not None and lease.exit_code is not None:
+        line += f" exit={lease.exit_code}"
     if lease.note and (event == "acquire" or lease.remote):
         line += f" {lease.note}"
     line += "\n"
@@ -3828,7 +3865,7 @@ def _log(lease: Lease, event: str, seconds: float) -> None:
 def token_valid(env: Mapping[str, str] | None = None) -> bool:
     """Whether `env` (default os.environ) holds a valid re-entrancy token for the current lock.
 
-    Valid: HACF_HEAVY_LOCK_HELD equals the token of either lane's record, that record's pid is
+    Valid: HACF_HEAVY_LOCK_HELD equals the token of a lane's record, that record's pid is
     alive, and that pid is this process or an ancestor (or equals HACF_HEAVY_LOCK_HOLDER_PID when
     that is set).
     """
@@ -3837,7 +3874,7 @@ def token_valid(env: Mapping[str, str] | None = None) -> bool:
     if not token:
         return False
     lock = heavy_lock_path()
-    for lane in (None, "gpu"):
+    for lane in LANES:
         record = read_record(lock, lane)
         if record and secrets.compare_digest(str(record.get("token", "")), token):
             break
@@ -3855,9 +3892,9 @@ def token_valid(env: Mapping[str, str] | None = None) -> bool:
 def holder_line(lock: Path, lane: str | None = None) -> str:
     """Who holds the lock, for the wait message; a dead holder is reported stale, never named.
 
-    With no `lane`, the legacy record, else the GPU lane's: its holder holds the legacy lock too.
+    With no `lane`, the legacy record, else another lane's: its holder holds the legacy lock too.
     """
-    names = (lane,) if lane else (None, "gpu")
+    names = (lane,) if lane else LANES
     records = [r for r in (read_record(lock, name) for name in names) if r]
     record = next((r for r in records if pid_alive(r.get("pid"))), records[0] if records else None)
     if record is None:
@@ -4134,8 +4171,10 @@ def _swap_blocked(lock: Path, config: Mapping) -> str | None:
     )
 
 
-def _sample_swap(lock: Path, limit: int | None) -> None:
+def _sample_swap(lock: Path, limit: int | None) -> dict | None:
     """Rewrite the shared swap sample when it is SWAP_WINDOW_S old, with the guard's state.
+
+    Returns the sample when a new window was written, else None.
 
     `kbps` is the rate since the sample it replaces, over `window_s` seconds (longer than the
     window when nothing polled meanwhile); null without an earlier reading to compare with.
@@ -4150,10 +4189,10 @@ def _sample_swap(lock: Path, limit: int | None) -> None:
         judged = {**kept, **_guard_state(last, limit, False)}
         if judged != last:
             _write_atomic(path, json.dumps(judged) + "\n")
-        return
+        return None
     current = _pswpin()
     if current is None:
-        return
+        return None
     rate = window = None
     if known and now > at and current >= pages:
         window = round(now - at, 1)
@@ -4162,6 +4201,7 @@ def _sample_swap(lock: Path, limit: int | None) -> None:
     judged = {**sample, **{key: last[key] for key in SWAP_KEYS if key in last}}
     sample.update(_guard_state(judged, limit, True))
     _write_atomic(path, json.dumps(sample) + "\n")
+    return sample
 
 
 def _measure(lock: Path, config: Mapping) -> None:
@@ -4233,7 +4273,8 @@ class Ticket(NamedTuple):
     ram_mb: int
     gpu: bool
     enqueued: datetime
-    blocked: str | None  # why its owner says it cannot be admitted: "ram", "gpu", "drain"
+    # why its owner says it cannot be admitted: "ram", "gpu", "drain", "kit" or "swap"
+    blocked: str | None
     fit_polls: int | None = None  # fitting polls since it was last unfit; None: never unfit
     lane: str | None = None  # "cpu" or "gpu"; None: a v1 client's ticket, in both lane orders
 
@@ -4269,7 +4310,7 @@ def _ticket(name: str, data: Mapping) -> Ticket | None:
     return Ticket(
         name, data["job"], owner, data["pid"], data["tier"], needs["ram_mb"], needs["gpu"],
         enqueued, kind if isinstance(kind, str) else None, polls if _is_count(polls) else None,
-        lane if lane in LANES else None,
+        lane if lane in LANE_CLASSES else None,
     )  # fmt: skip
 
 
@@ -4302,15 +4343,26 @@ def live_tickets(root: Path, prune: bool = True) -> list[Ticket]:
 
 
 def _holding(lock: Path) -> dict | None:
-    """The record of a live holder, else None."""
-    record = read_record(lock)
-    return record if record and pid_alive(record.get("pid")) else None
+    """The record of a live holder (the legacy one first), else None."""
+    return next(iter(_holders(lock)), None)
 
 
 def _holders(lock: Path) -> list[dict]:
-    """The records of the live holders: the legacy (or CPU lane's) one and the GPU lane's."""
-    records = (read_record(lock, lane) for lane in (None, "gpu"))
+    """The records of the live holders in lane order; the first lane's is the legacy record."""
+    records = (read_record(lock, lane) for lane in LANES)
     return [r for r in records if r and pid_alive(r.get("pid"))]
+
+
+def _live_record(lock: Path, lane: str) -> dict | None:
+    """The lane's record when its process is alive, else None."""
+    record = read_record(lock, lane)
+    return record if record and pid_alive(record.get("pid")) else None
+
+
+def _ticket_name(record: Mapping | None) -> str:
+    """The holder's ticket as one word, "-" when there is none."""
+    ticket = (record or {}).get("ticket")
+    return _one_line(ticket) if isinstance(ticket, str) and ticket else "-"
 
 
 def waiting_tickets(root: Path, lock: Path, prune: bool = True) -> list[Ticket]:
@@ -4320,11 +4372,9 @@ def waiting_tickets(root: Path, lock: Path, prune: bool = True) -> list[Ticket]:
 
 
 def _ticket_pids(root: Path, lock: Path, prune: bool = False) -> set[int]:
-    """Every live ticket's owner (waiting or holding) and the live holder record's pid."""
+    """Every live ticket's owner (waiting or holding) and each live holder record's pid."""
     pids = {ticket.pid for ticket in live_tickets(root, prune)}
-    record = _holding(lock)
-    if record is not None:
-        pids.add(record["pid"])
+    pids.update(record["pid"] for record in _holders(lock))
     return pids
 
 
@@ -4669,6 +4719,20 @@ def _below(ticket: Ticket, holders: frozenset[int]) -> bool:
     return bool(holders) and not holders.isdisjoint(_ancestors(ticket.pid)[1:])
 
 
+def _ancestor_holder(subject: object, records: Iterable[Mapping | None]) -> Mapping | None:
+    """The live holder record whose process `subject` (a ticket or a waiter) descends from.
+
+    A waiter is this process. A job nested in a holder's command never waits for, nor is held by,
+    the holder it runs under (V30).
+    """
+    pid = getattr(subject, "pid", None)
+    above = set(_ancestors(pid if isinstance(pid, int) else os.getpid())[1:])
+    for record in records:
+        if record is not None and record.get("pid") in above and pid_alive(record["pid"]):
+            return record
+    return None
+
+
 def _reservation(
     order: Sequence[Ticket], config: Mapping, host: _HostFit, holders: frozenset[int]
 ) -> Ticket | None:
@@ -4696,7 +4760,7 @@ def _frozen_by(
     as the head of both orders (P180): a v1 client keeps one order, so while an older ticket is
     ahead of it in the other lane it waits for that one, and holding that one would deadlock both.
     """
-    heads = [_reservation(_lane_order(order, lane), config, host, holders) for lane in LANES]
+    heads = [_reservation(_lane_order(order, c), config, host, holders) for c in LANE_CLASSES]
     for head in heads:
         if head is None or head.name == mine:
             continue
@@ -4719,6 +4783,9 @@ def _behind(
 ) -> Ticket | None:
     """The ticket `mine` must wait for, or None when it may take the lock (R194, P48, R271).
 
+    A ticket below a live lane holder waits for none: its own lane's lock and the memory rules
+    decide it (V30).
+
     The head may. The reservation goes to the first ticket that is not unfit (nor recovering from
     it), once it has waited reserve_after_minutes; an unfit one keeps its place and reserves
     nothing. Before that, another may only while nothing ahead of it fits. In a drain, the tickets
@@ -4733,6 +4800,9 @@ def _behind(
     holders: frozenset[int] = frozenset()
     if lane is not None:
         holders = frozenset(r["pid"] for r in _holders(host.lock))
+        own = next((t for t in order if t.name == mine), None)
+        if own is not None and _below(own, holders):
+            return None  # V30: below a live holder, it is held by locks and memory alone (R362)
         frozen = _frozen_by(mine, order, config, host, holders)
         if frozen is not None:
             return frozen
@@ -4776,28 +4846,371 @@ def _committed_mb(record: Mapping | None, config: Mapping) -> int:
     return max(0, effective - (_group_rss_mb(record["pgid"]) or 0))
 
 
-def _other_lane(lock: Path, lane: str, config: Mapping) -> tuple[str, int] | None:
-    """The other lane's holder as (its ticket, its committed MB), or None when that lane is free.
+def _cpu_lanes(config: Mapping) -> int:
+    """The CPU lanes in effect: 2 only with `heavy_lanes: 2` and `cpu_lanes: 2`.
 
-    Busy is what the lane lock says, not what the record's pid says (R278). The probe is shared:
-    two admitters probing at once never make a free lane look busy to each other, which would
-    swap the lone rule for the headroom rule.
+    Only taking cpu2 asks; every read covers all the lanes.
     """
-    other = "cpu" if lane == "gpu" else "gpu"
-    free = _try_lock(lane_lock_path(lock, other), fcntl.LOCK_SH)
+    return 2 if config["heavy_lanes"] == 2 and config["cpu_lanes"] == 2 else 1
+
+
+def _busy(path: Path) -> bool:
+    """Whether a lane lock is held.
+
+    The probe is shared: two admitters probing at once never make a free lane look busy to each
+    other, which would swap the lone rule for the headroom rule.
+    """
+    free = _try_lock(path, fcntl.LOCK_SH)
     if free is not None:
         os.close(free)
+    return free is None
+
+
+def _busy_lanes(lock: Path, lane: str) -> list[tuple[str, dict | None]]:
+    """Every other held lane as (name, record).
+
+    Busy is what the lane lock says, not what the record's pid says (R278).
+    """
+    return [
+        (other, read_record(lock, other))
+        for other in LANES
+        if other != lane and (_lane_busy if other == "cpu2" else _busy)(lane_lock_path(lock, other))
+    ]
+
+
+def _co_holders(
+    lock: Path, lane: str, config: Mapping, waiter: object = None
+) -> list[tuple[str, int]]:
+    """Every other holder as (its ticket, its committed MB); [] when the other lanes are free.
+
+    A `waiter` nested in a holder does not count that holder (V30): its tree is already in
+    MemAvailable and its committed RAM is the child's own budget.
+    """
+    busy = _busy_lanes(lock, lane)
+    parent = None if waiter is None else _ancestor_holder(waiter, [r for _, r in busy])
+    return [
+        (_ticket_name(record), _committed_mb(record, config))
+        for _, record in busy
+        if parent is None or record is not parent
+    ]
+
+
+OVER_BUDGET_DAYS = 7  # a rig with an over-budget release this recent runs alone (R364)
+LOG_EVENT_KEYS = re.compile(r"(\w+)=(\S+)")
+
+
+class _LogRead(NamedTuple):
+    """The whole lines of heavy-job.log's last FALLBACK_LOG_TAIL bytes."""
+
+    events: list  # (time, event, fields, the line) of each line with a time and an event
+    readable: bool  # False: the log exists and could not be read
+    partial_from: datetime | None  # when the read began inside a longer log, else None
+    partial: bool  # the log is longer than the read
+
+
+def _read_log(lock: Path) -> _LogRead:
+    """The log's last FALLBACK_LOG_TAIL bytes as whole lines; a missing log is empty.
+
+    A torn first line (a read that began inside one) and a torn last line (no newline yet) are
+    dropped.
+    """
+    try:
+        with open(log_path(lock), "rb") as log:
+            size = log.seek(0, os.SEEK_END)
+            log.seek(max(0, size - FALLBACK_LOG_TAIL))
+            raw = log.read()
+    except FileNotFoundError:
+        return _LogRead([], True, None, False)
+    except OSError:
+        return _LogRead([], False, None, False)
+    partial = size > FALLBACK_LOG_TAIL
+    lines = raw.decode("utf-8", errors="replace").split("\n")
+    lines.pop()  # after the last newline: empty, or a line still being written
+    if partial and lines:
+        lines.pop(0)  # it began before the read
+    events = []
+    for line in lines:
+        words = line.split()
+        at = _parse_utc(words[0]) if len(words) >= 2 else None
+        if at is not None:
+            events.append((at, words[1], dict(LOG_EVENT_KEYS.findall(line)), line))
+    return _LogRead(events, True, events[0][0] if events else None, partial)
+
+
+def _budget_of(needs: object, config: Mapping) -> int:
+    """A release line's budget: its declared RAM, else the admitter's `undeclared_ram_mb`."""
+    declared = str(needs).split("/")[0]
+    ram = int(declared) if declared.isdigit() else 0
+    return ram if ram > 0 else config["undeclared_ram_mb"]
+
+
+def _overbudget_refusal(lock: Path, waiter: _Waiter, config: Mapping) -> str | None:
+    """Why this rig runs alone: an over-budget release of its in the last 7 days (R364)."""
+    now = utcnow()
+    since = now - timedelta(days=OVER_BUDGET_DAYS)
+    seen = _read_log(lock)
+    unknown = "over-budget history unknown"
+    if not seen.readable:
+        return unknown
+    if seen.partial and (seen.partial_from is None or seen.partial_from > since):
+        return unknown  # the read begins inside the window: older releases may be unread
+    rig = waiter.rig or "-"
+    found = None
+    for at, event, fields, _ in seen.events:
+        peak = fields.get("peak_mb", "")
+        if event != "release" or fields.get("rig") != rig or at < since or not peak.isdigit():
+            continue
+        budget = _budget_of(fields.get("needs"), config)
+        if int(peak) > budget:
+            found = (at, fields.get("job", "-"), int(peak), budget)
+    if found is None:
         return None
-    record = read_record(lock, other)
-    ticket = (record or {}).get("ticket")
-    name = _one_line(ticket) if isinstance(ticket, str) and ticket else "-"
-    return name, _committed_mb(record, config)
+    at, job, peak, budget = found
+    until = (at + timedelta(days=OVER_BUDGET_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (
+        f"rig {rig} ran {job} over budget ({peak} > {budget} MB) at "
+        f"{at.strftime('%Y-%m-%dT%H:%M:%SZ')}; it runs alone until {until}"
+    )
+
+
+def _peaked_holder(lock: Path, lane: str, config: Mapping, waiter: object = None) -> str | None:
+    """Why no lane opens beside a holder that peaked over its budget, or None (R360).
+
+    A holder's budget is its declared RAM, else the admitter's `undeclared_ram_mb`; its peak is the
+    record's `peak_mb`. Nothing is written to a record for this.
+    """
+    busy = _busy_lanes(lock, lane)
+    parent = None if waiter is None else _ancestor_holder(waiter, [r for _, r in busy])
+    for _, record in busy:
+        if record is None or record is parent or not pid_alive(record.get("pid")):
+            continue
+        peak = record.get("peak_mb")
+        needs = record.get("needs")
+        ram = needs.get("ram_mb") if isinstance(needs, dict) else None
+        budget = ram if _is_count(ram) and ram > 0 else config["undeclared_ram_mb"]
+        if _is_count(peak) and peak > budget:
+            return f"holder {_ticket_name(record)} peaked {peak} MB over its {budget} MB budget"
+    return None
+
+
+def _swap_unknown(lock: Path, config: Mapping) -> str | None:
+    """With the guard on, why a sample too old or without a rate cannot let a joiner in (R363)."""
+    if _swap_limit(config) is None:
+        return None
+    sample = _read_object(swap_path(lock))
+    rate, window = sample.get("kbps"), sample.get("window_s")
+    known = isinstance(rate, (int, float)) and isinstance(window, (int, float))
+    if known and window <= 2 * SWAP_WINDOW_S:
+        return None
+    return "swap rate unknown, retry"
+
+
+def _co_refusal(
+    lock: Path,
+    lane: str,
+    waiter: _Waiter,
+    available: int | None,
+    config: Mapping,
+    others: Sequence[tuple[str, int]],
+) -> dict | None:
+    """The `blocked` of a job joining `others` that the rules refuse, or None (R360-R364).
+
+    Only for a joiner: a lone job never comes here. Each rule judges the joiner against every
+    other holder.
+    """
+    committed = sum(mb for _, mb in others)
+    if short := _second_job_short(waiter.ram_mb, available, committed, config):
+        return {"kind": "ram", "reason": short}
+    needed = _needed_mb(waiter.ram_mb, config)
+    if available is not None and available - committed < needed:  # V64: the floor after the others
+        reason = f"MemAvailable {available} MB - committed {committed} MB < {needed} MB"
+        return {"kind": "ram", "reason": reason}
+    if peaked := _peaked_holder(lock, lane, config, waiter):
+        return {"kind": "ram", "reason": peaked}
+    if swapping := _swap_blocked(lock, config) or _swap_unknown(lock, config):
+        return {"kind": "swap", "reason": swapping}
+    if history := _overbudget_refusal(lock, waiter, config):
+        return {"kind": "ram", "reason": history}
+    return None
+
+
+def _log_tail(lock: Path) -> str | None:
+    """The last FALLBACK_LOG_TAIL bytes of heavy-job.log, or None when it cannot be read."""
+    try:
+        with open(log_path(lock), "rb") as log:
+            size = log.seek(0, os.SEEK_END)
+            log.seek(max(0, size - FALLBACK_LOG_TAIL))
+            return log.read().decode("utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def _last_acquire(lines: Sequence[str], pid: object) -> int | None:
+    """The index of the last acquire line of `pid`."""
+    wanted = ["acquire", f"pid={pid}"]
+    for index in range(len(lines) - 1, -1, -1):
+        if lines[index].split()[1:3] == wanted:
+            return index
+    return None
+
+
+def _kit(record: Mapping | None, tail: str | None) -> str:
+    """A holder's kit: "new", "older" or "unknown".
+
+    New needs both a protocol 3 record and `kit=` on its process's last acquire line, so a lost
+    or forged one errs to older. No value of `kit=` is compared.
+    """
+    if record is None or not pid_alive(record.get("pid")):
+        return "older"
+    proto = record.get("proto")
+    if not _is_count(proto) or proto < RECORD_PROTO:
+        return "older"
+    if tail is None:
+        return "unknown"
+    lines = tail.splitlines()
+    index = _last_acquire(lines, record["pid"])
+    if index is None:
+        return "unknown"
+    return "new" if any(word.startswith("kit=") for word in lines[index].split()[3:]) else "older"
+
+
+def _kit_refusal(lock: Path, lane: str) -> str | None:
+    """Why `lane` may not be taken beside the present holders' kits, or None.
+
+    cpu2 needs every other holder to be known-new; so does the third holder of any lane.
+    """
+    others = _busy_lanes(lock, lane)
+    if not others:
+        return None
+    # By name: only cpu2 is invisible to an older kit.
+    if lane != "cpu2" and len(others) < 2:
+        return None
+    tail = _log_tail(lock)
+    for _, record in others:
+        if _kit(record, tail) == "new":
+            continue
+        name = _ticket_name(record)
+        if lane == "cpu2":
+            return f"holder {name} runs an older kit: its RAM is unknown"
+        return f"holder {name} runs an older or unknown kit: no third job beside it"
+    return None
+
+
+def _mixed(lock: Path) -> list[tuple[dict, str, str, str]]:
+    """(record, lane, kit, the cpu2 ticket) of each holder not known-new beside a cpu2 holder.
+
+    An older admitter (v0.6.10-0.6.12) knows cpu and gpu only. With cpu free while cpu2 holds,
+    its CPU job joins by the lone rule, or by the headroom against the GPU holder alone; its GPU
+    job does the same with cpu in place of gpu. Neither counts cpu2's committed RAM, and this
+    kit cannot refuse them: it reports them. `_kit_refusal` bars the reverse order.
+    """
+    # By name: the alarm is about the lane an older kit cannot see.
+    second = _live_record(lock, "cpu2")
+    if second is None:
+        return []
+    tail = _log_tail(lock)
+    found = []
+    for lane in LANES:
+        record = None if lane == "cpu2" else _live_record(lock, lane)
+        if record is not None and (kit := _kit(record, tail)) != "new":
+            found.append((record, lane, kit, _ticket_name(second)))
+    return found
+
+
+def _mixed_kits(lock: Path) -> list[tuple[str, str, str, str]]:
+    """(ticket, lane, "older"|"unknown", the cpu2 ticket) of each mixed-kit holder."""
+    return [(_ticket_name(record), lane, kit, beside) for record, lane, kit, beside in _mixed(lock)]
+
+
+def _alarmed(tail: str, pid: object) -> bool:
+    """Whether the log already has an alarm for `pid` since its last acquire line."""
+    lines = tail.splitlines()
+    index = _last_acquire(lines, pid)
+    wanted = ["alarm", f"pid={pid}"]
+    return any(line.split()[1:3] == wanted for line in lines[0 if index is None else index :])
+
+
+def _raise_alarms(lock: Path) -> None:
+    """Log each mixed-kit holder once; a failure here never reaches the caller."""
+    with contextlib.suppress(OSError, ValueError, TypeError):
+        found = _mixed(lock)
+        if not found:
+            return
+        fd = os.open(log_path(lock), os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)  # between two reporters; the log's writers take none
+            for record, lane, _, beside in found:
+                tail = _log_tail(lock)
+                if tail is None or _alarmed(tail, record["pid"]):
+                    continue
+                job = _one_line(str(record.get("job")))
+                line = f"{_utc()} alarm pid={record['pid']} job={job} lane={lane} "
+                os.write(fd, f"{line}mixed-kit beside={beside}\n".encode())
+        finally:
+            os.close(fd)
+
+
+def _log_swap(lock: Path, sample: Mapping, holders: int) -> None:
+    """Append one `swap` line: what an operator needs to retune `undeclared_ram_mb` (R379)."""
+    rate, window = sample.get("kbps"), sample.get("window_s")
+    line = (
+        f"{_utc()} swap kbps={'-' if rate is None else rate} "
+        f"window_s={'-' if window is None else window} holders={holders}\n"
+    )
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC
+    fd = os.open(log_path(lock), flags, 0o600)
+    try:
+        os.write(fd, line.encode())
+    finally:
+        os.close(fd)
+
+
+def _swap_tick(lease: Lease, last: float, now: float) -> float:
+    """A lane holder keeps the swap sample current, once per SWAP_WINDOW_S; when it last did.
+
+    Beside another lane holder a new sample also leaves a `swap` line. A failure here never
+    reaches the job.
+    """
+    if lease.lane is None or now - last < SWAP_WINDOW_S:
+        return last
+    with contextlib.suppress(OSError, ValueError, TypeError, ArithmeticError):
+        config = load_config()[0]
+        if config["heavy_lanes"] == 2:
+            fresh = _sample_swap(lease.lock, _swap_limit(config))
+            holders = len(_holders(lease.lock)) if fresh is not None else 0
+            if holders >= 2:
+                _log_swap(lease.lock, fresh, holders)
+    return now
+
+
+def _alarm_tick(lease: Lease, last: float, now: float) -> float:
+    """A cpu2 holder's look for mixed kits, once per SWAP_WINDOW_S; when it last looked."""
+    # By name: only the cpu2 holder watches while it runs.
+    if lease.lane != "cpu2" or now - last < SWAP_WINDOW_S:
+        return last
+    _raise_alarms(lease.lock)
+    return now
+
+
+def _target_lane(lock: Path, kind: str, config: Mapping) -> str:
+    """The lane a job of class `kind` would take now.
+
+    A CPU job takes cpu2 only while cpu is held and cpu2 is free; else it is judged for, and waits
+    for, cpu.
+    """
+    # By name: only the cpu class has a second lane.
+    if kind != "cpu" or _cpu_lanes(config) != 2 or not _busy(lane_lock_path(lock, "cpu")):
+        return kind
+    return kind if _busy(lane_lock_path(lock, "cpu2")) else "cpu2"
 
 
 def _second_job_short(
     ram_mb: int, available: int | None, committed: int, config: Mapping
 ) -> str | None:
-    """Why a job may not join the other lane's holder, or None when the headroom is left (R276)."""
+    """Why a job may not join the other holders, or None when the headroom is left (R276).
+
+    `committed` is the sum of what every other holder may still take.
+    """
     headroom = config["concurrent_headroom_mb"]
     ram = ram_mb or config["undeclared_ram_mb"]
     if available is None:
@@ -4934,7 +5347,7 @@ def _watch_heads(mine: str, host: _HostFit, config: Mapping, drained: bool) -> s
         if not (drained and (t.blocked == "drain" or t.rig is None))
     ]
     two = config["heavy_lanes"] == 2
-    for front in [_lane_order(order, lane) for lane in LANES] if two else [order]:
+    for front in [_lane_order(order, c) for c in LANE_CLASSES] if two else [order]:
         for ticket in front:
             reason = host.unfit(ticket)
             if reason is None:
@@ -5031,9 +5444,11 @@ class Lease:
         self.ram_mb, self.gpu = 0, False
         self.ticket: _Waiter | None = None
         self.peak_mb: int | None = None  # of the command's group, when `run_job` sampled it
-        self.lane: str | None = None  # "cpu" or "gpu" with two lanes
+        self.lane: str | None = None  # one of LANES with two lanes
         self.lane_fd: int | None = None
-        self.concurrent: tuple[str, int, int] | None = None  # (other ticket, need, available)
+        # (the other tickets in lane order, need, available)
+        self.concurrent: tuple[Sequence[str], int, int] | None = None
+        self.exit_code: int | None = None  # what `run_job` returns, for a lane's release line
         self.note: str | None = None  # ends its log lines
         self.remote = False  # a runner slot: the note is on the release line too
 
@@ -5095,22 +5510,28 @@ def _take(
     drain = idle_point(root)
     available = mem()  # (b) memory first, without the lock
     needed = _needed_mb(waiter.ram_mb, config)
-    lane = None
+    kind = None
     if config["heavy_lanes"] == 2:
-        lane = "gpu" if waiter.gpu else "cpu"
+        kind = "gpu" if waiter.gpu else "cpu"
     # Read outside the mutex only to publish `blocked`: `_take_lane` judges again under it.
-    other = None if lane is None else _other_lane(lock, lane, config)
+    others: list[tuple[str, int]] = []
+    refusal = None  # of the holders' kits
+    if kind is not None:
+        target = _target_lane(lock, kind, config)
+        others = _co_holders(lock, target, config, waiter)
+        refusal = _kit_refusal(lock, target)
     _refuse_newer(root)  # nothing is written under a newer HACF's state
     _measure(lock, config)  # before the verdict: the swap guard reads this sample
+    _raise_alarms(lock)
     blocked = None
     busy: object = _UNREAD
     if drain is not None and not _in_flight(waiter.rig, config):
         blocked = {"kind": "drain", "reason": f"idle point: {_one_line(drain['purpose'])}"}
-    elif other and (short := _second_job_short(waiter.ram_mb, available, other[1], config)):
-        blocked = {"kind": "ram", "reason": short}
-    elif other and (swapping := _swap_blocked(lock, config)):  # a lone job is never held
-        blocked = {"kind": "swap", "reason": swapping}
-    elif not other and available is not None and available < needed:
+    elif refusal:  # not "ram" or "swap": a head that waits for a kit freezes nothing
+        blocked = {"kind": "kit", "reason": refusal}
+    elif others and (joined := _co_refusal(lock, target, waiter, available, config, others)):
+        blocked = joined  # a lone job is never held by these
+    elif not others and available is not None and available < needed:
         blocked = {"kind": "ram", "reason": f"MemAvailable {available} MB < {needed} MB"}
     elif waiter.gpu and (busy := _gpu_busy(config, root, lock)):
         blocked = {"kind": "gpu", "reason": busy}
@@ -5122,11 +5543,11 @@ def _take(
     if blocked is not None:
         return None, blocked["reason"]
     tickets = waiting_tickets(root, lock)
-    ahead = _behind(waiter.name, tickets, available, config, drain is not None, host, lane)
+    ahead = _behind(waiter.name, tickets, available, config, drain is not None, host, kind)
     if ahead is not None:
         return None, f"queued behind {ahead.label}"
-    if lane is not None:
-        return _take_lane(waiter, lock, lane, config, mem, waited, lock_word)
+    if kind is not None:
+        return _take_lane(waiter, lock, kind, config, mem, waited, lock_word)
     fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
     try:
         try:
@@ -5160,7 +5581,7 @@ def _hold(lease: Lease, waiter: _Waiter) -> Lease:
         "started_at": _utc(),
         "needs": {"ram_mb": waiter.ram_mb, "gpu": waiter.gpu},
         "ticket": waiter.name,
-        "proto": RECORD_PROTO,
+        "proto": ONE_LANE_PROTO if lease.lane is None else RECORD_PROTO,
     }
     if waiter.rig is not None:
         record["rig"] = waiter.rig
@@ -5168,8 +5589,10 @@ def _hold(lease: Lease, waiter: _Waiter) -> Lease:
         record["lane"] = lease.lane
     _LEASES.add(lease)
     try:
-        _write_record(lease.lock, record)
+        # The line first: a reader that sees the record finds the `kit=` line of its pid already,
+        # so it is never taken for an older kit in between (P279).
         _log(lease, "acquire", lease.waited)
+        _write_record(lease.lock, record)
     except BaseException:
         lease.release()
         raise
@@ -5179,15 +5602,15 @@ def _hold(lease: Lease, waiter: _Waiter) -> Lease:
 def _take_lane(
     waiter: _Waiter,
     lock: Path,
-    lane: str,
+    kind: str,
     config: Mapping,
     mem: Callable[[], int | None],
     waited: Callable[[], float],
     lock_word: str,
 ) -> tuple[Lease | None, str]:
-    """Take `lane` under the admission mutex, which is never waited for (R275, R276).
+    """Take a lane of class `kind` under the admission mutex, never waited for (R275, R276).
 
-    Under the mutex no other admitter can evaluate between reading the other lane and writing this
+    Under the mutex no other admitter can evaluate between reading the other lanes and writing this
     lane's record, so two jobs never both pass the lone rule.
     """
     admit = _try_lock(admit_lock_path(lock), fcntl.LOCK_EX)
@@ -5195,12 +5618,15 @@ def _take_lane(
         return None, "admitting, retry"
     held: list[int] = []
     try:
-        other = _other_lane(lock, lane, config)  # (1) the other lane's record and lock
+        lane = _target_lane(lock, kind, config)
+        others = _co_holders(lock, lane, config, waiter)  # (1) the other lanes' records and locks
         available = mem()  # (2) MemAvailable
-        short = None  # (3) the rule: R189 alone, the headroom beside another job
-        if other:
-            short = _second_job_short(waiter.ram_mb, available, other[1], config)
-            short = short or _swap_blocked(lock, config)
+        short = None  # (3) the rule: R189 alone, the headroom beside other jobs
+        if refusal := _kit_refusal(lock, lane):
+            short = refusal
+        elif others:
+            joined = _co_refusal(lock, lane, waiter, available, config, others)
+            short = joined["reason"] if joined else None
         elif available is not None and available < _needed_mb(waiter.ram_mb, config):
             short = f"MemAvailable {available} MB < {_needed_mb(waiter.ram_mb, config)} MB"
         if short:
@@ -5214,9 +5640,10 @@ def _take_lane(
             held.append(fd)
         lease = Lease(lock, held[1], waiter.token, waiter.job, waited())
         lease.lane, lease.lane_fd = lane, held[0]
-        if other:
+        if others:
             ram = waiter.ram_mb or config["undeclared_ram_mb"]
-            lease.concurrent = (other[0], ram + other[1], available)
+            tickets = [ticket for ticket, _ in others]
+            lease.concurrent = (tickets, ram + sum(mb for _, mb in others), available)
         held = []  # the lease owns them now
         return _hold(lease, waiter), ""  # (5) this lane's record
     finally:
@@ -5369,6 +5796,7 @@ def run_job(argv: list[str], take: Callable[[], Lease]) -> int:
             signal.signal(sig, signal.SIG_IGN)
 
     held = set(_LEASES)
+    lease: Lease | None = None
     try:
         for sig in STOP_SIGNALS:
             signal.signal(sig, on_signal)
@@ -5382,7 +5810,7 @@ def run_job(argv: list[str], take: Callable[[], Lease]) -> int:
         # An older kit nested under a GPU-lane job reads no token for it and would queue for an
         # hour behind its own parent: it inherits a short wait, unless the caller's is shorter.
         wait_s = _env_number("HACF_HEAVY_WAIT_S", DEFAULT_WAIT_S)
-        if lease.lane == "gpu" and not wait_s < GPU_CHILD_WAIT_S:
+        if lease.lane in ("gpu", "cpu2") and not wait_s < GPU_CHILD_WAIT_S:
             env["HACF_HEAVY_WAIT_S"] = str(GPU_CHILD_WAIT_S)
         deferred = True  # a signal during Popen must not lose the child it is starting
         if received:
@@ -5401,7 +5829,7 @@ def run_job(argv: list[str], take: Callable[[], Lease]) -> int:
         # The child leads its own session and group (start_new_session), so its pid is the pgid.
         with contextlib.suppress(OSError):
             _update_record(lease, pgid=child.pid)
-        sampled = -math.inf
+        sampled = looked = swapped = -math.inf
         deadline: float | None = None
         while True:
             try:
@@ -5411,6 +5839,8 @@ def run_job(argv: list[str], take: Callable[[], Lease]) -> int:
                 if time.monotonic() - sampled >= PEAK_SAMPLE_S:
                     sampled = time.monotonic()
                     _sample_peak(lease, child.pid)
+                looked = _alarm_tick(lease, looked, time.monotonic())
+                swapped = _swap_tick(lease, swapped, time.monotonic())
                 if received:
                     deadline = deadline or time.monotonic() + KILL_GRACE_S
                     if time.monotonic() >= deadline:
@@ -5425,8 +5855,11 @@ def run_job(argv: list[str], take: Callable[[], Lease]) -> int:
                 alive = {group for group in alive if _group_alive(group)}
             for group in alive:
                 _killpg(group, signal.SIGKILL)
-        return 128 - code if code < 0 else code
+        lease.exit_code = 128 - code if code < 0 else code
+        return lease.exit_code
     except _Stopped:
+        if lease is not None:
+            lease.exit_code = 128 + received[0]
         return 128 + received[0]
     finally:
         deferred = True  # nothing may interrupt the release
@@ -6027,12 +6460,13 @@ def _heavy_view(config: Mapping, prune: bool) -> _Heavy:
     host = _HostFit(config, available, root, lock, prune)
     two = config["heavy_lanes"] == 2
     below = frozenset(r["pid"] for r in holders) if two else frozenset()
-    orders = [_lane_order(order, lane) for lane in LANES] if two else [order]
+    orders = [_lane_order(order, c) for c in LANE_CLASSES] if two else [order]
     heads = [_head_view(queue, config, host, below) for queue in orders]
     lines = list(dict.fromkeys(line for line, _ in heads if line))  # a v1 head is in both
     found = [head for _, head in heads if head]
     reserved = min(found, key=lambda head: head[0].order) if found else None
-    reservations = dict(zip(LANES, (head for _, head in heads), strict=True)) if two else None
+    found_heads = (head for _, head in heads)
+    reservations = dict(zip(LANE_CLASSES, found_heads, strict=True)) if two else None
     frozen = _frozen_by("", order, config, host, below) if two else None
     foreign = foreign_heavy(config["foreign_heavy_patterns"], root, lock, prune)
     foreign = ["unknown: ps failed"] if foreign is None else foreign
@@ -6078,7 +6512,7 @@ def _lanes_source() -> str:
 
 
 def _lane_busy(path: Path) -> bool:
-    """Whether a lane lock is held, probed shared (as `_other_lane` does); no file is made."""
+    """Whether a lane lock is held, probed shared (as `_busy` does); no file is made."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
     except OSError:
@@ -6124,8 +6558,9 @@ def _lane_slot(lock: Path, lane: str, table: Mapping, peaks: Sequence[Mapping]) 
 def lane_view(config: Mapping, lock: Path, mem_mb: int | None) -> dict:
     """The lanes, the concurrent budget and the swap guard, as every status shows them.
 
-    It writes nothing. `lanes` is there with two lanes, and while a GPU lane holder outlives a
-    switch back to one (R275); the budget only with two.
+    It writes nothing. `lanes` is there with two lanes, and while a cpu2 or GPU lane holder
+    outlives a switch back to one (R275); the budget only with two. cpu2 is listed while it is
+    switched on or held.
     """
     two = config["heavy_lanes"] == 2
     sample = _read_object(swap_path(lock))
@@ -6141,16 +6576,19 @@ def lane_view(config: Mapping, lock: Path, mem_mb: int | None) -> dict:
         found["swapin_kbps"] = sample["kbps"]
         if isinstance(sample.get("window_s"), (int, float)):
             found["swapin_window_s"] = sample["window_s"]
-    gpu = read_record(lock, "gpu")
-    if two or (gpu and pid_alive(gpu.get("pid"))):
+    # By name: the cpu lane alone is a one-lane holder, which `holder` already names.
+    extra = {lane for lane in ("cpu2", "gpu") if _live_record(lock, lane) is not None}
+    if two or extra:
         table, peaks = _proc_table(), read_peaks(lock)
-        found["lanes"] = {lane: _lane_slot(lock, lane, table, peaks) for lane in LANES}
+        # By name: cpu2 is the one lane a switch hides.
+        listed = [n for n in LANES if n != "cpu2" or _cpu_lanes(config) == 2 or n in extra]
+        found["lanes"] = {lane: _lane_slot(lock, lane, table, peaks) for lane in listed}
     if two:
         headroom = config["concurrent_headroom_mb"]
         committed = sum(
             _committed_mb(read_record(lock, lane), config)
-            for lane in LANES
-            if found["lanes"][lane] is not None
+            for lane, slot in found["lanes"].items()
+            if slot is not None
         )
         found["concurrent_headroom_mb"] = headroom
         found["concurrent_budget_mb"] = None if mem_mb is None else mem_mb - committed - headroom
@@ -6326,12 +6764,8 @@ def _remote_queue_view(root: Path) -> list[dict]:
 def _fallback_counts(lock: Path) -> dict[str, int]:
     """Local fallbacks of the last 24 h by reason, from the acquire lines of heavy-job.log (M6)."""
     counts = dict.fromkeys(FALLBACK_REASONS, 0)
-    try:
-        with open(log_path(lock), "rb") as log:
-            size = log.seek(0, os.SEEK_END)
-            log.seek(max(0, size - FALLBACK_LOG_TAIL))
-            text = log.read().decode("utf-8", errors="replace")
-    except OSError:
+    text = _log_tail(lock)
+    if text is None:
         return counts
     since = utcnow() - timedelta(seconds=FALLBACK_WINDOW_S)
     for line in text.splitlines():
@@ -6404,6 +6838,125 @@ def _runner_lines(data: Mapping) -> list[str]:
     return lines
 
 
+def _percentile(values: Sequence[float], share: float) -> float | None:
+    """The nearest-rank percentile of `values`, None when there are none."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    return ordered[max(0, math.ceil(share * len(ordered)) - 1)]
+
+
+def _spread(values: Sequence[float]) -> dict:
+    """count, median, p95 and max of `values` (None where there are none)."""
+    return {
+        "count": len(values),
+        "median": statistics.median(values) if values else None,
+        "p95": _percentile(values, 0.95),
+        "max": max(values) if values else None,
+    }
+
+
+def job_report(hours: int, config: Mapping) -> dict:
+    """What the last `hours` hours of heavy-job.log show, for retuning `undeclared_ram_mb` (R379).
+
+    Reads the config and the log's tail only: no lock, no write.
+    """
+    seen = _read_log(heavy_lock_path())
+    since = utcnow() - timedelta(hours=hours)
+    undeclared_mb = config["undeclared_ram_mb"]
+    acquires = pairs = trios = long_waits = killed = alarms = 0
+    undeclared: list[int] = []
+    over_rigs: dict[str, int] = {}
+    swaps: list[float] = []
+    for at, event, fields, line in seen.events:
+        if at < since:
+            continue
+        if event == "acquire":
+            acquires += 1
+            together = fields.get("concurrent")
+            pairs += bool(together) and "," not in together
+            trios += bool(together) and "," in together
+            waited = fields.get("waited", "").removesuffix("s")
+            with contextlib.suppress(ValueError):
+                long_waits += float(waited) > 1800
+        elif event == "release":
+            peak = fields.get("peak_mb", "")
+            if peak.isdigit():
+                if fields.get("needs", "").split("/")[0] in ("0", ""):
+                    undeclared.append(int(peak))
+                if int(peak) > _budget_of(fields.get("needs"), config):
+                    rig = fields.get("rig", "-")
+                    over_rigs[rig] = over_rigs.get(rig, 0) + 1
+            killed += fields.get("exit") == "137"
+        elif event == "swap":
+            with contextlib.suppress(ValueError):
+                swaps.append(float(fields.get("kbps", "")))
+        elif event == "alarm" and " mixed-kit " in line:
+            alarms += 1
+    limit = config["swapin_max_kbps"]
+    return {
+        "hours": hours,
+        "partial": (
+            seen.partial_from.strftime("%Y-%m-%dT%H:%M:%SZ")
+            if seen.partial and seen.partial_from is not None and seen.partial_from > since
+            else None
+        ),
+        "acquires": acquires,
+        "co_holder_acquires": {"one_other": pairs, "two_others": trios},
+        "waited_over_30_minutes": long_waits,
+        "undeclared_ram_mb": undeclared_mb,
+        "undeclared_peaks_mb": {
+            **_spread(undeclared),
+            "over": {
+                f"{factor}x": sum(peak > factor * undeclared_mb for peak in undeclared)
+                for factor in (0.5, 1, 1.5, 2)
+            },
+        },
+        "over_budget_rigs": dict(sorted(over_rigs.items())),
+        "swap_kbps": {
+            **_spread(swaps),
+            "limit": limit,
+            "over_limit": None if limit is None else sum(rate > limit for rate in swaps),
+        },
+        "exit_137": killed,
+        "mixed_kit_alarms": alarms,
+    }
+
+
+def _figure(value: float | None) -> str:
+    """A figure for the report, `-` when there is none."""
+    return "-" if value is None else f"{value:g}"
+
+
+def _job_report_lines(data: Mapping) -> list[str]:
+    """`job report` as markdown."""
+    peaks, swap = data["undeclared_peaks_mb"], data["swap_kbps"]
+    lines = [f"# job report, last {data['hours']} h"]
+    if data["partial"]:
+        lines.append(f"partial: the log read starts at {data['partial']}")
+    together = data["co_holder_acquires"]
+    lines += [
+        f"acquires: {data['acquires']}",
+        f"co-holder acquires: {together['one_other']} beside one other, "
+        f"{together['two_others']} beside two",
+        f"acquires that waited over 30 min: {data['waited_over_30_minutes']}",
+        f"undeclared releases with a peak (undeclared_ram_mb {data['undeclared_ram_mb']}): "
+        f"{peaks['count']}, median {_figure(peaks['median'])}, p95 {_figure(peaks['p95'])}, "
+        f"max {_figure(peaks['max'])} MB",
+        "  over 0.5x / 1x / 1.5x / 2x: "
+        + " / ".join(str(peaks["over"][key]) for key in ("0.5x", "1x", "1.5x", "2x")),
+        "rigs with an over-budget release: "
+        + (", ".join(f"{rig} {n}" for rig, n in data["over_budget_rigs"].items()) or "none"),
+        f"swap-in samples: {swap['count']}, median {_figure(swap['median'])}, "
+        f"p95 {_figure(swap['p95'])}, max {_figure(swap['max'])} kB/s"
+        + ("" if swap["over_limit"] is None else f", {swap['over_limit']} over {swap['limit']}"),
+        f"releases with exit=137: {data['exit_137']}",
+        "  SIGKILL is what the OOM killer sends; the kernel log says which were OOM kills",
+        f"mixed-kit alarms: {data['mixed_kit_alarms']}",
+    ]
+    return lines
+
+
 def job_status() -> dict:
     """The holder, the queue, the head's block or reservation, heavy processes and memory."""
     config, _ = load_config()
@@ -6433,6 +6986,10 @@ def job_status() -> dict:
     if apps is not None:
         data["gpu_apps"] = apps
     data.update(remote_status(config, lock, root))
+    _raise_alarms(lock)
+    if mixed := _mixed_kits(lock):
+        keys = ("ticket", "lane", "kit", "beside")
+        data["alarms"] = [dict(zip(keys, entry, strict=True)) for entry in mixed]
     return data
 
 
@@ -6444,12 +7001,14 @@ def _needs_text(needs: object) -> str:
 
 
 def _one_lane_holders(data: Mapping) -> list[dict]:
-    """The holders a one-lane view names: two only just after a switch back from two lanes."""
+    """The holders a one-lane view names: more only just after a switch back from two lanes."""
     first = data["holder"]
     if not first:
         return []
-    gpu = (data.get("lanes") or {}).get("gpu") or {}
-    return [first] + ([gpu] if gpu.get("pid") not in (None, first["pid"]) else [])
+    lanes = data.get("lanes") or {}
+    # By name: `first` is the cpu lane's holder when that lane has one.
+    others = (lanes.get(lane) or {} for lane in ("cpu2", "gpu"))
+    return [first] + [slot for slot in others if slot.get("pid") not in (None, first["pid"])]
 
 
 def _holder_text(holder: Mapping) -> str:
@@ -6511,6 +7070,11 @@ def _job_status_lines(data: Mapping) -> list[str]:
         lines.append(f"swap-in: {data['swapin_kbps']} kB/s (60 s)")
     point = data["idle_point"]
     lines.append(f"idle point: {point['purpose'] if point else 'none'}")
+    lines += [
+        f"alarm: holder {a['ticket']} in {a['lane']} runs an older kit; it was admitted without "
+        f"seeing cpu2 holder {a['beside']}"
+        for a in data.get("alarms", ())
+    ]
     lines += _runner_lines(data)
     return [_one_line(line) for line in lines]
 
@@ -8054,6 +8618,14 @@ def _hours(text: str) -> float:
     return value
 
 
+def _report_hours(text: str) -> int:
+    """An integer number of hours, 1 to 168."""
+    value = int(text)
+    if not 1 <= value <= 168:
+        raise argparse.ArgumentTypeError("must be 1 to 168")
+    return value
+
+
 def _count(text: str) -> int:
     """A non-negative integer argument."""
     value = int(text)
@@ -8067,6 +8639,10 @@ def cmd_job(args: argparse.Namespace) -> int:
     if args.action == "status":
         data = job_status()
         print(json.dumps(data, indent=2) if args.json else "\n".join(_job_status_lines(data)))
+        return EXIT_OK
+    if args.action == "report":
+        report = job_report(args.hours, load_config()[0])
+        print(json.dumps(report, indent=2) if args.json else "\n".join(_job_report_lines(report)))
         return EXIT_OK
     command = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
     if not command:
@@ -8327,14 +8903,14 @@ HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "runner": cmd_runner,
 }
 SUB_VERBS = {
-    "job": ("run", "status"),
+    "job": ("run", "status", "report"),
     "supervisor": ("install", "remove", "status"),
     "idle-point": ("request", "wait", "release", "status"),
     "config": ("check",),
     "runner": ("check",),
 }
 VERB_HELP = {
-    "job": "run a heavy job through the scheduler, or show it",
+    "job": "run a heavy job through the scheduler, or show or report on it",
     "status": "show the host (--md, the default, or --json)",
     "boundary": "is a rig at a slice boundary",
     "pause": "pause a rig at a slice boundary",
@@ -8379,8 +8955,13 @@ def build_parser() -> argparse.ArgumentParser:
             actions = sub.add_subparsers(dest="action", required=True, metavar="<action>")
             for action in SUB_VERBS[verb]:
                 leaf = actions.add_parser(action, allow_abbrev=False)
-                if verb == "config" or (verb, action) == ("job", "status"):
+                if verb == "config" or (verb, action) in (("job", "status"), ("job", "report")):
                     leaf.add_argument("--json", action="store_true", help="print a JSON report")
+                if (verb, action) == ("job", "report"):
+                    leaf.add_argument(
+                        "--hours", type=_report_hours, default=24, metavar="N",
+                        help="the last N hours, 1-168 (default 24)",
+                    )  # fmt: skip
                 if verb == "runner":
                     leaf.add_argument("name", help="a runner of host.yml's remote.runners")
                     leaf.add_argument(

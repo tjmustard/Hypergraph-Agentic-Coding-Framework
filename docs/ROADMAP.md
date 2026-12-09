@@ -23,10 +23,11 @@ each release.
 - v0.6.10: rig state continuity (`hacf-state.py`), two-lane heavy-job scheduling with memory and GPU measurement (off by default), the opt-in README kit and other kit fixes, and fixes to the watcher and context guard
 - v0.6.11: remote CPU test runners (`job run --runner`, the pre-ship scan, the runner entry, `runner check`, local fallback, and `check.sh` on macOS)
 - v0.6.12: lore approval from a phone (single node and batch), drafted warrants, lore consolidation, the per-seat dirty-tree guard, per-seat Compact instructions, and the carried fixes
+- v0.6.13: a second CPU heavy lane (off by default), co-holders admitted on measured RAM, the kit check and the operator's job report, and fixes to two-lane admission and nested jobs
 
 ## Planned
 
-- v0.6.13: the items carried from v0.6.12
+- v0.6.14: a data-licence guard for every HACF project rig, and the items carried from v0.6.13
   - Carried: many component ledger descriptions are near the size limit, some nodes list no inputs or outputs, and one component is not resolved cleanly in the code graph.
   - Carried: a consolidated node nested in another hiding its own members on the review page.
   - Carried: the remote review page proposing rounds for a batch over 500 characters.
@@ -39,6 +40,9 @@ each release.
   - Carried: heavy processes started outside the scheduler, which it cannot see.
   - Carried: the context guard's daily repeat of "cannot attribute" for an attributed idle seat.
   - Carried: the compact record shared by two rig spec copies with one rig name, and the record a failed rename leaves.
+  - Carried: the OpenRig compat test that pins the baseline count.
+  - Carried: the copy test's compaction verdict for a project outside its sandbox.
+  - Carried: the migration hint and detect on a project already on HACF.
 - v0.7.0: the v0.7 series (planned, not scheduled)
   - Legacy flat MiniPRDs are no longer read (no earlier than 2027-01-31).
   - Path-protection hook delivered at the seat layer (needs an OpenRig seat-level hook capability).

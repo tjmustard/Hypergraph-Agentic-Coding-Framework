@@ -23,11 +23,12 @@
 - a README standard with its checker, safety guards and procedural bulk lore approval (v0.6.9);
 - rig state continuity, two-lane host scheduling with memory measurement, and fixes to the watcher and context guard (v0.6.10);
 - remote CPU test runners: allow-listed jobs run on a machine you set up, with local fallback (v0.6.11);
-- lore approval from your phone, drafted warrants, lore consolidation, a per-seat dirty-tree guard and per-seat Compact instructions (v0.6.12).
+- lore approval from your phone, drafted warrants, lore consolidation, a per-seat dirty-tree guard and per-seat Compact instructions (v0.6.12);
+- a second CPU heavy lane admitted on measured RAM, off by default, with a kit check and a job report for tuning (v0.6.13).
 <!-- /hacf:pitch -->
 
 <p align="center">
-    <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/releases/latest"><img src="https://img.shields.io/badge/release-v0.6.12-blue" alt="Latest Release"/></a>
+    <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/releases/latest"><img src="https://img.shields.io/badge/release-v0.6.13-blue" alt="Latest Release"/></a>
     <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/stargazers"><img src="https://img.shields.io/github/stars/tjmustard/Hypergraph-Agentic-Coding-Framework?style=social" alt="GitHub stars"/></a>
     <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/blob/main/LICENSE"><img src="https://img.shields.io/github/license/tjmustard/Hypergraph-Agentic-Coding-Framework" alt="License"/></a>
 </p>
@@ -202,6 +203,13 @@ What each release added or changed, oldest first. [CHANGELOG.md](CHANGELOG.md) h
 - A seat drafts consolidated lore with `/hyper-lore-consolidate`, only you approve it, and a superseded node can be reopened.
 - The context guard judges a dirty project tree per seat, so one seat's uncommitted slice no longer blocks another's restart.
 - The team's culture file and every compaction core carry a licence-first rule for third-party code.
+
+### A second CPU heavy lane (v0.6.13)
+
+- The second CPU lane is off: `cpu_lanes` is read only with `heavy_lanes: 2`, and both are off by default.
+- A job beside another is admitted on the others' measured RAM, and up to three jobs hold at once.
+- Lane acquire lines carry `kit=`, an older kit's unseen join is reported as a `mixed-kit` alarm, and `hacf-host.py job report` summarises the log for tuning.
+- Turning it on is `OPS.md`'s recipe in order, and it waits until every kit on the host is at this release.
 
 ## ⚡ Get Started
 
@@ -641,7 +649,10 @@ The engine caps spending per phase (`autonomy.max_budget_usd_per_phase`) and per
 - State continuity: a plain `restore` clone has no `boundaries` branch and no hooks, so `sync` and `push` exit 2 there; `restore --take-lease` leaves a ready checkout.
 - State continuity: a SIGTERM or an `age` failure is tested only through `restore`; in `sync` it is untested.
 - Host operations: a `--gpu` job queued by an older kit that fits in memory, and is held only by that kit's own GPU check, still holds a reservation until every rig on the host runs a rig spec that carries the measured GPU check.
-- Host operations: two lanes are off by default and have not been observed on a real workload. With them on, a memory or swap freeze also holds a nested job that carries no lane token, and a job that could be admitted can be judged unfit.
+- Host operations: while the second CPU lane holds, an older kit's CPU job queues behind its ticket while that ticket fits the free memory or holds a reservation, and otherwise can join without counting it; a current kit reports that as a `mixed-kit` alarm. This ends when every kit on the host is current.
+- Host operations: an older kit's `--gpu` job can join beside the second CPU lane's holder without counting it; a current kit only reports it, as a `mixed-kit` alarm.
+- Host operations: a job's first run over its declared memory is not caught at admission; the headroom, the holder's peak margin, the swap guard and the operator's watch stand behind it.
+- Host operations: the lanes are off by default and have not been observed on a real workload.
 - Host operations: `host_gate.py status --json` prints the legacy holder record, including its token.
 - Host operations: the idle point and slice boundaries do not see a job running on a remote runner, so a remote job can still be running when the host reads as idle.
 - Host operations: the commit and tag messages of the published history that a remote job carries are not scanned; every bundled commit is already on the published branch.
@@ -709,6 +720,7 @@ The plan is kept in [docs/ROADMAP.md](docs/ROADMAP.md).
 - v0.6.10: rig state continuity (`hacf-state.py`), two-lane heavy-job scheduling with memory and GPU measurement (off by default), the opt-in README kit and other kit fixes, and fixes to the watcher and context guard
 - v0.6.11: remote CPU test runners (`job run --runner`, the pre-ship scan, the runner entry, `runner check`, local fallback, and `check.sh` on macOS)
 - v0.6.12: lore approval from a phone (single node and batch), drafted warrants, lore consolidation, the per-seat dirty-tree guard, per-seat Compact instructions, and the carried fixes
+- v0.6.13: a second CPU heavy lane (off by default), co-holders admitted on measured RAM, the kit check and the operator's job report, and fixes to two-lane admission and nested jobs
 
 ### Planned
 

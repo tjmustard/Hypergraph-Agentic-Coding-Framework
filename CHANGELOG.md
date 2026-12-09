@@ -7,6 +7,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.13] - 2026-12-09
+
+### Added
+- `cpu_lanes` in host.yml: a second CPU heavy lane, `cpu2`, off by default and read only with `heavy_lanes: 2`; an older kit's `config check` reports it as an unknown key.
+- `hacf-host.py job report [--hours N]`, a read-only summary of heavy-job.log (pairs, waits, undeclared peaks, swap-in while paired, SIGKILL exits, alarms) for tuning the lanes. OPS.md ships the gated turn-on recipe.
+
+### Changed
+- With `heavy_lanes: 2`, a job beside another is admitted on the summed committed RAM of every other holder, and up to three jobs may hold at once.
+- With `heavy_lanes: 2`, no job joins beside a holder that peaked over its budget, or from a rig with a release over budget in the last 7 days; swap is sampled while jobs hold.
+- With `heavy_lanes: 2`, lane acquire lines carry `kit=`: a job never joins as a third holder, or in `cpu2`, beside an older or unknown kit, and an older kit's job admitted beside the second CPU lane is reported as an `alarm` in `job status` and heavy-job.log.
+- With `heavy_lanes: 2`, heavy-job.log gains `swap` lines while jobs are paired and `exit=` on lane release lines, and lane holder records carry `proto: 3`.
+
+### Fixed
+- With two lanes, a second job now meets the lone-job memory floor (6,144 MB) after the first job's committed RAM.
+- With two lanes, a job nested in a holder is no longer held by a freeze, a reservation or its holder's memory.
+
+### Known issues
+- Host operations: while the second CPU lane holds, an older kit's CPU job queues behind its ticket while that ticket fits the free memory or holds a reservation, and otherwise can join without counting it; a current kit reports that as a `mixed-kit` alarm. This ends when every kit on the host is current.
+- Host operations: an older kit's `--gpu` job can join beside the second CPU lane's holder without counting it; a current kit only reports it, as a `mixed-kit` alarm.
+- Host operations: a job's first run over its declared memory is not caught at admission; the headroom, the holder's peak margin, the swap guard and the operator's watch stand behind it.
+- Host operations: the lanes are off by default and have not been observed on a real workload.
+- Compaction keys are written to the rig spec, but a per-seat relaunch does not deliver them (measured on two rigs); rig create is untested here.
+
+### Carried
+- Carried: many component ledger descriptions are near the size limit, some nodes list no inputs or outputs, and one component is not resolved cleanly in the code graph.
+- Carried: a consolidated node nested in another hiding its own members on the review page.
+- Carried: the remote review page proposing rounds for a batch over 500 characters.
+- Carried: the review pages at a phone's width, and the raw project path as the terminal page's heading.
+- Carried: the tag on a question for the person being fixed text in the shipped guidance.
+- Carried: an idle point that drains the queue and does not quiesce it.
+- Carried: `slice create --order` appending out of order, which the lint does not report.
+- Carried: proof of the restore order after a compaction.
+- Carried: the on-demand walk under a home folder that is a repository.
+- Carried: heavy processes started outside the scheduler, which it cannot see.
+- Carried: the context guard's daily repeat of "cannot attribute" for an attributed idle seat.
+- Carried: the compact record shared by two rig spec copies with one rig name, and the record a failed rename leaves.
+- Carried: the OpenRig compat test that pins the baseline count.
+- Carried: the copy test's compaction verdict for a project outside its sandbox.
+- Carried: the migration hint and detect on a project already on HACF.
+
+### Upgrade note
+- The second CPU lane is off. Turning it on is OPS.md's eight steps, in order, and it waits for the person's approval of the host-lanes decision record.
+- Every project kit that runs heavy jobs on the host should be at this release before `cpu_lanes: 2`; a kit with no lanes takes the whole lock and is safe, only slower.
+- An older two-lane kit cannot see the second CPU lane. Its CPU job queues behind that lane's ticket while the ticket fits the free memory or holds a reservation, and otherwise can join without counting it; its `--gpu` job can join beside it the same way. A current kit reports either as a `mixed-kit` alarm.
+- An older kit's `config check` reports `cpu_lanes` as an unknown key.
+- With `heavy_lanes` absent or 1, admission, records, log lines and `job status` are unchanged; `job report` is new and read-only.
+
 ## [0.6.12] - 2026-12-08
 
 ### Added

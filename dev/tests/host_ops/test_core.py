@@ -251,6 +251,7 @@ def test_missing_config_is_all_defaults(tool, host) -> None:
         "gpu_min_free_mb": 2048,
         "paused_files": [],
         "heavy_lanes": 1,
+        "cpu_lanes": 1,
         "concurrent_headroom_mb": 2048,
         "undeclared_ram_mb": 6144,
         "swapin_max_kbps": None,
@@ -722,7 +723,7 @@ def test_example_config(tool, host) -> None:
     data = yaml.safe_load(text)
     assert data.pop("schema") == "hacf.host-config/v1"
     defaults = tool.load_config(host.config)[0]
-    commented = ("heavy_lanes", "swapin_max_kbps", "remote")
+    commented = ("heavy_lanes", "cpu_lanes", "swapin_max_kbps", "remote")
     shown = {k: v for k, v in defaults.items() if k not in (*commented, "lore_desk")}
     assert "\n# lore_desk:\n#   session: " in text
     assert data == shown  # every other key, at its default
