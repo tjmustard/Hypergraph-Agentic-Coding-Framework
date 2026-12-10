@@ -24,11 +24,12 @@
 - rig state continuity, two-lane host scheduling with memory measurement, and fixes to the watcher and context guard (v0.6.10);
 - remote CPU test runners: allow-listed jobs run on a machine you set up, with local fallback (v0.6.11);
 - lore approval from your phone, drafted warrants, lore consolidation, a per-seat dirty-tree guard and per-seat Compact instructions (v0.6.12);
-- a second CPU heavy lane admitted on measured RAM, off by default, with a kit check and a job report for tuning (v0.6.13).
+- a second CPU heavy lane admitted on measured RAM, off by default, with a kit check and a job report for tuning (v0.6.13);
+- a data-licence guard a project adopts, and one safe-licence list with BSL-1.0 (Boost) (v0.6.14).
 <!-- /hacf:pitch -->
 
 <p align="center">
-    <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/releases/latest"><img src="https://img.shields.io/badge/release-v0.6.13-blue" alt="Latest Release"/></a>
+    <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/releases/latest"><img src="https://img.shields.io/badge/release-v0.6.14-blue" alt="Latest Release"/></a>
     <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/stargazers"><img src="https://img.shields.io/github/stars/tjmustard/Hypergraph-Agentic-Coding-Framework?style=social" alt="GitHub stars"/></a>
     <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/blob/main/LICENSE"><img src="https://img.shields.io/github/license/tjmustard/Hypergraph-Agentic-Coding-Framework" alt="License"/></a>
 </p>
@@ -210,6 +211,13 @@ What each release added or changed, oldest first. [CHANGELOG.md](CHANGELOG.md) h
 - A job beside another is admitted on the others' measured RAM, and up to three jobs hold at once.
 - Lane acquire lines carry `kit=`, an older kit's unseen join is reported as a `mixed-kit` alarm, and `hacf-host.py job report` summarises the log for tuning.
 - Turning it on is `OPS.md`'s recipe in order, and it waits until every kit on the host is at this release.
+
+### The data-licence guard and one safe-licence list (v0.6.14)
+
+- The guard is off until a project adopts it, by committing a `SOURCES.yml` at the project root.
+- Once adopted, every data file in the guarded set needs a recorded licence verdict, checked at commit and at push by git object id.
+- Research-use data is kept in a private store outside the repository, never in git.
+- The licence rule now lists BSL-1.0 (Boost) as safe and covers data. Adoption steps are in `openrig/hacf/OPS.md`.
 
 ## ⚡ Get Started
 
@@ -684,6 +692,16 @@ The engine caps spending per phase (`autonomy.max_budget_usd_per_phase`) and per
 - Two rig spec copies with one rig name share one compact record, and a failed installer rename leaves a record for a missing copy.
 - `HACF-install.sh --rig` adds the system-prompt key only; the hook stays `review` until `apply` runs on the launched rig.
 - Lore: a remote apply prompt the person refuses leaves its single-use 300 s ticket bound to that batch and those bytes.
+- Data guard: for a file with no `SOURCES.yml` entry, the push check sees one path per file, so a file committed under both a guarded and an unguarded path can be missed; a file with a verdict is matched by its git object id under any path.
+- Data guard: submodules and Git LFS object uploads are not guarded; the guard sees an LFS pointer file only.
+- Data guard: it is an accident guard. A clone without HACF's hooks, `--no-verify`, `-c core.hooksPath`, or a tool that pushes with your credentials is not guarded; in a project that has adopted it, `hyper_data.py validate` reports a clone whose hooks differ from the kit's.
+- Data guard: in a repository that once deleted and re-added `SOURCES.yml`, a push by URL is refused; push to a named remote.
+- Data guard: an invalid `SOURCES.yml` on a stale remote-tracking branch blocks pushes until `git fetch --prune` removes it.
+- Data guard: `hash-store --write` and `adopt --from-ts` rewrite `SOURCES.yml` and drop every comment except its leading block.
+- Data guard: no project has adopted it yet, and its push walk was timed on a synthetic repository only.
+- Data guard: a repository that already tracks its own `SOURCES.yml` at the root counts as adopted once the upgrade installs the hooks, so its commits and pushes are checked against that file and refused; rename the file, or set `git config --local hacf.dataGuard off`.
+- Upgrade: the installer replaces a `pre-push` hook that differs from the kit's. In a Git LFS repository, pushes then upload no LFS objects; run `git lfs push <remote> <branch>` after each push.
+- Lore: approving a record that an approved record already supersedes leaves it approved without a back-link; `validate` reports it as a notice.
 - **Per-seat models** (v0.6.6): build-execute (`claude-sonnet-5-5`, medium) and desk-scribe (`claude-haiku-5-5`) ship as tiered defaults because they held in the H5 experiment; every other seat, including orch-lead, stays on `claude-opus-5-5`. The result is directional, in API list-price dollars, not the bill (`dev/telemetry/h5-v066.md`). The shipped model ids age while HACF is parked: override a retired id in `overrides.yml`. A fresh `rig up` runs each seat on the harness default until the commands seat-config-upgrade prints are run, and restoring to v0.6.5 leaves `overrides.yml`, which v0.6.5 does not read.
 - **Live seats' first-turn context** (about 48.7k-50.4k tokens) is above the headless probe's 36.9k-41.9k; not re-measured in v0.6.6.
 
@@ -721,6 +739,7 @@ The plan is kept in [docs/ROADMAP.md](docs/ROADMAP.md).
 - v0.6.11: remote CPU test runners (`job run --runner`, the pre-ship scan, the runner entry, `runner check`, local fallback, and `check.sh` on macOS)
 - v0.6.12: lore approval from a phone (single node and batch), drafted warrants, lore consolidation, the per-seat dirty-tree guard, per-seat Compact instructions, and the carried fixes
 - v0.6.13: a second CPU heavy lane (off by default), co-holders admitted on measured RAM, the kit check and the operator's job report, and fixes to two-lane admission and nested jobs
+- v0.6.14: a data-licence guard a project adopts (SOURCES.yml, commit and push checks by git object id, a private store, data-licence lines in the release notes), one safe-licence list with BSL-1.0 (Boost), and three carried fixes
 
 ### Planned
 

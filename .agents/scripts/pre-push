@@ -14,6 +14,9 @@
 #     system value is ignored and never allows a tag. Allow a name in this clone with
 #     `git config --add hacf.allowTag '<glob>'`.
 # A deletion (all-zero local sha) skips the commit and tag-name checks.
+# The data guard (adopted repos only): when SOURCES.yml is on a pushed tip, a local branch or a
+# tip under the remote, every accepted line also goes to `hyper_data.py scan-push`, the boundary
+# for the project's data. A repo that has not adopted runs nothing and prints nothing.
 #
 # Threat model: an accident guard: `--no-verify`, `-c core.hooksPath`, or creating a branch at
 # the commit all defeat it. It does not stop code that runs with the user's credentials (a
@@ -30,6 +33,11 @@ block() {
     exit 1
 }
 
+accepted_file=$(mktemp)
+tips_file=$(mktemp)
+probe_file=$(mktemp)
+trap 'rm -f -- "$accepted_file" "$tips_file" "$probe_file"' EXIT
+
 while read -r local_ref local_sha remote_ref remote_sha
 do
     case $remote_ref in
@@ -44,6 +52,7 @@ do
 
     # A deletion pushes no commit.
     if [[ $local_sha =~ ^0+$ ]]; then
+        printf '%s %s %s %s\n' "$local_ref" "$local_sha" "$remote_ref" "$remote_sha" >>"$accepted_file"
         continue
     fi
 
@@ -85,5 +94,66 @@ do
             fi
         fi
     fi
+
+    printf '%s %s %s %s\n' "$local_ref" "$local_sha" "$remote_ref" "$remote_sha" >>"$accepted_file"
+    printf '%s\n' "$local_sha" >>"$tips_file"
 done
+
+# --- Data guard: only a repo that has adopted it (SOURCES.yml on a pushed tip, a branch or a tip
+# under the remote). Git alone decides adoption: a repo that has not adopted prints nothing and
+# starts no python3. Any git failure blocks.
+rc=0
+git for-each-ref --format='%(objectname)' refs/heads/ >>"$tips_file" || rc=$?
+if [[ $rc -eq 0 ]]; then
+    git remote >"$probe_file" || rc=$?
+fi
+if [[ $rc -eq 0 ]]; then
+    named=0
+    grep -Fxq -- "${1:-}" "$probe_file" || named=$?  # 0 listed, 1 not listed, 2 error
+    if [[ $named -eq 0 ]]; then
+        git for-each-ref --format='%(objectname)' "refs/remotes/${1:-}/" >>"$tips_file" || rc=$?
+    elif [[ $named -ne 1 ]]; then
+        rc=$named
+    fi
+fi
+adopted=no
+if [[ $rc -eq 0 ]]; then
+    sort -u "$tips_file" | sed 's/$/:SOURCES.yml/' >"$probe_file" || rc=$?
+fi
+if [[ $rc -eq 0 ]]; then
+    git cat-file --batch-check <"$probe_file" >"$tips_file" || rc=$?
+fi
+if [[ $rc -eq 0 ]]; then
+    found=0
+    grep -qv ' missing$' "$tips_file" || found=$?  # 0 a tip holds it, 1 none, 2 error
+    if [[ $found -eq 0 ]]; then
+        adopted=yes
+    elif [[ $found -ne 1 ]]; then
+        rc=$found
+    fi
+fi
+if [[ $rc -ne 0 ]]; then
+    block "cannot tell whether this repo has adopted the data guard (exit $rc)"
+fi
+if [[ $adopted == yes ]]; then
+    if [[ ! -f .agents/scripts/hyper_data.py ]]; then
+        if [[ $(git config --local --get hacf.dataGuard </dev/null || true) == off ]]; then
+            echo "⚠️  data guard off for this push (git config --local hacf.dataGuard)"
+        else
+            block "this repo has adopted the data guard but .agents/scripts/hyper_data.py is missing: upgrade the HACF kit, or: git config --local hacf.dataGuard off"
+        fi
+    else
+        rc=0
+        # exit 3 (cannot tell) BLOCKS here, as it does in the commit check.
+        report=$(python3 -B .agents/scripts/hyper_data.py scan-push "${1:-}" "${2:-}" <"$accepted_file" 2>&1) || rc=$?
+        if [[ -n $report ]]; then
+            printf '%s\n' "$report"
+        fi
+        if [[ $rc -eq 1 ]]; then
+            block "the data guard refused this push (above)"
+        elif [[ $rc -ne 0 ]]; then
+            block "the data guard could not run (exit $rc)"
+        fi
+    fi
+fi
 exit 0

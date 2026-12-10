@@ -1,0 +1,27 @@
+# The one source of the licence-first rule (HACF v0.6.14). hyper_licences.py reads it; the kit's
+# CULTURE.md and compact cores are rendered from it and pinned by test. Anything not listed under
+# code_and_data or data_only is not safe; not_safe only names examples and gives the Business Source
+# licence its aliases. Display names are written exactly as shown here, never shortened.
+schema: hacf.licences/v1
+code_and_data:
+  - {display: MIT, ids: [MIT]}
+  - {display: BSD, ids: [BSD-2-Clause, BSD-3-Clause]}
+  - {display: Apache-2.0, ids: [Apache-2.0]}
+  - {display: ISC, ids: [ISC]}
+  - {display: Zlib, ids: [Zlib]}
+  - {display: PSF-2.0, ids: [PSF-2.0]}
+  - {display: Unlicense, ids: [Unlicense]}
+  - {display: 0BSD, ids: [0BSD]}
+  - {display: CC0, ids: [CC0-1.0]}
+  - {display: BSL-1.0 (Boost), ids: [BSL-1.0]}
+data_only:
+  - {display: CC BY 4.0, ids: [CC-BY-4.0], attribution: required}
+not_safe:
+  - {display: BUSL (Business Source), ids: [BUSL-1.1], aliases: [BSL-1.1, Business Source License]}
+  - {display: GPL, ids: [GPL-2.0-only, GPL-2.0-or-later, GPL-3.0-only, GPL-3.0-or-later]}
+  - {display: LGPL, ids: [LGPL-2.1-only, LGPL-2.1-or-later, LGPL-3.0-only, LGPL-3.0-or-later]}
+  - {display: AGPL, ids: [AGPL-3.0-only, AGPL-3.0-or-later]}
+  - {display: MPL, ids: [MPL-2.0]}
+  - {display: EUPL, ids: [EUPL-1.2]}
+  - {display: SSPL, ids: [SSPL-1.0]}
+  - {display: Commons Clause, ids: [], aliases: [Commons Clause]}

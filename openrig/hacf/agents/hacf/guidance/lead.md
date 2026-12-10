@@ -375,6 +375,8 @@ On the person's word for release vX.Y.Z, and before any tag:
 
 1. Make sure `CHANGELOG.md` has a dated `## [X.Y.Z] - <YYYY-MM-DD>` section. You or the person
    date it; the scribe never does.
+   In a project with SOURCES.yml, that section also needs its ### Data licence lines (the
+   scribe's refresh adds them); the check refuses the release without them.
 2. Dispatch the scribe's release refresh (`guidance/scribe.md`, "Release refresh") with a row that
    says `release vX.Y.Z` and names the release mission and slice, where the project has them.
 3. When it hands back, run the check from the project root and act on its exit code:

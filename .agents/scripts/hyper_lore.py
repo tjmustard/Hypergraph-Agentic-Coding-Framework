@@ -6600,6 +6600,30 @@ def consolidation_check(top: Path, data: dict, ids: list[str]) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+def canon_supersede_notices(data: dict | None) -> list[str]:
+    """Return a notice line per CANON node that a CANON node supersedes without a back-link (B30).
+
+    Read-only: the lines are not findings, so `ok`, the exit code and the --strict result never
+    depend on them, and --origin-gate does not print them.
+    """
+    index = node_map(data)
+    pairs = set()
+    for newer in nodes_of(data):
+        if newer.get("status") != "CANON" or not isinstance(newer.get("id"), str):
+            continue
+        for old_id in _id_list(newer.get("supersedes")):
+            old = index.get(old_id)
+            if old is not None and old.get("status") == "CANON" and not old.get("superseded_by"):
+                pairs.add((old_id, newer["id"]))
+    return [
+        _printable(
+            f"notice: {old} is CANON while CANON {new} supersedes it, "
+            f"and {old} has no superseded_by link (read-only report)"
+        )
+        for old, new in sorted(pairs)
+    ]
+
+
 def cmd_validate(ns: argparse.Namespace) -> int:
     """Validate the graph (read-only); exit 1 on an error (on any warning with --strict).
 
@@ -6610,6 +6634,9 @@ def cmd_validate(ns: argparse.Namespace) -> int:
     is never refused for a MAP.md that only the write itself makes stale.
 
     --origin-gate adds the gate's errors; when git cannot tell, it exits 3.
+
+    Without --origin-gate, a `notice:` line (a `notices` key in JSON) follows the stale-review lines
+    for each CANON node a CANON node supersedes without a back-link (B30). It is not a finding.
     """
     if not ns.origin_gate and (ns.against is not None or ns.graph is not None):
         raise UsageError("--against and --graph go with --origin-gate")
@@ -6655,6 +6682,7 @@ def cmd_validate(ns: argparse.Namespace) -> int:
     errors = _errors(report)
     warnings = [f for f in report.findings if f.severity == "warning"]
     failed = bool(errors) or (ns.strict and bool(warnings))
+    notices = [] if ns.origin_gate else canon_supersede_notices(data)  # output only (R417)
     if unknown is not None:
         print(unknown, file=sys.stderr if ns.json else sys.stdout)
     if ns.json:
@@ -6667,6 +6695,7 @@ def cmd_validate(ns: argparse.Namespace) -> int:
                     "warnings": [f.as_json() for f in warnings],
                     "stale_review": [{"id": i, "reasons": r} for i, r in report.review],
                     **({"apply_review_batches": batches} if batches else {}),
+                    **({"notices": notices} if notices else {}),
                 },
                 indent=2,
             )
@@ -6678,6 +6707,8 @@ def cmd_validate(ns: argparse.Namespace) -> int:
         print(finding.line())
     for nid, reasons in report.review:
         print(f"stale review (gated): {nid}: {'; '.join(reasons)}")
+    for line in notices:
+        print(line)
     for batch in batches:  # info: the person's after-the-fact review of every bulk apply
         print(
             _printable(

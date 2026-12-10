@@ -269,6 +269,27 @@ def test_a_review_seat_changes_nothing_until_add(world: Compact) -> None:
     assert "plugin_dirs" not in world.member("orch")
 
 
+def test_a_not_judged_seat_never_gets_a_key(
+    world: Compact, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """B26: a cwd outside the sandbox is `not judged`; neither apply nor --add adds a key."""
+    outside = tmp_path_factory.mktemp("outside")
+    nodes = json.loads((world.fake / "ps.json").read_text())
+    for node in nodes:
+        node["cwd"] = str(outside)
+    (world.fake / "ps.json").write_text(json.dumps(nodes))
+    before = world.rig_text()
+    for extra in ((), ("--add", EXEC)):
+        out = world.ok(*extra)
+        said = line(out, "K")
+        assert said.startswith("not judged (sandbox: on-demand files below "), said
+        assert said.endswith("; unchanged"), said
+        assert "plugin_dirs" not in world.member()
+        world.backups()[0].rename(world.backups()[0].parent / f"seat-config-run{len(extra)}")
+    assert world.member()["append_system_prompt_file"] == "compact/execute.md"
+    assert before != world.rig_text()  # H is still added; only K is withheld
+
+
 def test_add_naming_no_seat_is_a_usage_error(world: Compact) -> None:
     """--add of an unknown seat exits 2 and writes nothing."""
     before = tree(world.live)

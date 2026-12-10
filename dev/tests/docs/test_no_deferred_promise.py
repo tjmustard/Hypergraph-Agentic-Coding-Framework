@@ -1,6 +1,6 @@
-"""No document promises a version for an item v0.6.6 to v0.6.13 deferred (OPR.0.6.6.1 to .13.1).
+"""No document promises a version for an item v0.6.6 to v0.6.14 deferred (OPR.0.6.6.1 to .14.1).
 
-The README and the CHANGELOG's `[Unreleased]` and `[0.6.13]` to `[0.6.6]` sections may name a
+The README and the CHANGELOG's `[Unreleased]` and `[0.6.14]` to `[0.6.6]` sections may name a
 deferred item but never pair one with a `v0.6.` or `v0.7.` version as a target.
 A "line" here is one bullet (a bullet and its wrapped continuation lines). Released sections
 (`[0.6.5]` and older) are history and are not scanned. `docs/ROADMAP.md` is deliberately not
@@ -118,6 +118,25 @@ DEFERRED = (
     re.compile(r"compat test that pins the baseline count"),  # U18
     re.compile(r"copy test's compaction verdict"),  # U19
     re.compile(r"migration hint and detect"),  # U20
+    # v0.6.14's deferrals and carried items (OPR.0.6.14.1)
+    re.compile(r"one path per file, so a file committed under both"),  # Known issue
+    re.compile(r"submodules and Git LFS object uploads are not guarded"),
+    re.compile(r"A clone without HACF's hooks, `--no-verify`"),
+    re.compile(r"push by URL is refused"),
+    re.compile(r"stale remote-tracking branch blocks pushes"),
+    re.compile(r"drop every comment except its leading block"),
+    re.compile(r"no project has adopted it yet"),
+    re.compile(r"already tracks its own `SOURCES\.yml`"),
+    re.compile(r"pushes then upload no LFS objects"),
+    re.compile(r"already supersedes leaves it approved without a back-link"),
+    re.compile(r"approving a record that an approved record already supersedes sets"),  # Carried
+    re.compile(r"a push by URL after `SOURCES\.yml` was deleted"),
+    re.compile(r"bootstrap gate script reading"),
+    re.compile(r"adoption decided by the schema line"),
+    re.compile(r"the upgrade keeping a Git LFS"),
+    re.compile(r"stale-hooks message naming the command"),
+    re.compile(r"code-graph resolution component's ledger description"),
+    re.compile(r"auditor filling a slice proof's residue"),
 )
 TARGET = re.compile(r"\bv0\.[67]\.\d+")
 
@@ -141,12 +160,12 @@ def _bullets(text: str) -> list[str]:
 
 
 def _changelog_sections() -> str:
-    """The `[Unreleased]` and `[0.6.13]` to `[0.6.6]` sections of the CHANGELOG."""
+    """The `[Unreleased]` and `[0.6.14]` to `[0.6.6]` sections of the CHANGELOG."""
     text = CHANGELOG.read_text(encoding="utf-8")
     start = text.index("## [Unreleased]")
     end = text.index("## [0.6.5]")
     section = text[start:end]
-    assert all(f"## [0.6.{n}]" in section for n in (13, 12, 11, 10, 9, 8, 7, 6))
+    assert all(f"## [0.6.{n}]" in section for n in (14, 13, 12, 11, 10, 9, 8, 7, 6))
     return section
 
 

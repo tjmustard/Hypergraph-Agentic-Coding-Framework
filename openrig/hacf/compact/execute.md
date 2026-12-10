@@ -19,7 +19,8 @@ These restate the team's rules so that a compaction cannot drop them. They add n
 - Seats propose lore and never approve or reject it; the person approves it with `/hyper-lore-approve`.
 - Record first: a seat records its work (a row, NOTES or a handoff) before it goes idle.
 - Licence first: Don't look at any code unless the license is confirmed safe first.
-- Third-party code includes vendored or copied-in code; this project's own code, whoever wrote it, and HACF's code are not third-party. Safe: MIT, BSD, Apache-2.0, ISC, Zlib, PSF-2.0, Unlicense, 0BSD or CC0 (or a dual licence offering one); any other licence, or none, is not safe until the person says so.
+- It covers data too: never open a third-party data file to judge it; read its licence statement or landing page, and keep research-use data out of git.
+- Third-party code includes vendored or copied-in code; this project's own code, whoever wrote it, and HACF's code are not third-party. Safe: MIT, BSD, Apache-2.0, ISC, Zlib, PSF-2.0, Unlicense, 0BSD, CC0 or BSL-1.0 (Boost) (or a dual licence offering one); for data also CC BY 4.0 with attribution; any other licence, or none, is not safe until the person says so.
 
 ## After a compaction
 

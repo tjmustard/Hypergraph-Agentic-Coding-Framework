@@ -484,15 +484,60 @@ def test_audit_iter2_cut_help_repro() -> None:
         oc.help_diff("Options:\n  -h, --help  x\n", cand, [])
 
 
+HELP_TEXTS = 9  # each version folder holds nine captured help texts
+HELP_PARENTS = 3  # and three of them are a `[command]` parent that lists `help`
+
+
+def baseline_help_counts(root: Path) -> tuple[int, int]:
+    """(texts, parents) under `root`, after checking each version folder holds 9 and 3.
+
+    The version folders are the ones that hold a `help/` folder, so a new baseline folder needs no
+    edit here (B25; before it, 45 and 15 were written in the test).
+    """
+    folders = sorted(d for d in root.iterdir() if (d / "help").is_dir())
+    texts = parents = 0
+    for folder in folders:
+        found = sorted((folder / "help").glob("*.txt"))
+        assert len(found) == HELP_TEXTS, f"{folder.name}: {len(found)} help texts"
+        here = 0
+        for path in found:
+            parsed = oc.check_help_text(path.read_text(encoding="utf-8"), str(path))
+            here += "help" in parsed["commands"]
+        assert here == HELP_PARENTS, f"{folder.name}: {here} parent texts"
+        texts, parents = texts + len(found), parents + here
+    assert (texts, parents) == (HELP_TEXTS * len(folders), HELP_PARENTS * len(folders))
+    return texts, parents
+
+
 def test_committed_baseline_help_texts_are_whole() -> None:
-    """Every committed help text passes check_help_text, and each [command] one lists help."""
-    texts = sorted(FIXTURES.glob("*/help/*.txt"))
-    assert len(texts) == 45
-    parents = 0
-    for path in texts:
-        parsed = oc.check_help_text(path.read_text(encoding="utf-8"), str(path))
-        parents += "help" in parsed["commands"]
-    assert parents == 15
+    """Every committed help text passes check_help_text, and each [command] one lists help.
+
+    A deliberate change (B25): the counts are derived from the version folders present, not pinned.
+    """
+    folders = [d for d in FIXTURES.iterdir() if (d / "help").is_dir()]
+    assert folders
+    assert baseline_help_counts(FIXTURES) == (9 * len(folders), 3 * len(folders))
+
+
+@pytest.mark.parametrize("extra", [0, 1, 3])
+def test_baseline_help_counts_follow_the_folders_present(tmp_path: Path, extra: int) -> None:
+    """B25: adding version folders (each a copy of a whole one) moves the counts, not the test."""
+    root = tmp_path / "openrig-compat"
+    shutil.copytree(FIXTURES, root)
+    before = baseline_help_counts(root)
+    for n in range(extra):
+        shutil.copytree(FIXTURES / "0.7.21" / "help", root / f"0.9.{n}" / "help")
+    after = baseline_help_counts(root)
+    assert after == (before[0] + 9 * extra, before[1] + 3 * extra)
+
+
+def test_a_version_folder_short_of_a_help_text_is_refused(tmp_path: Path) -> None:
+    """B25: the per-folder 9 and 3 still bite: a folder with a text missing fails the check."""
+    root = tmp_path / "openrig-compat"
+    shutil.copytree(FIXTURES / "0.7.21" / "help", root / "0.9.0" / "help")
+    next((root / "0.9.0" / "help").glob("*.txt")).unlink()
+    with pytest.raises(AssertionError, match="0.9.0: 8 help texts"):
+        baseline_help_counts(root)
 
 
 def test_run_help_seed_refuses_a_cut_parent_text(tmp_path: Path) -> None:

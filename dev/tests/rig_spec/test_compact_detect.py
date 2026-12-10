@@ -298,6 +298,30 @@ def test_a_folder_of_projects_is_not_walked(fake: Fake, monkeypatch: pytest.Monk
     assert fake.outcomes()[1] == f"review (unknown-source: on-demand files below {folder})"
 
 
+def test_a_cwd_outside_the_sandbox_is_not_judged(
+    fake: Fake, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B26: under the sandbox a cwd outside its home's parent is `not judged`, nothing is read."""
+    outside = tmp_path_factory.mktemp("outside")
+    planted = put(outside / "CLAUDE.md", "## Compact instructions\n")
+    fake.node["cwd"] = str(outside)
+    seen = spy_reads(monkeypatch)
+    text = fake.report()
+    assert planted not in seen
+    assert fake.outcomes()[1] == f"not judged (sandbox: on-demand files below {outside})"
+    assert "review (unknown-source" not in text
+
+
+def test_a_cwd_outside_the_sandbox_loses_to_a_kept_or_review_finding(
+    fake: Fake, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B26: the order is kept, then review, then not judged, then added."""
+    outside = tmp_path_factory.mktemp("outside")
+    fake.node["cwd"] = str(outside)
+    monkeypatch.setenv("OPENRIG_POLICIES_CLAUDE_COMPACTION_X", "1")  # an unknown policy: review
+    assert fake.outcomes()[1].startswith("review (unknown-source: policy env")
+
+
 def test_a_cwd_below_the_work_tree_root_is_walked(fake: Fake) -> None:
     """P251: the work tree is found upwards from the cwd."""
     fake.node["cwd"] = str(fake.cwd / "pkg")

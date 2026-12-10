@@ -1359,7 +1359,8 @@ def detect(top: Path) -> list[tuple[str, str]]:
     for rel in adr_dirs(top):
         signals.append(("adr_dir", rel))
     memory = top / ".agents" / "memory"
-    if memory.is_dir():
+    # A project with a HACF manifest writes its own memory files (B27): they are not legacy notes.
+    if memory.is_dir() and not (top / ".agents" / "hacf-manifest.json").exists():
         for path in sorted(memory.glob("*.md")):
             if path.is_file() and sha256_file(path) not in MEMORY_TEMPLATE_SHAS:
                 signals.append(("memory_file", _rel(path, top)))

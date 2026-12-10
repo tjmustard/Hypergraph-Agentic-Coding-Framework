@@ -4,6 +4,7 @@
 # `git config hacf.lint false` skips the lint step; the forbidden-path block and the lore origin
 # gate still run. `git config --add hacf.forbiddenPath <prefix>` forbids one more path prefix.
 # An accident guard, not a security boundary: `git commit --no-verify` skips this hook.
+# The data guard (adopted repos only) is early feedback; the pre-push guard is the boundary, and merge, cherry-pick, rebase and am do not run this hook.
 set -euo pipefail
 
 list_file=$(mktemp)
@@ -52,6 +53,57 @@ while IFS= read -r -d '' status; do
         graph_staged=true
     fi
 done <"$list_file"
+
+# --- Data guard: only a repo that has adopted it (SOURCES.yml in the index or HEAD) ---
+# Git alone decides adoption: a repo that has not adopted prints nothing and starts no python3.
+adopted=false
+rc=0
+git ls-files -z -- SOURCES.yml >"$list_file" || rc=$?
+if [[ $rc -eq 0 && -s $list_file ]]; then
+    adopted=true
+elif [[ $rc -eq 0 ]]; then
+    git rev-parse -q --verify HEAD >/dev/null || rc=$?  # 1: no commit yet
+    if [[ $rc -eq 0 ]]; then
+        git ls-tree -z HEAD -- SOURCES.yml >"$list_file" || rc=$?
+        if [[ $rc -eq 0 && -s $list_file ]]; then
+            adopted=true
+        fi
+    elif [[ $rc -eq 1 ]]; then
+        rc=0
+    fi
+fi
+if [[ $rc -ne 0 ]]; then
+    echo "❌ COMMIT BLOCKED!"
+    echo "Error: git could not tell whether this repo has adopted the data guard (exit $rc)."
+    exit 1
+fi
+if [[ $adopted == true ]]; then
+    if [[ ! -f .agents/scripts/hyper_data.py ]]; then
+        if [[ $(git config --local --get hacf.dataGuard </dev/null || true) == off ]]; then
+            echo "⚠️  data guard off (git config --local hacf.dataGuard)"
+        else
+            echo "❌ COMMIT BLOCKED!"
+            echo "Error: SOURCES.yml is tracked but .agents/scripts/hyper_data.py is missing: upgrade the HACF kit, or: git config --local hacf.dataGuard off"
+            exit 1
+        fi
+    else
+        rc=0
+        # exit 3 (cannot tell) BLOCKS here, unlike the lore gate's rc 3 below.
+        report=$(python3 -B .agents/scripts/hyper_data.py check --staged </dev/null 2>&1) || rc=$?
+        if [[ -n $report ]]; then
+            printf '%s\n' "$report"
+        fi
+        if [[ $rc -ne 0 ]]; then
+            echo "❌ COMMIT BLOCKED!"
+            if [[ $rc -eq 1 ]]; then
+                echo "Error: the data guard refused this commit (above)."
+            else
+                echo "Error: the data guard could not run (exit $rc)."
+            fi
+            exit 1
+        fi
+    fi
+fi
 
 # --- Lore origin gate: the staged graph holds no new, changed or revived user-decision node ---
 if [[ $graph_staged == true && -f .agents/scripts/hyper_lore.py ]]; then

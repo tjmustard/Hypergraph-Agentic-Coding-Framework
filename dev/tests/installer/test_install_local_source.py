@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -274,9 +275,10 @@ def _refusal(case: str, tmp_path: Path, project: Path, src: Source, env: dict[st
     if case == "version-mismatch":
         installer = path / "HACF-install.sh"
         text = installer.read_text(encoding="utf-8")
-        installer.write_text(text.replace('HACF_VERSION="0.6.13"', 'HACF_VERSION="0.5.9"', 1))
+        version = re.findall(r'^HACF_VERSION="([^"]+)"', text, re.M)[0]
+        installer.write_text(text.replace(f'HACF_VERSION="{version}"', 'HACF_VERSION="0.5.9"', 1))
         git(["-c", "commit.gpgsign=false", "commit", "-q", "-am", "old version"], path, env)
-        return str(path), project, [], None, "carries HACF 0.5.9; this installer is 0.6.13"
+        return str(path), project, [], None, f"carries HACF 0.5.9; this installer is {version}"
     if case == "symlinked-payload-root":
         git(["rm", "-r", "-q", "--", ".agents/rules"], path, env)
         os.symlink("../dev", path / ".agents" / "rules")

@@ -67,6 +67,9 @@ releases:
   - version: "0.6.12"
     source: 69fed42dde69ca4f19fb55965a00578003a72e73
     openrig_accepted: ["0.6.13", "0.7.16", "0.7.21", "0.7.23", "0.7.24", "0.7.26"]
+  - version: "0.6.13"
+    source: 45fcaa2645f96e850ede4ffb891b97525918ccc5
+    openrig_accepted: ["0.6.13", "0.7.16", "0.7.21", "0.7.23", "0.7.24", "0.7.26"]
 exclude:
   # HACF's own development records (private).
   - path: lore/
@@ -164,6 +167,9 @@ expected_skips:
   - versions: ">=0.6.12"
     nodeid: dev/tests/compat/test_openrig_watch_upgrade.py::test_the_collector_line
     reason_contains: "root reads any file"
+  - versions: all
+    nodeid: dev/tests/data_guard/test_sources_schema.py::test_validate_on_a_sha256_repository
+    reason_contains: "object-format=sha256"
 top_level:
   - .agent
   - .agentignore

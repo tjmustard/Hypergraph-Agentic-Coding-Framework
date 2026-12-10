@@ -707,6 +707,27 @@ def masked(value: object) -> object:
     return [masked(v) for v in value] if isinstance(value, list) else value
 
 
+PEAK_KEYS = {"peak_mb", "holder_peak_mb"}
+
+
+def without_peak(value: object) -> object:
+    """`value` with the peak-memory keys removed: the sampler may or may not have run (B32)."""
+    if isinstance(value, dict):
+        return {k: without_peak(v) for k, v in value.items() if k not in PEAK_KEYS}
+    return [without_peak(v) for v in value] if isinstance(value, list) else value
+
+
+def normal_log(log: str) -> str:
+    """The log with times, pids and durations masked, and the ` peak_mb=` word dropped (B32).
+
+    A release line carries ` peak_mb=` only when the memory sampler ran before the job ended, so
+    its presence differs between two runs of the same job (P303). The rest of the line is kept.
+    """
+    log = re.sub(r"^\S+ ", "T ", log, flags=re.M)
+    log = re.sub(r"\b(pid|waited|held|peak_mb)=\S+", r"\1=*", log)
+    return re.sub(r" peak_mb=\*", "", log)
+
+
 def one_lone_job(script: Path, sched, monkeypatch, root: Path) -> dict:
     """What one admitted lone job of `script` writes and shows, on its own state and lock."""
     root.mkdir(parents=True)
@@ -724,16 +745,37 @@ def one_lone_job(script: Path, sched, monkeypatch, root: Path) -> dict:
     argv = [PY, str(script), "job", "run", "--job", "job-a", "--ram-mb", "1000", "--"]
     done, _, err = finish(sched.start([*argv, PY, "-c", code]))
     assert done == 0, err
-    log = lock.with_suffix(".log").read_text()
-    log = re.sub(r"^\S+ ", "T ", log, flags=re.M)
-    log = re.sub(r"\b(pid|waited|held|peak_mb)=\S+", r"\1=*", log)
+    log = normal_log(lock.with_suffix(".log").read_text())
     checked = finish(sched.start([PY, str(script), "config", "check"]))
     return {
-        "record": masked(json.loads(record.read_text())),
+        "record": without_peak(masked(json.loads(record.read_text()))),
         "log": log,
-        "status": masked(json.loads(status.read_text())),
+        "status": without_peak(masked(json.loads(status.read_text()))),
         "check": checked,
     }
+
+
+def test_the_lone_job_comparison_ignores_whether_peak_mb_is_present() -> None:
+    """B32: two runs of one job compare equal whether or not the sampler wrote a peak."""
+    with_peak = "2026-12-09T00:00:00Z release pid=41 held=3.1s peak_mb=812\n"
+    without = "2026-12-09T00:00:01Z release pid=97 held=2.9s\n"
+    assert normal_log(with_peak) == normal_log(without) == "T release pid=* held=*\n"
+
+    def before(log: str) -> str:  # the masking this test file had before B32
+        log = re.sub(r"^\S+ ", "T ", log, flags=re.M)
+        return re.sub(r"\b(pid|waited|held|peak_mb)=\S+", r"\1=*", log)
+
+    assert before(with_peak) != before(without)  # the flake: the old masking kept the word
+    record = {"job": "job-a", "peak_mb": "*", "nested": [{"holder_peak_mb": 5, "ram_mb": 1000}]}
+    assert without_peak(record) == without_peak({"job": "job-a", "nested": [{"ram_mb": 1000}]})
+
+
+def test_the_lone_job_comparison_still_sees_every_other_difference() -> None:
+    """B32: only the peak word is normalised; another field, word or value still differs."""
+    base = "2026-12-09T00:00:00Z release pid=41 held=3.1s peak_mb=812\n"
+    assert normal_log(base) != normal_log(base.replace("release", "acquire"))
+    assert normal_log(base) != normal_log(base.replace(" held=3.1s", ""))
+    assert without_peak({"ram_mb": 1000}) != without_peak({"ram_mb": 2000})
 
 
 @pytest.mark.parametrize("config", ONE_LANE_CONFIGS, ids=["absent", "one", "cpu-lanes-ignored"])

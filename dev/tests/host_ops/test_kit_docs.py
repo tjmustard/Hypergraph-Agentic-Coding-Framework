@@ -231,3 +231,90 @@ def test_the_existing_rollback_pin_is_kept() -> None:
     assert "`heavy_lanes: 1` is the instant rollback" in words
     assert "running jobs finish, nothing restarts" in words
     assert "new jobs wait until every lane holder has gone" in words
+
+
+# ---- the data guard (v0.6.14, S10): its OPS.md section and the kit-gate rewording --------------
+
+GUARD = "## The data guard (v0.6.14)"
+
+
+def test_the_data_guard_section_sits_just_before_the_rig_env_rule() -> None:
+    """S10 item 4: the section is placed immediately before the rig env keys section."""
+    lines = (KIT / "OPS.md").read_text(encoding="utf-8").splitlines()
+    headings = [line for line in lines if line.startswith("## ")]
+    at = headings.index(GUARD)
+    assert headings[at + 1].startswith("## Rig env keys are stored when a rig is created")
+
+
+def test_the_data_guard_section_covers_its_nine_points_in_order() -> None:
+    """S10 item 4: what it is, the switch, adoption, the push, the residual, store, lines, diff."""
+    text = flat(section("OPS.md", GUARD))
+    leads = (
+        "1. **What it is, and what it is not.**",
+        "2. **The switch is adoption.**",
+        "3. **Adoption, in order.**",
+        "4. **What a push refuses.**",
+        "5. **What it does not catch.**",
+        "6. **The store.**",
+        "7. **Release lines.**",
+        "8. **The operator's licence-copy check.**",
+        "9. **A converter's table.**",
+    )
+    positions = [text.index(lead) for lead in leads]
+    assert positions == sorted(positions)
+    for wanted in (
+        "`--no-verify`",
+        "`core.hooksPath`",
+        "Nothing runs until `SOURCES.yml` is on some local branch",
+        "`data.guard: warn|on`",
+        "`git config --local hacf.dataGuard off`",
+        "`warn` relaxes commits only",
+        "licence-first check",
+        "never the file",
+        "**Every clone that commits runs the HACF upgrade.**",
+        "A denied blob reachable from a pushed ref",
+        "the kit never rewrites history",
+        "(K-2)",
+        "Submodules and LFS object upload are out of scope",
+        "`git config --local hacf.dataStore`",
+        "`~/.hacf-data/<project id>/`",
+        "release-lines [--mark-absent]",
+        "`### Data licence`",
+        "data absent, tests skipped",
+        "`python3 .agents/scripts/hyper_licences.py diff <file>`",
+        "adopt --from-ts <table> --repo-prefix <path/>",
+    ):
+        assert wanted in text, wanted
+
+
+@pytest.mark.parametrize(
+    ("item", "needle"),
+    [
+        ("4a P301 (3) globs", "`data/**`"),
+        ("4b B33 adopt's defaults", "`.claude/**`"),
+        ("4c P306 (1) a stale invalid SOURCES ref", "`git fetch --prune`"),
+        ("4d P306 (2) URL pushes", "a named remote"),
+        ("4e P306 (3) one name per blob", "by git object id"),
+        ("4f P308 (1) rewrites drop comments", "leading comment block"),
+    ],
+)
+def test_the_data_guard_section_carries_the_audit_notes(item: str, needle: str) -> None:
+    """S10 items 4a-4f (P313): each audit note is in the new section."""
+    assert needle in flat(section("OPS.md", GUARD)), item
+
+
+def test_the_data_guard_section_holds_no_machine_path_or_host_figure() -> None:
+    """ADR-0041: no person, host or machine path; paths are `~`-relative and generic."""
+    text = section("OPS.md", GUARD)
+    # the machine-path needles are split so the export privacy scan does not match this test
+    for forbidden in ("/ho" + "me/", "/Us" + "ers/", *HOST_FIGURES):
+        assert forbidden not in text, forbidden
+
+
+def test_the_kit_gate_names_the_pre_lane_kit_and_keeps_the_old_pins() -> None:
+    """S10 item 4g (P311, B35): the kit gate tells a pre-lane kit from a lane kit."""
+    text = flat(section("OPS.md", HEADING))
+    start = text.index(RECIPE_LEADS[1])
+    step = text[start : text.index(RECIPE_LEADS[2], start)]
+    for wanted in ("0.6.10", "`LOCK_EX`", "`LOCK_SH`", "pre-lane", "0.6.13 or later"):
+        assert wanted in step, wanted

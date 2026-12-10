@@ -284,7 +284,7 @@ AT_REST = frozenset({"compiled", "audited", "superseded"})
 FRONTMATTER_RE = re.compile(r"^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?=\r?\n|$)")
 SESSION_RE = re.compile(r"[A-Za-z0-9._-]+@[A-Za-z0-9._-]+")
 STATE_SCHEMA_RE = re.compile(r"hacf\.host/v([0-9]+)")
-HACF_HOST_VERSION = "0.6.13"  # the release bumps it with HACF_VERSION; guards the installed copy
+HACF_HOST_VERSION = "0.6.14"  # the release bumps it with HACF_VERSION; guards the installed copy
 TICK_INTERVAL_S = 120  # the timer's period
 TIMEOUT_PARK_S = 300  # TimeoutStartSec's share for a park: its snapshot and `rig down` (P75 a)
 TIMEOUT_MARGIN_S = 60
@@ -5100,9 +5100,11 @@ def _mixed(lock: Path) -> list[tuple[dict, str, str, str]]:
     """(record, lane, kit, the cpu2 ticket) of each holder not known-new beside a cpu2 holder.
 
     An older admitter (v0.6.10-0.6.12) knows cpu and gpu only. With cpu free while cpu2 holds,
-    its CPU job joins by the lone rule, or by the headroom against the GPU holder alone; its GPU
-    job does the same with cpu in place of gpu. Neither counts cpu2's committed RAM, and this
-    kit cannot refuse them: it reports them. `_kit_refusal` bars the reverse order.
+    its CPU job first queues behind cpu2's ticket while that ticket fits the free memory or holds
+    a reservation; otherwise it joins by the lone rule, or by the headroom against the GPU holder
+    alone. Its GPU job joins the same way with cpu in place of gpu. Neither counts cpu2's
+    committed RAM, and this kit cannot refuse them: it reports them. `_kit_refusal` bars the
+    reverse order.
     """
     # By name: the alarm is about the lane an older kit cannot see.
     second = _live_record(lock, "cpu2")

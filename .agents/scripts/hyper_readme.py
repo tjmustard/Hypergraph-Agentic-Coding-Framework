@@ -71,6 +71,8 @@ EXIT_PASS, EXIT_FAIL, EXIT_USAGE, EXIT_UNKNOWN = 0, 1, 2, 3
 LOCAL_REL = ".agents/local/hacf.yml"
 README_REL = "README.md"
 CHANGELOG_REL = "CHANGELOG.md"
+SOURCES_REL = "SOURCES.yml"
+DATA_HEADING = "### Data licence"
 DEFAULT_ROADMAP = "docs/ROADMAP.md"
 NOT_ADOPTED = "README not adopted (no hacf:pitch marker)"
 PITCH_OPEN, PITCH_CLOSE = "hacf:pitch", "/hacf:pitch"
@@ -857,9 +859,89 @@ def roadmap_path(root: Path) -> str:
     return path.as_posix()
 
 
+def _data_lines(changelog: str, release: Version) -> tuple[int, list[str] | None]:
+    """(heading line, bullets) of the `### Data licence` subsection of the release's section."""
+    lines = visible_lines(changelog)[0]
+    start = next(
+        (
+            n
+            for n, line in enumerate(lines)
+            if (m := RELEASED_RE.fullmatch(line)) and _version(m.group(1)) == release
+        ),
+        None,
+    )
+    if start is None:
+        return 1, None
+    end = next((n for n in range(start + 1, len(lines)) if lines[n].startswith("## ")), len(lines))
+    heading = next((n for n in range(start + 1, end) if lines[n].strip() == DATA_HEADING), None)
+    if heading is None:
+        return start + 1, None
+    bullets = []
+    for line in lines[heading + 1 : end]:
+        if line.startswith("#"):
+            break
+        if line.startswith("- "):
+            bullets.append(line.rstrip())
+    return heading + 1, bullets
+
+
+def _data_step(root: Path, release: Version, report: Report) -> bool:
+    """The data-licence gate, for a project with SOURCES.yml. True when the check must stop."""
+    if not (Path(__file__).resolve().parent / "hyper_data.py").is_file():
+        report.add(SOURCES_REL, 1, "SOURCES.yml present but hyper_data.py is missing")
+        report.finish("unknown", EXIT_UNKNOWN)
+        return True
+    try:
+        import hyper_data
+    except ImportError as error:
+        report.add(SOURCES_REL, 1, f"SOURCES.yml present but hyper_data.py cannot be used: {error}")
+        report.finish("unknown", EXIT_UNKNOWN)
+        return True
+    try:
+        changelog = _read(root / CHANGELOG_REL, CHANGELOG_REL)
+    except Unreadable:
+        return False  # the README steps report it
+    if changelog is None:
+        report.add(
+            CHANGELOG_REL, 1, "CHANGELOG.md is missing: the release's data-licence lines go there"
+        )
+        return False
+    line, listed = _data_lines(changelog, release)
+    try:
+        problems, info = hyper_data.release_check(root.resolve(), listed)
+    except hyper_data.SourcesError as error:
+        report.add(SOURCES_REL, 1, str(error))
+        return False
+    except (hyper_data.ConfigError, hyper_data.hyper_licences.LicenceSourceError) as error:
+        raise ConfigError(str(error)) from None
+    except (hyper_data.NewerSchema, hyper_data.GitError, OSError) as error:
+        report.add(SOURCES_REL, 1, f"cannot tell: {error}")
+        report.finish("unknown", EXIT_UNKNOWN)
+        return True
+    report.info = info
+    for text in problems:
+        report.add(SOURCES_REL if text.startswith(SOURCES_REL) else CHANGELOG_REL, line, text)
+    return False
+
+
 def check(root: Path, release: Version | None = None) -> Report:
-    """Check the project at `root`; with `release`, also apply the release rules."""
+    """Check the project at `root`; with `release`, also apply the release rules.
+
+    In a project with SOURCES.yml the data-licence step runs first, and its refusal wins over a
+    later `unknown`.
+    """
     report = Report()
+    if release is not None and (root / SOURCES_REL).is_file() and _data_step(root, release, report):
+        return report
+    refused = bool(report.problems)
+    _check(root, release, report)
+    if refused and report.exit != EXIT_FAIL:
+        report.finish("fail", EXIT_FAIL)
+    return report
+
+
+def _check(root: Path, release: Version | None, report: Report) -> Report:
+    """The README, roadmap and CHANGELOG steps, recording into `report`."""
     rel = roadmap_path(root)
     if release is None:
         report.version_source = version_source(root)
@@ -921,6 +1003,7 @@ def render(report: Report) -> str:
         else:
             out.append(f"version source: {source['version']} ({source['where']})")
     out += [f"warning: {warning}" for warning in report.warnings]
+    out += getattr(report, "info", [])
     out += [f"{report.status}: {p['file']}:{p['line']}: {p['text']}" for p in report.problems]
     if report.status == "pass":
         out.append(

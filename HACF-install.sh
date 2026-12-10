@@ -113,7 +113,7 @@ USAGE
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
-HACF_VERSION="0.6.13"
+HACF_VERSION="0.6.14"
 DEFAULT_REPO_URL="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework.git"
 DEFAULT_BRANCH="main"
 CBM_VERSION="0.12.1"
@@ -251,6 +251,7 @@ INSTALL_VERSION="$HACF_VERSION"   # the manifest's version: the fetched installe
 ANNOUNCED_SHA=""
 INTERACTIVE=false
 UPGRADE_MODE=false
+HAD_MANIFEST=false     # B27: .agents/hacf-manifest.json existed before this run
 SELECTED_IDE_IDS=""
 RECORDED_IDE_IDS=""    # the previous install's manifest `ides` (upgrade only; known ids)
 IDES_FROM_RECORD=false
@@ -1704,6 +1705,7 @@ require_git_root() {
 # ---------------------------------------------------------------------------
 detect_mode() {
   # Upgrade only when HACF itself is here; OpenRig-projected .agents/skills alone is fresh.
+  [ -f "$MANIFEST_REL" ] && HAD_MANIFEST=true
   if [ -f "$MANIFEST_REL" ] || [ -f ".agents/scripts/hypergraph_updater.py" ]; then
     UPGRADE_MODE=true
     echo "🔄  Existing HACF installation detected — running in UPGRADE mode."
@@ -2777,7 +2779,7 @@ run_migration() {
     return 0
   fi
   if ! $MIGRATE; then
-    $UPGRADE_MODE && report "Migration: review it with python3 .agents/scripts/hyper_migrate.py plan"
+    $UPGRADE_MODE && ! $HAD_MANIFEST && report "Migration: review it with python3 .agents/scripts/hyper_migrate.py plan"
     return 0
   fi
   echo "🧳  Migration plan:"

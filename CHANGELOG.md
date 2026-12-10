@@ -7,6 +7,65 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.14] - 2026-12-10
+
+### Added
+- The data-licence guard a project adopts: `hyper_data.py`, `SOURCES.yml`, commit and push checks by git object id, a private store outside the repository, and data-licence lines in the release notes.
+- `.agents/config/safe_licences.yml` and `hyper_licences.py`: one safe-licence list, and `diff` to check a deployed copy of the rule text.
+
+### Changed
+- The licence-first rule covers data and lists BSL-1.0 (Boost) as safe for code and data, and CC BY 4.0 for data with attribution; BUSL (Business Source) stays unsafe.
+- `hyper_readme.py check --release` refuses a release without its data-licence lines in a project with `SOURCES.yml`.
+- `hyper_lore.py validate` reports a CANON record that a CANON record supersedes without a back-link, as a notice.
+
+### Fixed
+- The OpenRig compat test no longer pins the baseline count.
+- The copy test reports compaction as not judged for a project outside its sandbox.
+- The migration hint and detect no longer fire on a project already on HACF.
+
+### Known issues
+- Data guard: for a file with no `SOURCES.yml` entry, the push check sees one path per file, so a file committed under both a guarded and an unguarded path can be missed; a file with a verdict is matched by its git object id under any path.
+- Data guard: submodules and Git LFS object uploads are not guarded; the guard sees an LFS pointer file only.
+- Data guard: it is an accident guard. A clone without HACF's hooks, `--no-verify`, `-c core.hooksPath`, or a tool that pushes with your credentials is not guarded; in a project that has adopted it, `hyper_data.py validate` reports a clone whose hooks differ from the kit's.
+- Data guard: in a repository that once deleted and re-added `SOURCES.yml`, a push by URL is refused; push to a named remote.
+- Data guard: an invalid `SOURCES.yml` on a stale remote-tracking branch blocks pushes until `git fetch --prune` removes it.
+- Data guard: `hash-store --write` and `adopt --from-ts` rewrite `SOURCES.yml` and drop every comment except its leading block.
+- Data guard: no project has adopted it yet, and its push walk was timed on a synthetic repository only.
+- Data guard: a repository that already tracks its own `SOURCES.yml` at the root counts as adopted once the upgrade installs the hooks, so its commits and pushes are checked against that file and refused; rename the file, or set `git config --local hacf.dataGuard off`.
+- Upgrade: the installer replaces a `pre-push` hook that differs from the kit's. In a Git LFS repository, pushes then upload no LFS objects; run `git lfs push <remote> <branch>` after each push.
+- Lore: approving a record that an approved record already supersedes leaves it approved without a back-link; `validate` reports it as a notice.
+
+### Carried
+- Carried: many component ledger descriptions are near the size limit, some nodes list no inputs or outputs, and one component is not resolved cleanly in the code graph.
+- Carried: a consolidated node nested in another hiding its own members on the review page.
+- Carried: the remote review page proposing rounds for a batch over 500 characters.
+- Carried: the review pages at a phone's width, and the raw project path as the terminal page's heading.
+- Carried: the tag on a question for the person being fixed text in the shipped guidance.
+- Carried: an idle point that drains the queue and does not quiesce it.
+- Carried: `slice create --order` appending out of order, which the lint does not report.
+- Carried: proof of the restore order after a compaction.
+- Carried: the on-demand walk under a home folder that is a repository.
+- Carried: heavy processes started outside the scheduler, which it cannot see.
+- Carried: the context guard's daily repeat of "cannot attribute" for an attributed idle seat.
+- Carried: the compact record shared by two rig spec copies with one rig name, and the record a failed rename leaves.
+- Carried: approving a record that an approved record already supersedes sets its back-link, and a retired record can be marked superseded by an approved one (with a decision record).
+- Carried: a push by URL after `SOURCES.yml` was deleted and re-added.
+- Carried: the bootstrap gate script reading the lore validate notice as a difference.
+- Carried: adoption decided by the schema line of `SOURCES.yml`, not by its name.
+- Carried: the upgrade keeping a Git LFS `pre-push` hook's uploads, or reporting that it replaced one.
+- Carried: the stale-hooks message naming the command that refreshes a clone's hooks.
+- Carried: the review of the code-graph resolution component's ledger description.
+- Carried: the auditor filling a slice proof's residue section at each pass.
+
+### Upgrade note
+- Nothing changes in a project until it adopts the guard, except in a repository that already tracks a root `SOURCES.yml` (see Known issues). Without that file, the commit and push hooks give the same output and exit codes as before and start no `python3`.
+- Before upgrading a project, check that `git ls-files -- SOURCES.yml` and `git ls-files ':(attr:filter=lfs)'` both print nothing; if either prints a file, read the two matching Known issues first.
+- The upgrade replaces a `pre-push` or `pre-commit` hook that differs from the kit's, an LFS repository's included, and keeps the old one under `.agents/.backup/<time>/git-hooks/`. In a Git LFS repository, upload LFS objects with `git lfs push <remote> <branch>` after each push: a `git lfs pre-push` line added to the new hook uploads nothing, because the hook has already read git's input.
+- To refresh the hooks in another clone of the project, run `cp .agents/scripts/pre-commit .agents/scripts/pre-push "$(git rev-parse --git-common-dir)/hooks/"` and `chmod +x` both; `--mode=repair` leaves an existing hook in place. Once the project has adopted, `hyper_data.py validate` reports a clone whose hooks differ.
+- A locally edited team `CULTURE.md` keeps its text; `python3 .agents/scripts/hyper_licences.py diff <file>` shows whether its licence lines match this release.
+- Adoption is the data guard checklist in `OPS.md`. A project starts in `warn` (commit check only), and the push guard is on from adoption; switch to `on` after a week, once `inventory` shows nothing `unknown` in HEAD.
+- A data file committed during the `warn` period, even if later deleted, keeps the push refused until you remove it from history; the kit never rewrites history.
+
 ## [0.6.13] - 2026-12-09
 
 ### Added

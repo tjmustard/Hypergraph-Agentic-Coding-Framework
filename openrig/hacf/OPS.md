@@ -565,6 +565,60 @@ directory-name tag is unreadable (`startup/protocol.md`, "Handing work on").
 Hence the rule in `startup/protocol.md`: a seat records its work (a row, NOTES or a handoff) before
 it goes idle.
 
+## The data guard (v0.6.14)
+
+1. **What it is, and what it is not.** An accident guard on `git commit` and `git push`, in clones
+   that have the kit's hooks. It keeps a data file whose licence does not let you publish it out of
+   a commit and out of a push. It does not stop a person who means to: `--no-verify`,
+   `core.hooksPath`, a plain clone without the hooks, or a script that holds the user's credentials
+   all defeat it.
+2. **The switch is adoption.** Nothing runs until `SOURCES.yml` is on some local branch. After
+   that, the phase is `data.guard: warn|on` in the tracked `.agents/local/hacf.yml`.
+   `git config --local hacf.dataGuard off` is the only relaxer: it skips the check and prints a
+   line on every commit and every push. `warn` relaxes commits only; a push is never relaxed by it.
+3. **Adoption, in order.**
+   - `python3 .agents/scripts/hyper_data.py inventory` is read-only: it lists history by git
+     object id and reads no bytes of it.
+   - `hyper_data.py adopt` writes `SOURCES.yml` and the `data:` block in `warn`. Write the
+     `data.paths` globs as `data/**`: a lone `*` matches within one folder only. `adopt` leaves out
+     the kit-owned paths `.mcp.json`, `.claude/**` and `.agents/**` by default, and suggests a glob
+     only when 2 or more data files share a folder.
+   - Record each verdict after a licence-first check of the source's licence statement or landing
+     page, never the file. Take provenance from metadata only, and leave `unknown` for the person
+     when it cannot be found. A research-use or not-covered file goes to the store by a normal
+     commit that deletes it.
+   - Switch `guard` to `on` when `inventory` shows nothing `unknown` in HEAD.
+   - **Every clone that commits runs the HACF upgrade.** `hyper_data.py validate` reports
+     `stale hooks` when a clone's hooks differ from the kit's.
+4. **What a push refuses.** A denied blob reachable from a pushed ref, under any path; an unlisted
+   guarded blob in the new objects; a pushed deletion of `SOURCES.yml`. The deny walk is by git
+   object id, so a blob has one verdict whatever path or name it is committed under. A file ever
+   committed in local-only history, or already published, keeps the push refused while any pushed
+   ref reaches it. Removing it from what is pushed (a history rewrite or a filtered copy) is the
+   person's decision: the kit never rewrites history.
+   - When a remote-tracking ref still points at a `SOURCES.yml` that no longer validates, the way
+     out is `git fetch --prune`.
+   - After `SOURCES.yml` is deleted and added again, a push to a URL (not a named remote) is
+     refused: push to a named remote. A fix is planned (B34, v0.6.15).
+5. **What it does not catch.** An unlisted blob first seen under an unguarded path is not caught
+   (K-2). Submodules and LFS object upload are out of scope.
+6. **The store.** `git config --local hacf.dataStore`, else `~/.hacf-data/<project id>/`, and
+   never inside the repository (a root that contains the repository is refused too).
+   `hyper_data.py resolve <ref>`, `store-report` and `hash-store [--write]` work on it, and read a
+   store file only to hash it. `hash-store --write` rewrites `SOURCES.yml` and keeps only its
+   leading comment block: a comment anywhere else is lost.
+7. **Release lines.** `hyper_data.py release-lines [--mark-absent]` prints one line per case, and
+   they go in the release's `### Data licence` subsection of its CHANGELOG section. A release whose
+   case data is absent passes only when its lines say `data absent, tests skipped`. It is enforced
+   where the kit's release check runs (`hyper_readme.py check --release`), in a project with
+   `SOURCES.yml`.
+8. **The operator's licence-copy check.** After an upgrade, run
+   `python3 .agents/scripts/hyper_licences.py diff <file>` on each rig's deployed CULTURE.md and
+   compact files (exit 0 same, 1 differs).
+9. **A converter's table.** `hyper_data.py adopt --from-ts <table> --repo-prefix <path/>` turns a
+   path and sha256 table into `SOURCES.yml` entries. Like `hash-store --write`, it keeps only
+   `SOURCES.yml`'s leading comment block.
+
 ## Rig env keys are stored when a rig is created (never a seat's step)
 
 A rig-level or member `env:` key reaches a seat from the copy OpenRig stores when it creates the rig
@@ -815,11 +869,14 @@ wait until every lane holder has gone. `cpu_lanes: 1` only stops new `cpu2` jobs
 **Turning on the second CPU lane.** Do these in order, once, and stop at the first failure:
 
 1. **CANON.** The person approves the decision record that succeeds the current host-lanes record.
-2. **Kit gate.** Every project rig that runs `job run` on this host has a `hacf-host.py` with
-   `HACF_HOST_VERSION` 0.6.13 or later, in its rig spec's `bin/` or, without one, in its checkout's
-   `openrig/hacf/bin/`. Check each with `grep -m1 '^HACF_HOST_VERSION' <path>/hacf-host.py`. A
-   v0.6.10 to v0.6.12 kit cannot see the second CPU lane, so three jobs at once are safe only when
-   every such rig passes this gate.
+2. **Kit gate.** Every project rig that runs `job run` on this host has a `hacf-host.py`, in its
+   rig spec's `bin/` or, without one, in its checkout's `openrig/hacf/bin/`. Check each with
+   `grep -m1 '^HACF_HOST_VERSION' <path>/hacf-host.py`. A lane kit (`HACF_HOST_VERSION` 0.6.10 or
+   later) must have `HACF_HOST_VERSION` 0.6.13 or later. A pre-lane kit (0.6.9 or older) is
+   lock-safe: it takes the heavy lock with its legacy `LOCK_EX`, so it never runs beside a lane
+   holder. It is told apart by having no `LOCK_SH` in its `hacf-host.py`, or a
+   `HACF_HOST_VERSION` below 0.6.10. A v0.6.10 to v0.6.12 kit cannot see the second CPU lane, so
+   three jobs at once are safe only when every such rig passes this gate.
 3. **Swap first.** With one lane, read `pswpin` from `/proc/vmstat` every 60 seconds for 24 hours
    (for example the `sh` loop below, which assumes 4 KiB pages and prints kB/s),
    and set `swapin_max_kbps` from a high percentile of the rate. Without the limit, the swap guard

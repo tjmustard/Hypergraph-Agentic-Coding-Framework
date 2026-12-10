@@ -1651,7 +1651,12 @@ class Detect:
         """The files below the cwd, inside its own project only; a match is review.
 
         A cwd in no git work tree may hold other projects, so nothing below it is listed or read.
+        Under the sandbox a cwd outside the fake HOME's parent cannot be looked at at all: that is
+        `not-judged`, which is neither review nor kept, and never adds a key.
         """
+        if self.sandbox and not under(cwd, self.home.parent):
+            self.add("not-judged", f"sandbox: on-demand files below {cwd}", "")
+            return
         if not self.in_work_tree(cwd):
             self.unknown(f"on-demand files below {cwd}", "")
             return
@@ -1809,11 +1814,16 @@ def launch_flags(argv: list[str]) -> list[tuple[str, str]]:
 
 
 def verdict(found: list[tuple[str, str, str]]) -> str:
-    """The one outcome of a seat's findings: any kept, else any review, else added."""
-    for level in ("kept", "review"):
+    """The one outcome of a seat's findings: kept, else review, else not judged, else added.
+
+    `not judged` (a sandbox finding) is not `added`: `decide` adds a key only for `added`, or for
+    `review` with the person's approval, so a `not judged` outcome never adds one.
+    """
+    for level in ("kept", "review", "not-judged"):
         for have, kind, where in found:
             if have == level:
-                return f"{level} ({kind}, {where})" if where else f"{level} ({kind})"
+                word = level.replace("-", " ")
+                return f"{word} ({kind}, {where})" if where else f"{word} ({kind})"
     return "added"
 
 

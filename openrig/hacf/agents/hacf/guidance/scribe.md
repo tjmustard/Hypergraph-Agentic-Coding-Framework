@@ -58,6 +58,9 @@ roadmap file in line with the release. The roadmap file is `docs/ROADMAP.md`, or
    docstring of `.agents/scripts/hyper_readme.py`.
    A README with no `hacf:pitch` marker has not adopted the standard: leave adopting it to the
    person's answer, which the lead passes to you in the row.
+   In a project with SOURCES.yml, the dated section also needs a ### Data licence subsection:
+   paste python3 .agents/scripts/hyper_data.py release-lines (with --mark-absent when the store
+   is not on this machine); never invent a line.
 
    **Citations move with the item.** When a roadmap item moves from Planned to Built, every
    citation it carried under Planned moves with it, in the same format (authors, *journal*,

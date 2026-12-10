@@ -10,7 +10,9 @@ trim (slice OPR.99.0.8.6) that drops a phrase fails here with the role and the r
 
 from __future__ import annotations
 
+import inspect
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -18,6 +20,9 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 RIG_DIR = REPO_ROOT / "openrig" / "hacf"
+sys.path.insert(0, str(REPO_ROOT / ".agents" / "scripts"))
+
+import hyper_licences  # noqa: E402  (the one source of the licence-first lines)
 
 # (name, exact phrase, where it lives today)
 REQUIRED = [
@@ -101,20 +106,27 @@ ROLES = list(
 
 
 def test_culture_has_the_licence_first_section() -> None:
-    """CULTURE.md states the licence-first rule: the sentence, the safe list and the scope."""
+    """CULTURE.md states the licence-first rule: the sentence, the safe lists and the scope."""
     text = (RIG_DIR / "CULTURE.md").read_text(encoding="utf-8")
-    assert "\n## Licence first for third-party code\n" in text
+    # v0.6.14: the heading is renamed (the rule now covers data); a named deliberate change.
+    assert "\n## Licence first for third-party code and data\n" in text
     assert "Don't look at any code unless the license is confirmed safe first." in text
-    assert (
-        "\n- **Safe:** MIT, BSD, Apache-2.0, ISC, Zlib, PSF-2.0, Unlicense, 0BSD or CC0, or a dual "
-        "licence that lets you pick one of them.\n"
-    ) in text
-    assert (
-        "\n- **Not safe:** GPL, LGPL, AGPL, MPL, EUPL, a non-commercial or no-derivatives licence, "
-        "a source-available licence (Commons Clause, BUSL, SSPL), no licence, or one you cannot "
-        "identify. Work from the documentation, the specification or papers only.\n"
-    ) in text
+    # B31: the three bullets are rendered from safe_licences.yml, not pinned here as literals.
+    for line in (
+        hyper_licences.culture_safe_line(),
+        hyper_licences.culture_data_line(),
+        hyper_licences.culture_not_safe_line(),
+    ):
+        assert f"\n{line}\n" in text
+    assert "\nIt covers data too: " in text
     assert "whoever wrote it" in text and "not safe until the person says otherwise" in text
+
+
+def test_the_licence_bullets_are_not_pinned_as_literals() -> None:
+    """B31: a change to safe_licences.yml must not need a hand edit of this file."""
+    source = inspect.getsource(test_culture_has_the_licence_first_section)
+    for literal in ("Zlib", "PSF-2.0", "Unlicense", "Commons Clause", "CC BY 4.0"):
+        assert literal not in source, literal
 
 
 def test_seven_profiles_and_eleven_rules() -> None:

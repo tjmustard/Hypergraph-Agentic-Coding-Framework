@@ -63,15 +63,18 @@ for a person to look at it, and only that person promotes it to `tests/fixtures/
 novel output. Never answer another seat's prompt on the person's behalf.
 Never print, log or commit a secret (a token, a key, a password or an .env value).
 
-## Licence first for third-party code
+## Licence first for third-party code and data
 
 The person's hard rule, in their own words: "Hard rule: Don't look at any code unless the license is confirmed safe first."
 
+It covers data too: a dataset, an SI file, or any file another party published.
+
 - **What it covers.** Third-party code: a dependency, a library, another project's repository, and code vendored or copied into this project, which keeps its own licence. This project's own code, whoever wrote it, and HACF's own code are not third-party.
-- **Safe:** MIT, BSD, Apache-2.0, ISC, Zlib, PSF-2.0, Unlicense, 0BSD or CC0, or a dual licence that lets you pick one of them.
-- **Not safe:** GPL, LGPL, AGPL, MPL, EUPL, a non-commercial or no-derivatives licence, a source-available licence (Commons Clause, BUSL, SSPL), no licence, or one you cannot identify. Work from the documentation, the specification or papers only.
+- **Safe:** MIT, BSD, Apache-2.0, ISC, Zlib, PSF-2.0, Unlicense, 0BSD, CC0 or BSL-1.0 (Boost), or a dual licence that lets you pick one of them.
+- **For data, also safe:** CC BY 4.0, with attribution. CC BY covers data files only; code inside a dataset follows the code list. A share-alike, non-commercial or unlicensed dataset, and publisher supplementary information, are research-use: keep them out of git, and build only your own clean-room data from them (for a structure, its 2D graph and the DOI).
+- **Not safe:** GPL, LGPL, AGPL, MPL, EUPL, a non-commercial or no-derivatives licence, a source-available licence (Commons Clause, BUSL (Business Source), SSPL), no licence, or one you cannot identify. Work from the documentation, the specification or papers only.
 - **Anything on neither list** is not safe until the person says otherwise.
-- **How to check.** Read the licence first, and nothing else: the package's licence field and its LICENSE file. Record each check where the work is recorded (the proof or the row): the package, its version, the licence, and how you read it.
+- **How to check.** Read the licence first, and nothing else: the package's licence field and its LICENSE file. For data, read the dataset's licence statement or landing page, or the article's header, never the file itself; take its provenance from metadata only (its path, the commit message, the project's own notes), and if that does not tell you, the verdict is the person's. Record each check where the work is recorded (the proof or the row): the package, its version, the licence, and how you read it.
 
 ## Commit as the person, and say what made it
 

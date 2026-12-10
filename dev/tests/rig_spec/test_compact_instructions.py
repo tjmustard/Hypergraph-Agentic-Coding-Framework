@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 
 import pytest
 import yaml
@@ -32,10 +33,23 @@ LICENCE_SCOPE = (
     "Third-party code includes vendored or copied-in code; this project's own code, whoever wrote "
     "it, and HACF's code are not third-party."
 )
-LICENCE_SAFE = (
-    "Safe: MIT, BSD, Apache-2.0, ISC, Zlib, PSF-2.0, Unlicense, 0BSD or CC0 (or a dual licence "
-    "offering one); any other licence, or none, is not safe until the person says so."
+LICENCE_DATA = (
+    "It covers data too: never open a third-party data file to judge it; read its licence "
+    "statement or landing page, and keep research-use data out of git."
 )
+
+
+def licence_safe() -> str:
+    """The compact Safe sentence, rendered from the one source (v0.6.14), not typed here."""
+    scripts = str(REPO_ROOT / ".agents" / "scripts")
+    sys.path.insert(0, scripts)
+    try:
+        import hyper_licences
+    finally:
+        sys.path.remove(scripts)
+    return hyper_licences.compact_safe_sentence()
+
+
 SECRET = (
     "A summary never keeps a secret, redacted or not. An answer that holds a secret keeps only its "
     'row id and "contains a secret, see row". Data relayed from another rig keeps only its row id '
@@ -119,7 +133,7 @@ def test_core_carries_every_rule(role: str) -> None:
     """Each REQUIRED phrase and the re-check, never-read, secret and two licence sentences."""
     core = squash(role_text(role).split(TAIL_HEADING, 1)[0])
     assert [n for n, phrase, _where in REQUIRED if squash(phrase) not in core] == []
-    for sentence in (RECHECK, NEVER_READ, SECRET, LICENCE_SCOPE, LICENCE_SAFE):
+    for sentence in (RECHECK, NEVER_READ, SECRET, LICENCE_SCOPE, licence_safe(), LICENCE_DATA):
         assert sentence in core, sentence
 
 
