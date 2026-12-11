@@ -25,11 +25,12 @@
 - remote CPU test runners: allow-listed jobs run on a machine you set up, with local fallback (v0.6.11);
 - lore approval from your phone, drafted warrants, lore consolidation, a per-seat dirty-tree guard and per-seat Compact instructions (v0.6.12);
 - a second CPU heavy lane admitted on measured RAM, off by default, with a kit check and a job report for tuning (v0.6.13);
-- a data-licence guard a project adopts, and one safe-licence list with BSL-1.0 (Boost) (v0.6.14).
+- a data-licence guard a project adopts, and one safe-licence list with BSL-1.0 (Boost) (v0.6.14);
+- OpenRig 0.7.31 accepted, and a remote lore review page that finds the kit's scanner, names no project and takes `--exclude` (v0.6.15).
 <!-- /hacf:pitch -->
 
 <p align="center">
-    <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/releases/latest"><img src="https://img.shields.io/badge/release-v0.6.14-blue" alt="Latest Release"/></a>
+    <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/releases/latest"><img src="https://img.shields.io/badge/release-v0.6.15-blue" alt="Latest Release"/></a>
     <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/stargazers"><img src="https://img.shields.io/github/stars/tjmustard/Hypergraph-Agentic-Coding-Framework?style=social" alt="GitHub stars"/></a>
     <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/blob/main/LICENSE"><img src="https://img.shields.io/github/license/tjmustard/Hypergraph-Agentic-Coding-Framework" alt="License"/></a>
 </p>
@@ -218,6 +219,13 @@ What each release added or changed, oldest first. [CHANGELOG.md](CHANGELOG.md) h
 - Once adopted, every data file in the guarded set needs a recorded licence verdict, checked at commit and at push by git object id.
 - Research-use data is kept in a private store outside the repository, never in git.
 - The licence rule now lists BSL-1.0 (Boost) as safe and covers data. Adoption steps are in `openrig/hacf/OPS.md`.
+
+### OpenRig 0.7.31 and the remote lore page (v0.6.15)
+
+- The remote lore review page finds the payload scanner in the project's checkout or in its rig's live spec, guarded: owned by you, no symlink, not writable by others.
+- The page names the project only as "this project"; the local manifest keeps the name.
+- `--exclude` works with `--remote`, and a node that would move an excluded node is left for the terminal.
+- OpenRig 0.7.31 accepted.
 
 ## ⚡ Get Started
 
@@ -497,7 +505,7 @@ The **HACF state** box is the same whether a seat or you run a stage. Seats neve
 
 - **Get the team spec.** `bash HACF-install.sh --rig` copies it to `openrig/hacf/` in your project (or `--rig=<dir>` elsewhere) and names the rig `<slug>-hacf`. The copy is yours: upgrades never refresh it. Planning, launching and recovering a team are in [docs/OpenRig-Team.md](docs/OpenRig-Team.md); the seats and how work moves are in [openrig/hacf/README.md](openrig/hacf/README.md).
 - **Recommended team view.** `openrig/hacf/bin/view-layout.sh --rig <rig>` arranges a team's Herdr view with the lead on top, the build row, then the spec row; see [Recommended team view](docs/OpenRig-Team.md#recommended-team-view). `view-layout.sh` is deprecated: `openrig/hacf/bin/herdr-view.py --rig <rig>` also fixes the seats' window sizes, reopens a detached view, takes the layout from the rig spec and closes idle shells.
-- **Which OpenRig versions HACF calls.** HACF calls `rig` for two things, `rig proof add` and `rig scope audit`. `.agents/config/openrig_contract.yml` lists the accepted versions, 0.6.13, 0.7.16 and 0.7.21, and one probed range, 0.7.x with x at least 16: an unlisted version in that range is called only after an isolated probe passes. With any other version, HACF writes the OpenRig manifests and proof artifacts itself and prints a warning; with no `rig` on `PATH` it writes them silently.
+- **Which OpenRig versions HACF calls.** HACF calls `rig` for two things, `rig proof add` and `rig scope audit`. `.agents/config/openrig_contract.yml` lists the accepted versions, 0.6.13, 0.7.16, 0.7.21, 0.7.23, 0.7.24, 0.7.26 and 0.7.31, and one probed range, 0.7.x with x at least 16: an unlisted version in that range is called only after an isolated probe passes. With any other version, HACF writes the OpenRig manifests and proof artifacts itself and prints a warning; with no `rig` on `PATH` it writes them silently.
 - **Launching is manual and not covered by HACF's tests.** You start a team yourself with `rig up` (run `--plan` first). HACF recorded one throwaway launch, on OpenRig 0.7.16, with the shipped `permission_policy: builtin:yolo` and `non_interruptive: true`: the seats run with permission prompts off. Other permission modes are untested, and `rig down --delete` leaves `.claude/plugins/openrig-core/` and `.claude/settings.local.json` behind (see the [0.6.1 known issues](CHANGELOG.md#known-issues)).
 - **Maintainer tooling, not installed into projects.** `dev/openrig_compat.sh <version>` checks a new OpenRig release against HACF in isolation, and an optional daily watcher (`dev/openrig_watch.sh`, a systemd user timer) runs it on each new release. The watcher's notifications are settings, `HACF_WATCH_NOTIFY_CMD` and `HACF_WATCH_ROW_DESTINATION`, both unset by default, and its evidence root defaults to `${XDG_STATE_HOME:-~/.local/state}/hacf/evidence`. See [DEVELOPMENT.md](DEVELOPMENT.md#openrig-compatibility).
 
@@ -688,7 +696,7 @@ The engine caps spending per phase (`autonomy.max_budget_usd_per_phase`) and per
 - Host operations: a heavy process started outside the scheduler is invisible to it.
 - The context guard's "cannot attribute" alert can repeat daily for an idle seat whose sample is attributed.
 - Compact instructions have not run on a live seat, the KEEP hook's command has not run inside Claude Code, and that the keys reach a seat only when its rig is created was measured for one key only.
-- A seat's launch line is judged only on OpenRig 0.7.30; on any other version it reads `review (unknown-source)` and nothing is added.
+- A seat's launch line is judged only on OpenRig 0.7.30; on 0.7.31, the newest accepted version, as on any other, it reads `review (unknown-source)` and nothing is added.
 - Two rig spec copies with one rig name share one compact record, and a failed installer rename leaves a record for a missing copy.
 - `HACF-install.sh --rig` adds the system-prompt key only; the hook stays `review` until `apply` runs on the launched rig.
 - Lore: a remote apply prompt the person refuses leaves its single-use 300 s ticket bound to that batch and those bytes.
@@ -702,6 +710,8 @@ The engine caps spending per phase (`autonomy.max_budget_usd_per_phase`) and per
 - Data guard: a repository that already tracks its own `SOURCES.yml` at the root counts as adopted once the upgrade installs the hooks, so its commits and pushes are checked against that file and refused; rename the file, or set `git config --local hacf.dataGuard off`.
 - Upgrade: the installer replaces a `pre-push` hook that differs from the kit's. In a Git LFS repository, pushes then upload no LFS objects; run `git lfs push <remote> <branch>` after each push.
 - Lore: approving a record that an approved record already supersedes leaves it approved without a back-link; `validate` reports it as a notice.
+- Lore: on the remote review page, an offered node's `supersedes` or `relates to` row can show the bare id of a node left off with `--exclude`; that node's title, body and effects are not on the page.
+- Lore: the remote review page shows node text as written, so a node whose text names a private item keeps the page refused until it is left off with `--exclude`.
 - **Per-seat models** (v0.6.6): build-execute (`claude-sonnet-5-5`, medium) and desk-scribe (`claude-haiku-5-5`) ship as tiered defaults because they held in the H5 experiment; every other seat, including orch-lead, stays on `claude-opus-5-5`. The result is directional, in API list-price dollars, not the bill (`dev/telemetry/h5-v066.md`). The shipped model ids age while HACF is parked: override a retired id in `overrides.yml`. A fresh `rig up` runs each seat on the harness default until the commands seat-config-upgrade prints are run, and restoring to v0.6.5 leaves `overrides.yml`, which v0.6.5 does not read.
 - **Live seats' first-turn context** (about 48.7k-50.4k tokens) is above the headless probe's 36.9k-41.9k; not re-measured in v0.6.6.
 
@@ -740,6 +750,7 @@ The plan is kept in [docs/ROADMAP.md](docs/ROADMAP.md).
 - v0.6.12: lore approval from a phone (single node and batch), drafted warrants, lore consolidation, the per-seat dirty-tree guard, per-seat Compact instructions, and the carried fixes
 - v0.6.13: a second CPU heavy lane (off by default), co-holders admitted on measured RAM, the kit check and the operator's job report, and fixes to two-lane admission and nested jobs
 - v0.6.14: a data-licence guard a project adopts (SOURCES.yml, commit and push checks by git object id, a private store, data-licence lines in the release notes), one safe-licence list with BSL-1.0 (Boost), and three carried fixes
+- v0.6.15: OpenRig 0.7.31 accepted, and the remote lore review page finds the kit's scanner, names no project and takes `--exclude`
 
 ### Planned
 

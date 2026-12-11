@@ -1,6 +1,6 @@
-"""No document promises a version for an item v0.6.6 to v0.6.14 deferred (OPR.0.6.6.1 to .14.1).
+"""No document promises a version for an item v0.6.6 to v0.6.15 deferred (OPR.0.6.6.1 to .15.1).
 
-The README and the CHANGELOG's `[Unreleased]` and `[0.6.14]` to `[0.6.6]` sections may name a
+The README and the CHANGELOG's `[Unreleased]` and `[0.6.15]` to `[0.6.6]` sections may name a
 deferred item but never pair one with a `v0.6.` or `v0.7.` version as a target.
 A "line" here is one bullet (a bullet and its wrapped continuation lines). Released sections
 (`[0.6.5]` and older) are history and are not scanned. `docs/ROADMAP.md` is deliberately not
@@ -137,6 +137,12 @@ DEFERRED = (
     re.compile(r"stale-hooks message naming the command"),
     re.compile(r"code-graph resolution component's ledger description"),
     re.compile(r"auditor filling a slice proof's residue"),
+    # v0.6.15's deferrals and carried items (OPR.0.6.15.1)
+    re.compile(r"bare id of a node left off with `--exclude`"),  # Known issue
+    re.compile(r"shows node text as written"),
+    re.compile(r"on 0\.7\.31, the newest accepted version"),
+    re.compile(r"restricted data published before adoption"),  # Carried
+    re.compile(r"rule that holds a job, not only the resource"),
 )
 TARGET = re.compile(r"\bv0\.[67]\.\d+")
 
@@ -160,12 +166,12 @@ def _bullets(text: str) -> list[str]:
 
 
 def _changelog_sections() -> str:
-    """The `[Unreleased]` and `[0.6.14]` to `[0.6.6]` sections of the CHANGELOG."""
+    """The `[Unreleased]` and `[0.6.15]` to `[0.6.6]` sections of the CHANGELOG."""
     text = CHANGELOG.read_text(encoding="utf-8")
     start = text.index("## [Unreleased]")
     end = text.index("## [0.6.5]")
     section = text[start:end]
-    assert all(f"## [0.6.{n}]" in section for n in (14, 13, 12, 11, 10, 9, 8, 7, 6))
+    assert all(f"## [0.6.{n}]" in section for n in (15, 14, 13, 12, 11, 10, 9, 8, 7, 6))
     return section
 
 

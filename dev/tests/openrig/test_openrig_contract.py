@@ -105,7 +105,7 @@ def test_malformed_contract_falls_back(tmp_path: Path, case: str) -> None:
         path.write_text(CASES[case], encoding="utf-8")
     contract = hyper_openrig.load_contract(path)
     _assert_fallback(contract, path)
-    assert hyper_openrig.contract_rig_version(contract) == "0.7.26"
+    assert hyper_openrig.contract_rig_version(contract) == "0.7.31"
 
 
 def test_missing_contract_falls_back(tmp_path: Path) -> None:
@@ -209,7 +209,7 @@ def test_watcher_entry_does_not_move_rig_version(tmp_path: Path) -> None:
 
 
 def test_shipped_contract() -> None:
-    """The shipped file parses as `file`: six person entries and one range."""
+    """The shipped file parses as `file`: seven person entries and one range."""
     contract = hyper_openrig.load_contract(SHIPPED)
     assert contract.source == "file" and contract.warning is None
     people = [e for e in contract.accepted if e.accepted_by == "person"]
@@ -220,6 +220,7 @@ def test_shipped_contract() -> None:
         "0.7.23",
         "0.7.24",
         "0.7.26",
+        "0.7.31",
     ]
     assert all(e.integrity.startswith("sha512-") and e.verdict for e in people)
     assert contract.range == ((0, 7, 16),)
@@ -275,6 +276,11 @@ def test_the_0_7_26_baseline_holds_the_agy_harness_and_a_review() -> None:
     _assert_reviewed_baseline("0.7.26")
 
 
+def test_the_0_7_31_baseline_holds_the_agy_harness_and_a_review() -> None:
+    """The 0.7.31 baseline is complete and private-path free (R156, OPR.99.0.28.1)."""
+    _assert_reviewed_baseline("0.7.31")
+
+
 def _show(*args: str) -> subprocess.CompletedProcess:
     # No `rig` on PATH: `contract show` resolves rig (slice 2), and tests never run the host's.
     dirs = os.environ.get("PATH", "").split(os.pathsep)
@@ -289,7 +295,7 @@ def _show(*args: str) -> subprocess.CompletedProcess:
 
 
 MARKER = "HACF_COMPAT_WATCHER_VERSIONS"
-PERSON_PINNED = ["0.6.13", "0.7.16", "0.7.21", "0.7.23", "0.7.24", "0.7.26"]
+PERSON_PINNED = ["0.6.13", "0.7.16", "0.7.21", "0.7.23", "0.7.24", "0.7.26", "0.7.31"]
 
 
 def _version_key(version: str) -> tuple[int, ...]:
@@ -356,7 +362,7 @@ def test_check_accepted_cases() -> None:
     assert check_accepted([*PEOPLE, _entry("0.7.22", "watcher")], "0.7.22,0.7.22") is not None
     assert check_accepted([*PEOPLE[:2], _entry("0.7.21", "watcher")], "0.7.21") is not None
     assert check_accepted([*PEOPLE, _entry("0.7.22", "person")], "0.7.22") is not None
-    assert highest_person(PERSON_PINNED) == "0.7.26"
+    assert highest_person(PERSON_PINNED) == "0.7.31"
 
 
 def test_contract_show() -> None:
@@ -370,8 +376,9 @@ def test_contract_show() -> None:
     assert "verdict: openrig-compat-0.7.23-20261126T044840Z" in proc.stdout
     assert "verdict: openrig-compat-0.7.24-20261127T143203Z" in proc.stdout
     assert "verdict: openrig-compat-0.7.26-20261129T142951Z" in proc.stdout
+    assert "verdict: openrig-compat-0.7.31-20261210T144718Z" in proc.stdout
     assert "range: 0.7.x (x >= 16)" in proc.stdout
-    assert "RIG_VERSION: 0.7.26" in proc.stdout
+    assert "RIG_VERSION: 0.7.31" in proc.stdout
 
     proc = _show("--json")
     assert proc.returncode == 0, proc.stderr

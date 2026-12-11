@@ -42,7 +42,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import NamedTuple
 
-ENTRY_VERSION = "0.6.14"  # the release bumps it with HACF_VERSION
+ENTRY_VERSION = "0.6.15"  # the release bumps it with HACF_VERSION
 PROTO = 1
 DEFAULT_CONFIG = "/usr/local/libexec/hacf-runner/config.json"
 

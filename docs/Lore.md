@@ -132,17 +132,31 @@ lists the project.
    root under `projects`. The list is empty by default. Do not list a project whose lore must not leave the
    machine.
 2. **Make the page.** From that project, run `hyper_lore.py review-page --remote [--drafts <file>]
-   [--max N]`. It writes one page for that one project, which it names by its rig name and never by a path,
-   and a manifest that stays on your machine. It writes nothing when the payload scan finds something or
-   cannot run, or when a path the page would show is on the never-read list.
+   [--max N] [--exclude <id>]...`. It writes one page for that one project, which it names only as "this
+   project", never by its rig name or a path, and a manifest that stays on your machine and keeps the rig
+   name. It writes nothing when the payload scan finds something or cannot run, or when a path the page
+   would show is on the never-read list. The scanner is `--scanner`, else `$HACF_PAYLOAD_SCAN`, else the
+   repository's `openrig/hacf/bin/hacf-payload-scan.py`, else the one in the rig's live spec,
+   `<OpenRig home>/specs/<rig>/bin/` (`$OPENRIG_HOME`, else `~/.openrig`). Each folder and file on either
+   default path must be a real one, owned by you and not writable by others, and the live spec's `rig.yaml`
+   must name the rig; otherwise the page is refused, naming only the check that failed. The live spec is
+   found at `<OpenRig home>/specs/<rig>/` whatever `rig specs ls` reports, where `<rig>` is the project's
+   `lore_review_remote` name; a project whose spec dir has another name is refused (no scanner found) until
+   `host.yml` names it. A node whose own text the scan refuses can be left off with `--exclude <id>` and
+   decided in the terminal: it is then on no part of the page, its export, the manifest or the batch
+   record.
 3. **Publish it.** The advisor publishes the page unchanged as a private page. HACF itself sends nothing
-   anywhere.
+   anywhere. Publish the page under its own title (`Lore review <batch id>`) and batch id only. Never name
+   the project in the published page's title, in the message or row that carries its link, or in a renamed
+   file: the scan does not see those.
 4. **Decide.** You choose each node individually: approve, reject, modify or clarify. Nothing is
    pre-selected and nothing selects all. The page lists what approving each node also moves. Each decision
    needs your own warrant, or that node's drafted warrant copied with its "Use draft" button; for modify
-   and clarify the box asks what should change or what is unclear. Three kinds of node stay in the
-   terminal: one with a pending single-node request, one that would supersede or retire a node you decided
-   yourself, and one whose body, or an effect's body, is missing or unusable.
+   and clarify the box asks what should change or what is unclear. Four kinds of node stay in the
+   terminal: one that would supersede or retire a node left off with `--exclude`, or holds one as a
+   member; one with a pending single-node request; one that would supersede or retire a node you decided
+   yourself; and one whose body, or an effect's body, is missing or unusable. A `--drafts` draft for an
+   excluded node, or for a node sent to the terminal that way, is dropped with a notice.
 5. **Paste.** Press "Copy decisions" and paste into the project's lore session (see above). Its agent saves
    the paste unchanged to `.agents/state/lore/remote/<batch_id>.decisions.json`. That is the only place the
    decisions file goes; `.agents/state/lore/review-exports/` belongs to the terminal path. The agent then

@@ -25,10 +25,13 @@ each release.
 - v0.6.12: lore approval from a phone (single node and batch), drafted warrants, lore consolidation, the per-seat dirty-tree guard, per-seat Compact instructions, and the carried fixes
 - v0.6.13: a second CPU heavy lane (off by default), co-holders admitted on measured RAM, the kit check and the operator's job report, and fixes to two-lane admission and nested jobs
 - v0.6.14: a data-licence guard a project adopts (SOURCES.yml, commit and push checks by git object id, a private store, data-licence lines in the release notes), one safe-licence list with BSL-1.0 (Boost), and three carried fixes
+- v0.6.15: OpenRig 0.7.31 accepted, and the remote lore review page finds the kit's scanner, names no project and takes `--exclude`
 
 ## Planned
 
-- v0.6.15: the lore approval back-link and the items carried from v0.6.14
+- v0.6.16: the lore approval back-link and the items carried from v0.6.15
+  - Carried: a data-guard record for restricted data published before adoption that is kept and not rewritten.
+  - Carried: the heavy-job status naming the rule that holds a job, not only the resource.
   - Carried: approving a record that an approved record already supersedes sets its back-link, and a retired record can be marked superseded by an approved one (with a decision record).
   - Carried: a push by URL after `SOURCES.yml` was deleted and re-added.
   - Carried: the bootstrap gate script reading the lore validate notice as a difference.

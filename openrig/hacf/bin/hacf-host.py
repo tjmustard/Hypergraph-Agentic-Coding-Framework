@@ -284,7 +284,7 @@ AT_REST = frozenset({"compiled", "audited", "superseded"})
 FRONTMATTER_RE = re.compile(r"^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?=\r?\n|$)")
 SESSION_RE = re.compile(r"[A-Za-z0-9._-]+@[A-Za-z0-9._-]+")
 STATE_SCHEMA_RE = re.compile(r"hacf\.host/v([0-9]+)")
-HACF_HOST_VERSION = "0.6.14"  # the release bumps it with HACF_VERSION; guards the installed copy
+HACF_HOST_VERSION = "0.6.15"  # the release bumps it with HACF_VERSION; guards the installed copy
 TICK_INTERVAL_S = 120  # the timer's period
 TIMEOUT_PARK_S = 300  # TimeoutStartSec's share for a park: its snapshot and `rig down` (P75 a)
 TIMEOUT_MARGIN_S = 60

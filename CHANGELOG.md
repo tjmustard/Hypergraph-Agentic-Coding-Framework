@@ -7,6 +7,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.15] - 2026-12-11
+
+### Added
+- OpenRig 0.7.31 is accepted by the person, with its compat baseline (no watched change against 0.7.26; its help adds `--derived` and `--with-queue` to `scope slice ls`, which HACF does not use).
+- A NOTICE beside the OpenRig compat fixtures, with OpenRig's licence text.
+
+### Fixed
+- The remote lore review page finds an installed project's payload scanner in its rig's live spec (guarded: owned by you, no symlink, not writable by others), names the project only as "this project" (the local manifest keeps the rig name), and takes `--exclude`; a node that would move an excluded node is left for the terminal.
+
+### Known issues
+- Lore: on the remote review page, an offered node's `supersedes` or `relates to` row can show the bare id of a node left off with `--exclude`; that node's title, body and effects are not on the page.
+- Lore: the remote review page shows node text as written, so a node whose text names a private item keeps the page refused until it is left off with `--exclude`.
+- A seat's launch line is judged only on OpenRig 0.7.30; on 0.7.31, the newest accepted version, as on any other, it reads `review (unknown-source)` and nothing is added.
+- Data guard: for a file with no `SOURCES.yml` entry, the push check sees one path per file, so a file committed under both a guarded and an unguarded path can be missed; a file with a verdict is matched by its git object id under any path.
+- Data guard: submodules and Git LFS object uploads are not guarded; the guard sees an LFS pointer file only.
+- Data guard: it is an accident guard. A clone without HACF's hooks, `--no-verify`, `-c core.hooksPath`, or a tool that pushes with your credentials is not guarded; in a project that has adopted it, `hyper_data.py validate` reports a clone whose hooks differ from the kit's.
+- Data guard: in a repository that once deleted and re-added `SOURCES.yml`, a push by URL is refused; push to a named remote.
+- Data guard: an invalid `SOURCES.yml` on a stale remote-tracking branch blocks pushes until `git fetch --prune` removes it.
+- Data guard: `hash-store --write` and `adopt --from-ts` rewrite `SOURCES.yml` and drop every comment except its leading block.
+- Data guard: no project has adopted it yet, and its push walk was timed on a synthetic repository only.
+- Data guard: a repository that already tracks its own `SOURCES.yml` at the root counts as adopted once the upgrade installs the hooks, so its commits and pushes are checked against that file and refused; rename the file, or set `git config --local hacf.dataGuard off`.
+- Upgrade: the installer replaces a `pre-push` hook that differs from the kit's. In a Git LFS repository, pushes then upload no LFS objects; run `git lfs push <remote> <branch>` after each push.
+- Lore: approving a record that an approved record already supersedes leaves it approved without a back-link; `validate` reports it as a notice.
+
+### Carried
+- Carried: approving a record that an approved record already supersedes sets its back-link, and a retired record can be marked superseded by an approved one (with a decision record).
+- Carried: a push by URL after `SOURCES.yml` was deleted and re-added.
+- Carried: the bootstrap gate script reading the lore validate notice as a difference.
+- Carried: adoption decided by the schema line of `SOURCES.yml`, not by its name.
+- Carried: the upgrade keeping a Git LFS `pre-push` hook's uploads, or reporting that it replaced one.
+- Carried: the stale-hooks message naming the command that refreshes a clone's hooks.
+- Carried: the review of the code-graph resolution component's ledger description.
+- Carried: the auditor filling a slice proof's residue section at each pass.
+- Carried: many component ledger descriptions are near the size limit, some nodes list no inputs or outputs, and one component is not resolved cleanly in the code graph.
+- Carried: a consolidated node nested in another hiding its own members on the review page.
+- Carried: the remote review page proposing rounds for a batch over 500 characters.
+- Carried: the review pages at a phone's width, and the raw project path as the terminal page's heading.
+- Carried: the tag on a question for the person being fixed text in the shipped guidance.
+- Carried: an idle point that drains the queue and does not quiesce it.
+- Carried: `slice create --order` appending out of order, which the lint does not report.
+- Carried: proof of the restore order after a compaction.
+- Carried: the on-demand walk under a home folder that is a repository.
+- Carried: heavy processes started outside the scheduler, which it cannot see.
+- Carried: the context guard's daily repeat of "cannot attribute" for an attributed idle seat.
+- Carried: the compact record shared by two rig spec copies with one rig name, and the record a failed rename leaves.
+- Carried: a data-guard record for restricted data published before adoption that is kept and not rewritten.
+- Carried: the heavy-job status naming the rule that holds a job, not only the resource.
+
+### Upgrade note
+- The remote lore review page finds its scanner with no flag only after both halves of this upgrade: the installer's upgrade of `.agents/` brings the new `hyper_lore.py`, and the rig's kit upgrade brings the scanner to its live spec's `bin/`. Until both are done, pass `--scanner` or set `HACF_PAYLOAD_SCAN`.
+- With neither, `review-page --remote` looks in the project's `openrig/hacf/bin/`, then in the rig's live spec, `specs/<rig>/bin/` under the OpenRig home, where `<rig>` is the name `host.yml` `lore_review_remote` maps to the project. It refuses, naming the failed check, if the scanner or a folder on its path is not owned by you, is a symlink or is writable by others.
+- The published page reads "this project" and does not name the project; the local manifest does, and an apply of another project's batch is refused. A batch made before the upgrade still applies.
+- `--exclude <id>` now works with `--remote`. An excluded node stays as it is; decide it in the terminal.
+- OpenRig 0.7.31 is accepted, so a host on 0.7.31 calls `rig` without the range probe.
+
 ## [0.6.14] - 2026-12-10
 
 ### Added

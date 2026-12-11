@@ -429,3 +429,35 @@ def test_old_records_and_the_new_key_validate(host: Host) -> None:
     (host.a.path / GRAPH).write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
     done = run(host, ["validate"])
     assert done.returncode == 1 and "effects_shown" in done.stdout + done.stderr
+
+
+def test_t9_a_neutral_label_page_applies_and_stays_bound_to_its_project(host: Host) -> None:
+    """T9 (v0615): the page says "this project"; a manifest made for another rig still refuses.
+
+    The same batch, its manifest's `project` changed to another rig (and its hash and the
+    decisions' manifest_sha256 recomputed so only the project differs), refuses with the existing
+    message; restored byte for byte, it applies.
+    """
+    standard(host)
+    batch_id, path = ready(host)
+    page = (host.tmp / "remote.html").read_text(encoding="utf-8")
+    assert f"<p>Lore for this project. Batch {batch_id}, made " in page
+    assert '"project": "this project"' in page and "rig-a" not in page
+    manifest_path = host.a.path / REMOTE / f"{batch_id}.manifest.json"
+    original_manifest, original_decisions = manifest_path.read_bytes(), path.read_bytes()
+    stored = json.loads(original_manifest)
+    assert stored["project"] == "rig-a"
+    changed = {**stored, "project": "other-rig"}
+    core = {k: v for k, v in changed.items() if k not in ("page_sha256", "export_sha256")}
+    canonical = json.dumps(core, sort_keys=True, separators=(",", ":"))
+    decisions = json.loads(original_decisions)
+    decisions["manifest_sha256"] = hashlib.sha256(canonical.encode()).hexdigest()
+    manifest_path.write_text(json.dumps(changed, indent=2) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(decisions, indent=2), encoding="utf-8")
+    assert_refused(host, batch_id, path, "the manifest was made for another project")
+    manifest_path.write_bytes(original_manifest)
+    path.write_bytes(original_decisions)
+    hook(host, batch_id, path)
+    done = run(host, args(batch_id, path))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert node(host.a, "ADR-0001")["status"] == "CANON"

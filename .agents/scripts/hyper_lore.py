@@ -29,7 +29,7 @@ CLI:
     review-page [--all-projects] [--out <file>] [--ttl-hours 24] [--exclude <id>]...
                 [--drafts <file>]       (LORE_DRAFT_WARRANT, on)
     review-page --remote [--drafts <file>] [--max <n>] [--out <file>] [--ttl-hours 24]
-                [--scanner <file>]      (LORE_REMOTE_BATCH, on)
+                [--exclude <id>]... [--scanner <file>]      (LORE_REMOTE_BATCH, on)
     review-check <export.json>                       (read-only; prints the apply-review line)
     apply-outbox <dir>
     sync
@@ -188,18 +188,27 @@ Review page (`review-page`; not gated: it changes no node):
   {id: {member: status}}; apply-review skips a consolidated node whose members drifted.
 
 Remote review page (`review-page --remote`; LORE_REMOTE_BATCH, on; writes no node):
-- For the one project host.yml `lore_review_remote` lists (its rig name is the page's only name
-  for it; never --all-projects). It offers every PROPOSED node with approve, reject, modify or
-  clarify, lists each node's effects (what approving also supersedes or retires, bound to each
-  target's status and body sha) and the phone-prompt lines, and warns when the chosen batch would
-  not fit REMOTE_REASON_MAX (500) characters. A node with a pending request, or an effect on an
-  `origin: user-decision` node, is listed under "Decide these in your terminal" with no control.
+- For the one project host.yml `lore_review_remote` lists (never --all-projects). The page and its
+  export name it only as "this project" (REMOTE_PAGE_LABEL, fixed); the local manifest keeps the
+  rig name, which binds apply-review to the project. It offers every PROPOSED node with approve,
+  reject, modify or clarify, lists each node's effects (what approving also supersedes or
+  retires, bound to each target's status and body sha) and the phone-prompt lines, and warns when
+  the chosen batch would not fit REMOTE_REASON_MAX (500) characters. A node with a pending
+  request, or an effect on an `origin: user-decision` node, is listed under "Decide these in your
+  terminal" with no control.
+- `--exclude <id>` (repeatable) leaves a node off the page, the export, the manifest and the batch
+  record (`notice: --exclude <id>: not on the page` for an id that is not a PROPOSED node); a node
+  that would supersede or retire an excluded one, or holds it as a member, is listed for the
+  terminal, and a draft for either is dropped with a notice.
 - `--drafts <file>` ({id: one sentence}) shows each node's draft read-only beside "Use draft";
   `--max <n>` keeps the first n nodes. The page builds hacf.lore-review-decisions/v1 to copy; it
   has no save, no storage, no network. No root, path, user name or nonce is on the page.
 - A path the page would show that a never-read line matches refuses (the line number only), and
-  nothing is written without a `clean` scan by hacf-payload-scan.py (--scanner, else
-  $HACF_PAYLOAD_SCAN, else <repo>/openrig/hacf/bin/hacf-payload-scan.py).
+  nothing is written without a `clean` scan by hacf-payload-scan.py: --scanner, else a non-empty
+  $HACF_PAYLOAD_SCAN (a missing one refuses), else <repo>/openrig/hacf/bin/ when <repo>/openrig
+  exists, else <OpenRig home>/specs/<rig>/bin/ when that spec dir exists and its rig.yaml names
+  the rig; every component of either must be a real dir or file owned by this user and not
+  writable by others, or the page is refused naming only the failed guard.
 - It writes the page and `.agents/state/lore/remote/<batch>.manifest.json` (local, 0600) and the
   usual batch record. The embedded strings keep `{N}` (count of chosen nodes) and `{S}` (o own
   words, d the node's draft) for the page to fill; lines are joined with a newline.
@@ -284,6 +293,7 @@ import os
 import re
 import secrets
 import shlex
+import stat
 import subprocess
 import sys
 import tarfile
@@ -387,6 +397,10 @@ REMOTE_REL = ".agents/state/lore/remote"
 REMOTE_REASON_MAX = 500
 REMOTE_CHOICES = (("approve", "a"), ("reject", "r"), ("modify", "m"), ("clarify", "c"))
 REMOTE_TITLE_MAX = 120
+# Fixed, never configurable: the only name the remote page and its export give the project (the
+# local manifest keeps the rig name). No caller can pass a name in, so none reaches the page.
+REMOTE_PAGE_LABEL = "this project"
+REMOTE_EXCLUDED_EFFECT = "it would change a node left off with --exclude"
 DRAFT_OFF = (
     "refused: drafted warrants are not enabled yet (the release enables them after the person "
     "approves the gate decision)"
@@ -4973,8 +4987,14 @@ class _RemoteNode(NamedTuple):
     bound: list[dict]  # [{id, title, kind, status, sha}]
 
 
-def _load_drafts(path: str, nodes: dict[str, dict]) -> dict[str, str]:
-    """Read {id: sentence}; each must be for a node on the page and pass slice 08's draft rules."""
+def _load_drafts(
+    path: str, nodes: dict[str, dict], dropped: frozenset = frozenset()
+) -> dict[str, str]:
+    """Read {id: sentence}; each must be for a node on the page and pass slice 08's draft rules.
+
+    A draft for an id in `dropped` (the remote page's --exclude: excluded, or sent to the
+    terminal because it would move an excluded node) is left out with a notice instead.
+    """
     try:
         data = json.loads(Path(path).read_bytes().decode("utf-8"))
     except (OSError, UnicodeDecodeError, ValueError) as exc:
@@ -4984,6 +5004,9 @@ def _load_drafts(path: str, nodes: dict[str, dict]) -> dict[str, str]:
     drafts = {}
     for node_id, text in data.items():
         shown = _printable(str(node_id))
+        if node_id in dropped:
+            print(f"notice: --drafts: draft for {shown} dropped (not offered with --exclude)")
+            continue
         if node_id not in nodes:
             raise UsageError(f"refused: draft for {shown}: not a node on the page")
         if not isinstance(text, str):
@@ -5019,9 +5042,17 @@ def _canonical(value: Any) -> str:
 
 
 def _remote_entries(
-    top: Path, data: dict, project: _PageProject, never: list[tuple[int, str]]
+    top: Path,
+    data: dict,
+    project: _PageProject,
+    never: list[tuple[int, str]],
+    exclude: frozenset = frozenset(),
 ) -> tuple[list[_RemoteNode], list[tuple[str, str, str]]]:
-    """Split the PROPOSED nodes into (offered, [(id, title, reason) for the terminal])."""
+    """Split the PROPOSED nodes into (offered, [(id, title, reason) for the terminal]).
+
+    An id in `exclude` is already off the page; its paths are not shown, so not checked, and a
+    node that would supersede or retire it, or holds it as a member, goes to the terminal.
+    """
     index = node_map(data)
     offered: list[_RemoteNode] = []
     terminal: list[tuple[str, str, str]] = []
@@ -5034,11 +5065,15 @@ def _remote_entries(
         ]
         shown += _anchor_list(node, "anchors", "files")
         for member, _, _ in project.nested.get(node_id, []):
+            if member.get("id") in exclude:
+                continue
             shown.append((member.get("pointer") or {}).get("path"))
             shown += _anchor_list(member, "anchors", "files")
         for _, target in [("supersedes", t) for t in effects["supersedes"]] + [
             ("retires", t) for t in effects["retires"]
         ]:
+            if target in exclude:
+                continue
             pointer = index.get(target, {}).get("pointer")
             shown.append(pointer.get("path") if isinstance(pointer, dict) else None)
             shown += _anchor_list(index.get(target, {}), "anchors", "files")
@@ -5056,7 +5091,10 @@ def _remote_entries(
         targets = [("supersedes", t) for t in effects["supersedes"]]
         targets += [("retires", t) for t in effects["retires"]]
         reason = None
-        if body is None or node_id not in project.shas:
+        members = [member.get("id") for member, _, _ in project.nested.get(node_id, [])]
+        if any(t in exclude for _, t in targets) or any(m in exclude for m in members):
+            reason = REMOTE_EXCLUDED_EFFECT
+        elif body is None or node_id not in project.shas:
             reason = "its body file is missing or unusable"
         elif _has_pending(top, node_id):
             reason = "a single-node approval request is pending"
@@ -5143,7 +5181,6 @@ def _remote_node_html(item: _RemoteNode, index: int, draft: str | None) -> str:
 
 
 def render_remote_page(
-    label: str,
     offered: list[_RemoteNode],
     terminal: list[tuple[str, str, str]],
     meta: dict,
@@ -5167,7 +5204,7 @@ def render_remote_page(
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f"<title>Lore review {meta['batch_id']}</title>\n"
         f"<style>{REMOTE_STYLE}</style>\n</head>\n<body>\n<header>\n<h1>Lore review</h1>\n"
-        f"<p>Project {_page_text(label)}. Batch {meta['batch_id']}, made "
+        f"<p>Lore for {_page_text(REMOTE_PAGE_LABEL)}. Batch {meta['batch_id']}, made "
         f"{_page_text(meta['created_at'])}, expires {_page_text(meta['expires_at'])}.</p>\n"
         f'<p><output id="counter">0 chosen of {len(offered)}</output> '
         '<output id="length"></output></p>\n'
@@ -5188,17 +5225,127 @@ def render_remote_page(
     )
 
 
-def _scan_remote(page_text: str, export_text: str, scanner: str | None, top: Path) -> None:
+_SCANNER_NAME = "hacf-payload-scan.py"
+_RIG_YAML_MAX = 1 << 20
+
+
+def _component_fault(path: Path, kind: str) -> str | None:
+    """Check one component by lstat: None if absent, else "" when it passes or a fixed fault."""
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return "cannot be checked"
+    if stat.S_ISLNK(info.st_mode):
+        return "is a symlink"
+    if kind == "dir" and not stat.S_ISDIR(info.st_mode):
+        return "is not a directory"
+    if kind == "file" and not stat.S_ISREG(info.st_mode):
+        return "is not a regular file"
+    if info.st_uid != os.getuid():
+        return "is not owned by this user"
+    if info.st_mode & stat.S_IWOTH:
+        return "is writable by others"
+    return ""
+
+
+def _home_fault(path: Path) -> str | None:
+    """Check the OpenRig home or its specs dir by stat (links followed): as _component_fault."""
+    try:
+        info = os.stat(path)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return "cannot be checked"
+    if not stat.S_ISDIR(info.st_mode):
+        return "is not a directory"
+    if info.st_uid != os.getuid():
+        return "is not owned by this user"
+    if info.st_mode & stat.S_IWOTH:
+        return "is writable by others"
+    return ""
+
+
+def _kit_scanner(top: Path, rig: str) -> tuple[str | None, str | None]:
+    """Return (path, None), (None, fault) or (None, None): the kit's scanner, by layout.
+
+    Candidate 1 is the repo layout <top>/openrig/hacf/bin/, tried only if <top>/openrig exists;
+    candidate 2 is the rig's live spec <OpenRig home>/specs/<rig>/bin/, tried only if
+    specs/<rig> exists, and only when its rig.yaml names this rig. Every component is a real dir
+    or file owned by this user and not writable by others (group-writable is allowed). A fault is
+    a fixed string: it never holds a path, the rig name or rig.yaml's name.
+    """
+    where = "the repo's kit"
+    parts = (("openrig", "dir", "openrig dir"), ("hacf", "dir", "hacf dir"))
+    parts += (("bin", "dir", "bin dir"), (_SCANNER_NAME, "file", "scanner"))
+    path = top
+    for name, kind, shown in parts:
+        path = path / name
+        fault = _component_fault(path, kind)
+        if fault is None:
+            break
+        if fault:
+            return None, f"{where} {shown} {fault}"
+    else:
+        return str(path), None
+    where = "the rig spec's"
+    value = os.environ.get("OPENRIG_HOME", "")
+    home = Path(value) if value and os.path.isabs(value) else Path.home() / ".openrig"
+    for path, shown in ((home, "OpenRig home"), (home / "specs", "specs dir")):
+        fault = _home_fault(path)
+        if fault is None:
+            return None, None
+        if fault:
+            return None, f"{where} {shown} {fault}"
+    spec = home / "specs" / rig
+    try:
+        os.lstat(spec)
+    except FileNotFoundError:
+        return None, None
+    except OSError:
+        return None, f"{where} rig dir cannot be checked"
+    parts = (("", "dir", "rig dir"), ("rig.yaml", "file", "rig.yaml"))
+    parts += (("bin", "dir", "bin dir"), (f"bin/{_SCANNER_NAME}", "file", "scanner"))
+    for name, kind, shown in parts:
+        fault = _component_fault(spec / name if name else spec, kind)
+        if fault is None:
+            return None, f"{where} {shown} is not there"
+        if fault:
+            return None, f"{where} {shown} {fault}"
+    try:
+        descriptor = os.open(spec / "rig.yaml", os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(descriptor, "rb") as handle:
+            raw = handle.read(_RIG_YAML_MAX + 1)
+    except OSError:
+        return None, f"{where} rig.yaml cannot be checked"
+    if len(raw) > _RIG_YAML_MAX:
+        return None, f"{where} rig.yaml is over 1 MiB"
+    try:
+        loaded = yaml.safe_load(raw)
+    except Exception:  # noqa: BLE001 - any parse failure is the same fault
+        return None, f"{where} rig.yaml is not valid YAML"
+    if not isinstance(loaded, dict):
+        return None, f"{where} rig.yaml is not a mapping"
+    if loaded.get("name") != rig:
+        return None, f"{where} rig.yaml names another rig"
+    return str(spec / "bin" / _SCANNER_NAME), None
+
+
+def _scan_remote(
+    page_text: str, export_text: str, scanner: str | None, top: Path, rig: str
+) -> None:
     """Fail closed: refuse unless hacf-payload-scan.py says `clean` about the page and its JSON."""
-    path = (
-        scanner
-        or os.environ.get("HACF_PAYLOAD_SCAN")
-        or str(top / "openrig" / "hacf" / "bin" / "hacf-payload-scan.py")
-    )
 
     def unscanned(reason: str) -> UsageError:
         return UsageError(f"refused: the page could not be scanned ({reason}); nothing was written")
 
+    path = scanner or os.environ.get("HACF_PAYLOAD_SCAN") or ""
+    if not path:
+        found, fault = _kit_scanner(top, rig)
+        if fault is not None:
+            raise unscanned(fault)
+        path = found or ""
     if not os.path.isfile(path):
         raise unscanned("no scanner found")
     with tempfile.TemporaryDirectory(prefix="hacf-remote-scan-") as scratch:
@@ -5241,8 +5388,11 @@ def do_review_page_remote(
     drafts_file: str | None,
     max_nodes: int | None,
     scanner: str | None,
+    exclude: list[str] | tuple[str, ...] = (),
 ) -> tuple[Path, Path, int, int, int]:
     """Write the remote page, its local manifest and the batch record.
+
+    `exclude` leaves those ids off the page, the export, the manifest and the batch record.
 
     Returns (page, manifest, offered, left over by --max, decided in the terminal).
     """
@@ -5270,11 +5420,19 @@ def do_review_page_remote(
     _, data = read_graph(top)
     if data is None:
         raise Refused(NO_GRAPH)
-    project = _page_project(top, data)
-    offered, terminal = _remote_entries(top, data, project, never)
+    left_off = frozenset(exclude)
+    project = _page_project(top, data, left_off)
+    index = node_map(data)
+    for node_id in dict.fromkeys(exclude):
+        if index.get(node_id, {}).get("status") != "PROPOSED":
+            print(f"notice: --exclude {_printable(node_id)}: not on the page")
+    offered, terminal = _remote_entries(top, data, project, never, left_off)
     drafts: dict[str, str] = {}
     if drafts_file is not None:
-        drafts = _load_drafts(drafts_file, {item.node["id"]: item.node for item in offered})
+        dropped = left_off | {i for i, _, why in terminal if why == REMOTE_EXCLUDED_EFFECT}
+        drafts = _load_drafts(
+            drafts_file, {item.node["id"]: item.node for item in offered}, dropped
+        )
     left = 0
     if max_nodes is not None and len(offered) > max_nodes:
         left = len(offered) - max_nodes
@@ -5303,7 +5461,7 @@ def do_review_page_remote(
         "schema": REMOTE_SCHEMA,
         "batch_id": batch_id,
         "manifest_sha256": manifest_sha,
-        "project": label,
+        "project": REMOTE_PAGE_LABEL,
         "nodes": {
             item.node["id"]: {
                 "sha": item.sha,
@@ -5319,8 +5477,8 @@ def do_review_page_remote(
         "reason_max": REMOTE_REASON_MAX,
     }
     export_text = json.dumps(export)
-    text = render_remote_page(label, offered, terminal, meta, export_text, drafts)
-    _scan_remote(text, export_text, scanner, top)
+    text = render_remote_page(offered, terminal, meta, export_text, drafts)
+    _scan_remote(text, export_text, scanner, top, label)
     manifest["page_sha256"] = hashlib.sha256(text.encode("utf-8")).hexdigest()
     manifest["export_sha256"] = hashlib.sha256(_canonical(export).encode("utf-8")).hexdigest()
     rel = f"{REVIEW_BATCHES_REL}/{batch_id}.json"
@@ -7016,10 +7174,8 @@ def _cmd_review_page_remote(ns: argparse.Namespace) -> int:
         raise UsageError(REMOTE_OFF)
     if ns.all_projects:
         raise UsageError(REMOTE_ONE)
-    if ns.exclude:
-        raise UsageError("refused: --exclude is not offered with --remote")
     page, manifest, nodes, left, terminal = do_review_page_remote(
-        ns.out, ns.ttl_hours, ns.drafts, ns.max, ns.scanner
+        ns.out, ns.ttl_hours, ns.drafts, ns.max, ns.scanner, ns.exclude
     )
     print(f"remote review page: {page}")
     print(f"manifest: {manifest} (stays on this machine; never publish it)")
@@ -7406,7 +7562,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         metavar="ID",
-        help="leave this node off the page (repeatable)",
+        help="leave this node off the page (repeatable; works with --remote)",
     )
     p.add_argument(
         "--remote",

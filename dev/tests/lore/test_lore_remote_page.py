@@ -9,13 +9,16 @@ script through a child that sets `LORE_REMOTE_BATCH` (and the others a test name
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import re
 import stat
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
+from typing import Callable
 
 import hyper_lore
 import pytest
@@ -73,11 +76,21 @@ def driver(*, remote: bool = True, draft: bool = False, consolidate: bool = Fals
 
 @pytest.fixture
 def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Host:
-    """Return the two-project host without outer git or engine variables."""
+    """Return the two-project host without outer git or engine variables.
+
+    F11: every run gets HOME under `tmp_path`, and every `review-page --remote` run also gets
+    OPENRIG_HOME there (run_remote adds it, so the gate hook and the apply, which refuse any
+    OPENRIG_* variable, never see it). Host.env already drops every HACF_* variable, so no run
+    inherits HACF_EXPORT_DIGESTS or HACF_PAYLOAD_SCAN, and XDG_CONFIG_HOME is the isolated
+    config dir. Neither home is created here.
+    """
     for key in list(os.environ):
         if key.startswith("GIT_") or key in ("HACF_OUTBOX", "HACF_AUTONOMOUS"):
             monkeypatch.delenv(key)
-    return Host(tmp_path)
+    made = Host(tmp_path)
+    made.env["HOME"] = str(tmp_path / "home")
+    assert not {"HACF_EXPORT_DIGESTS", "HACF_PAYLOAD_SCAN", "OPENRIG_HOME"} & set(made.env)
+    return made
 
 
 def config(host: Host, name: str) -> Path:
@@ -118,7 +131,7 @@ def run_remote(
     return subprocess.run(
         argv + list(args),
         cwd=cwd or host.a.path,
-        env=host.env,
+        env={**host.env, "OPENRIG_HOME": str(host.tmp / "openrig-home")},
         capture_output=True,
         text=True,
         check=False,
@@ -398,7 +411,7 @@ def test_no_root_path_or_user_in_the_page(host: Host) -> None:
         assert str(host.a.path) not in blob
         assert not HOME_PATHS.search(blob), HOME_PATHS.search(blob)
         assert "Lore Tester" not in blob and "lore@example.invalid" not in blob
-    assert page.batch()["project"] == "rig-a"
+    assert page.batch()["project"] == hyper_lore.REMOTE_PAGE_LABEL
     assert '"root"' not in text and "nonce" not in text
 
 
@@ -708,3 +721,467 @@ def test_the_remote_box_follows_the_choice(host: Host) -> None:
         assert article.count('<span class="ask">Your warrant (why)</span>') == 1
         assert article.count(f'<p class="stays" hidden>{STAYS}</p>') == 1
     assert "warrant: warrant," in code and 'querySelector(".ask")' in code
+
+
+# ---------------------------------------------------------------------------
+# v0615 slice 01: the neutral label (B41), the kit scanner (B40), --exclude with --remote
+# ---------------------------------------------------------------------------
+
+STAND_IN = "zq-standin-rig"
+OTHER_RIG = "other-rig"
+LABEL_HEAD = "<p>Lore for this project. Batch "
+SHIPPED_SCANNER = SCRIPTS_DIR.parents[1] / "openrig" / "hacf" / "bin" / "hacf-payload-scan.py"
+SCAN_NAME = "hacf-payload-scan.py"
+NOT_FOUND = "refused: the page could not be scanned (no scanner found); nothing was written"
+EXCLUDED_REASON = "it would change a node left off with --exclude"
+
+
+def unscanned(fault: str) -> str:
+    """The refusal a guard fault prints."""
+    return f"refused: the page could not be scanned ({fault}); nothing was written"
+
+
+def list_standin(host: Host) -> None:
+    """host.yml maps the stand-in rig to alpha and lists it for the remote page."""
+    list_remote(host, (STAND_IN,), **{STAND_IN: str(host.a.path)})
+
+
+def openrig_home(host: Host) -> Path:
+    """The OpenRig home run_remote pins (not created until a test builds it)."""
+    return host.tmp / "openrig-home"
+
+
+def marking_scanner(path: Path, marker: Path) -> Path:
+    """Write a fake clean scanner at `path` that also writes `marker` when it runs."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "import json, sys\n"
+        "assert '--tar' in sys.argv and '--json' in sys.argv\n"
+        f"open({str(marker)!r}, 'w').close()\n"
+        "print(json.dumps({'result': 'clean', 'labels': []}))\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def live_spec(host: Host, rig: str = STAND_IN, name: str | None = None) -> Path:
+    """Build `<OpenRig home>/specs/<rig>/` with rig.yaml and a marking scanner; return the dir."""
+    spec = openrig_home(host) / "specs" / rig
+    spec.mkdir(parents=True)
+    (spec / "rig.yaml").write_text(yaml.safe_dump({"name": name or rig}), encoding="utf-8")
+    marking_scanner(spec / "bin" / SCAN_NAME, host.tmp / "ran-live")
+    return spec
+
+
+def repo_kit(host: Host) -> Path:
+    """Build alpha's repo-layout scanner (openrig/hacf/bin/); return its path."""
+    return marking_scanner(
+        host.a.path / "openrig" / "hacf" / "bin" / SCAN_NAME, host.tmp / "ran-repo"
+    )
+
+
+def nothing_written(host: Host) -> None:
+    """No manifest and no batch record exist."""
+    assert not (host.a.path / REMOTE).exists()
+    assert not (host.a.path / BATCHES).exists()
+
+
+def digests(host: Host) -> Path:
+    """A fixture digest file naming the stand-in as a strict private-project literal."""
+    path = host.tmp / "digests"
+    digest = hashlib.sha256(STAND_IN.encode()).hexdigest()
+    path.write_text(f"window {digest} {len(STAND_IN)} private-project strict\n")
+    return path
+
+
+def batch_record(host: Host, batch_id: str) -> str:
+    """The text of a batch's record."""
+    return (host.a.path / BATCHES / f"{batch_id}.json").read_text(encoding="utf-8")
+
+
+def test_t1_the_page_names_no_project(host: Host) -> None:
+    """T1: the stand-in is in no page byte, export, file name or batch id; the manifest has it."""
+    synthetic(host)
+    list_standin(host)
+    done = run_remote(host)
+    assert done.returncode == 0, done.stderr + done.stdout
+    path = Path(done.stdout.split("remote review page: ", 1)[1].splitlines()[0])
+    text = path.read_text(encoding="utf-8")
+    page = Page(text)
+    export = page.batch()
+    assert "Decide these in your terminal" in text and "Approving this also:" in text
+    for blob in (text, json.dumps(export), path.name, export["batch_id"]):
+        assert STAND_IN not in blob.lower()
+    assert f"{LABEL_HEAD}{export['batch_id']}, made " in text
+    assert export["project"] == "this project" == hyper_lore.REMOTE_PAGE_LABEL
+    assert manifest_of(host, export["batch_id"])["project"] == STAND_IN
+
+
+def test_t2_the_shipped_scanner_passes_the_label(host: Host) -> None:
+    """T2: the real scanner with a digest list naming the stand-in passes the page; control hits."""
+    synthetic(host)
+    list_standin(host)
+    host.env["HACF_EXPORT_DIGESTS"] = str(digests(host))
+    _, page, _, _ = make(host, "--scanner", str(SHIPPED_SCANNER))
+    assert page.batch()["project"] == "this project"
+    control = host.tmp / "control.tar"
+    raw = f"Project {STAND_IN}.".encode()
+    with tarfile.open(control, "w") as archive:
+        info = tarfile.TarInfo("page.html")
+        info.size = len(raw)
+        archive.addfile(info, io.BytesIO(raw))
+    done = subprocess.run(
+        [sys.executable, "-B", str(SHIPPED_SCANNER), "--tar", str(control), "--json"],
+        env=host.env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert json.loads(done.stdout)["result"] == "hit"
+
+
+def standin_titled(host: Host) -> None:
+    """Add STORY-0005, a PROPOSED node whose title holds the stand-in."""
+    add_node(host.a, "STORY-0005", "story", "PROPOSED", f"Notes from {STAND_IN}")
+    host.a.commit("named node")
+
+
+def test_t3_node_text_still_refuses(host: Host) -> None:
+    """T3: a node whose own title holds the stand-in still refuses the page, by label only."""
+    synthetic(host)
+    standin_titled(host)
+    list_standin(host)
+    host.env["HACF_EXPORT_DIGESTS"] = str(digests(host))
+    done = run_remote(host, "--scanner", str(SHIPPED_SCANNER), "--out", str(host.tmp / "p.html"))
+    assert done.returncode == 2, done.stdout + done.stderr
+    assert "refused: the scan found private material (private-project)" in done.stderr
+    assert not (host.tmp / "p.html").exists()
+    nothing_written(host)
+
+
+def test_t4_installed_layout_runs_the_live_spec_scanner(host: Host) -> None:
+    """T4: no openrig/ in the project, no --scanner, no env: the rig's live-spec scanner runs."""
+    synthetic(host)
+    list_standin(host)
+    live_spec(host)
+    done = run_remote(host, "--out", str(host.tmp / "p.html"), clean=False)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (host.tmp / "p.html").exists()
+    assert (host.tmp / "ran-live").exists()
+
+
+@pytest.mark.parametrize("layout", ["no-specs", "only-another-rig", "no-openrig-home"])
+def test_t5_no_scanner_found(host: Host, layout: str) -> None:
+    """T5: with no candidate present the refusal is the unchanged `no scanner found`."""
+    synthetic(host)
+    list_standin(host)
+    if layout == "no-specs":
+        openrig_home(host).mkdir()
+    elif layout == "only-another-rig":
+        live_spec(host, OTHER_RIG)
+    done = run_remote(host, "--out", str(host.tmp / "p.html"), clean=False)
+    assert done.returncode == 2, done.stdout + done.stderr
+    assert NOT_FOUND in done.stderr
+    assert not (host.tmp / "p.html").exists() and not (host.tmp / "ran-live").exists()
+    nothing_written(host)
+
+
+def _elsewhere(host: Host, name: str) -> Path:
+    """A real copy outside the specs dir, for the symlink cases."""
+    folder = host.tmp / "elsewhere" / name
+    folder.mkdir(parents=True)
+    return folder
+
+
+def _names_other(host: Host, spec: Path) -> None:
+    (spec / "rig.yaml").write_text(yaml.safe_dump({"name": OTHER_RIG}), encoding="utf-8")
+
+
+def _yaml_missing(host: Host, spec: Path) -> None:
+    (spec / "rig.yaml").unlink()
+
+
+def _yaml_invalid(host: Host, spec: Path) -> None:
+    (spec / "rig.yaml").write_text("name: [unclosed\n", encoding="utf-8")
+
+
+def _yaml_list(host: Host, spec: Path) -> None:
+    (spec / "rig.yaml").write_text(f"- {STAND_IN}\n", encoding="utf-8")
+
+
+def _yaml_big(host: Host, spec: Path) -> None:
+    text = f"name: {STAND_IN}\n# " + "x" * (1 << 20) + "\n"
+    (spec / "rig.yaml").write_text(text, encoding="utf-8")
+
+
+def _scanner_link(host: Host, spec: Path) -> None:
+    real = marking_scanner(_elsewhere(host, "scan") / SCAN_NAME, host.tmp / "ran-live")
+    (spec / "bin" / SCAN_NAME).unlink()
+    (spec / "bin" / SCAN_NAME).symlink_to(real)
+
+
+def _bin_link(host: Host, spec: Path) -> None:
+    real = _elsewhere(host, "bin")
+    marking_scanner(real / SCAN_NAME, host.tmp / "ran-live")
+    (spec / "bin" / SCAN_NAME).unlink()
+    (spec / "bin").rmdir()
+    (spec / "bin").symlink_to(real)
+
+
+def _rig_link(host: Host, spec: Path) -> None:
+    moved = host.tmp / "elsewhere" / "rig"
+    moved.parent.mkdir(parents=True, exist_ok=True)
+    spec.rename(moved)
+    spec.symlink_to(moved)
+
+
+def _add_mode(path: Path, bits: int) -> None:
+    path.chmod(stat.S_IMODE(path.stat().st_mode) | bits)
+
+
+def _scanner_ow(host: Host, spec: Path) -> None:
+    _add_mode(spec / "bin" / SCAN_NAME, stat.S_IWOTH)
+
+
+def _bin_ow(host: Host, spec: Path) -> None:
+    _add_mode(spec / "bin", stat.S_IWOTH)
+
+
+def _specs_ow(host: Host, spec: Path) -> None:
+    _add_mode(spec.parent, stat.S_IWOTH)
+
+
+@pytest.mark.parametrize(
+    ("change", "fault"),
+    [
+        (_names_other, "the rig spec's rig.yaml names another rig"),
+        (_yaml_missing, "the rig spec's rig.yaml is not there"),
+        (_yaml_invalid, "the rig spec's rig.yaml is not valid YAML"),
+        (_yaml_list, "the rig spec's rig.yaml is not a mapping"),
+        (_yaml_big, "the rig spec's rig.yaml is over 1 MiB"),
+        (_scanner_link, "the rig spec's scanner is a symlink"),
+        (_bin_link, "the rig spec's bin dir is a symlink"),
+        (_rig_link, "the rig spec's rig dir is a symlink"),
+        (_scanner_ow, "the rig spec's scanner is writable by others"),
+        (_bin_ow, "the rig spec's bin dir is writable by others"),
+        (_specs_ow, "the rig spec's specs dir is writable by others"),
+    ],
+)
+def test_t6_the_live_spec_guards(host: Host, change: Callable, fault: str) -> None:
+    """T6: each guard refuses, writes nothing, and names neither a rig nor a path."""
+    synthetic(host)
+    list_standin(host)
+    change(host, live_spec(host))
+    done = run_remote(host, "--out", str(host.tmp / "p.html"), clean=False)
+    said = done.stdout + done.stderr
+    assert done.returncode == 2, said
+    assert unscanned(fault) in done.stderr
+    for secret in (STAND_IN, OTHER_RIG, str(host.tmp)):
+        assert secret not in said
+    assert not (host.tmp / "p.html").exists() and not (host.tmp / "ran-live").exists()
+    nothing_written(host)
+
+
+def test_t6_a_group_writable_scanner_passes(host: Host) -> None:
+    """T6: group-writable is allowed (umask-002 trees); the same-uid owner passes."""
+    synthetic(host)
+    list_standin(host)
+    spec = live_spec(host)
+    _add_mode(spec / "bin" / SCAN_NAME, stat.S_IWGRP)
+    done = run_remote(host, "--out", str(host.tmp / "p.html"), clean=False)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (host.tmp / "ran-live").exists()
+
+
+def test_t7_the_repo_layout_wins(host: Host) -> None:
+    """T7: a present repo-layout scanner runs before the live spec's."""
+    synthetic(host)
+    list_standin(host)
+    live_spec(host)
+    repo_kit(host)
+    done = run_remote(host, "--out", str(host.tmp / "p.html"), clean=False)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (host.tmp / "ran-repo").exists() and not (host.tmp / "ran-live").exists()
+
+
+def test_t7_a_symlinked_openrig_dir_refuses(host: Host) -> None:
+    """T7: a symlinked openrig/ refuses and does not fall through to the live spec."""
+    synthetic(host)
+    list_standin(host)
+    live_spec(host)
+    real = _elsewhere(host, "openrig")
+    marking_scanner(real / "hacf" / "bin" / SCAN_NAME, host.tmp / "ran-repo")
+    (host.a.path / "openrig").symlink_to(real)
+    done = run_remote(host, "--out", str(host.tmp / "p.html"), clean=False)
+    assert done.returncode == 2, done.stdout + done.stderr
+    assert unscanned("the repo's kit openrig dir is a symlink") in done.stderr
+    assert not (host.tmp / "ran-live").exists() and not (host.tmp / "ran-repo").exists()
+    nothing_written(host)
+
+
+def test_t7_a_missing_explicit_scanner_never_falls_through(host: Host) -> None:
+    """T7: a missing --scanner or $HACF_PAYLOAD_SCAN path refuses even with a live spec."""
+    synthetic(host)
+    list_standin(host)
+    live_spec(host)
+    absent = str(host.tmp / "absent.py")
+    done = run_remote(host, "--scanner", absent, clean=False)
+    assert done.returncode == 2 and NOT_FOUND in done.stderr, done.stdout + done.stderr
+    host.env["HACF_PAYLOAD_SCAN"] = absent
+    done = run_remote(host, clean=False)
+    assert done.returncode == 2 and NOT_FOUND in done.stderr, done.stdout + done.stderr
+    assert not (host.tmp / "ran-live").exists()
+    nothing_written(host)
+
+
+def test_t7_an_empty_env_scanner_is_unset(host: Host) -> None:
+    """T7: HACF_PAYLOAD_SCAN="" counts as unset and falls through to the candidates."""
+    synthetic(host)
+    list_standin(host)
+    live_spec(host)
+    host.env["HACF_PAYLOAD_SCAN"] = ""
+    done = run_remote(host, "--out", str(host.tmp / "p.html"), clean=False)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (host.tmp / "ran-live").exists()
+
+
+def _absent_everywhere(host: Host, text: str, batch_id: str, *words: str) -> None:
+    """None of `words` is in the page, its export, the manifest or the batch record."""
+    page = Page(text)
+    blobs = (
+        text,
+        json.dumps(page.batch()),
+        json.dumps(manifest_of(host, batch_id)),
+        batch_record(host, batch_id),
+    )
+    for word in words:
+        for blob in blobs:
+            assert word not in blob, word
+
+
+def test_t8_excluded_nodes_are_nowhere(host: Host) -> None:
+    """T8 (a)-(c): a never-read pointer, a pending request and a missing body, each excluded."""
+    synthetic(host)
+    for node_id, title in (
+        ("STORY-0006", "Zq never read story"),
+        ("STORY-0007", "Zq pending story"),
+        ("STORY-0008", "Zq bodiless story"),
+    ):
+        add_node(host.a, node_id, "story", "PROPOSED", title)
+    host.a.commit("three nodes")
+    list_remote(host)
+    config(host, "never-read.txt").write_text(
+        f"{host.a.path / node(host.a, 'STORY-0006')['pointer']['path']}\n", encoding="utf-8"
+    )
+    pending = host.a.path / ".agents/state/lore/pending"
+    pending.mkdir(parents=True)
+    (pending / "STORY-0007.json").write_text(
+        json.dumps(
+            {
+                "schema": hyper_lore.PENDING_SCHEMA,
+                "id": "STORY-0007",
+                "expires_at": "2099-01-01T00:00:00+00:00",
+            }
+        ),
+        encoding="utf-8",
+    )
+    (host.a.path / node(host.a, "STORY-0008")["pointer"]["path"]).unlink()
+    refused = run_remote(host)
+    assert refused.returncode == 2 and "never-read list (line 1)" in refused.stderr
+    excluded = ("--exclude", "STORY-0006", "--exclude", "STORY-0007", "--exclude", "STORY-0008")
+    text, page, _, done = make(host, *excluded)
+    assert "notice: --exclude" not in done.stdout
+    _absent_everywhere(
+        host,
+        text,
+        page.batch()["batch_id"],
+        "STORY-0006",
+        "STORY-0007",
+        "STORY-0008",
+        "Zq never read story",
+        "Zq pending story",
+        "Zq bodiless story",
+    )
+
+
+def supersede_pair(host: Host) -> None:
+    """ADR-0031 (PROPOSED) supersedes ADR-0030 (CANON): approving it would move ADR-0030.
+
+    B is CANON because affects() lists only CANON targets of a non-consolidated node.
+    """
+    add_node(host.a, "ADR-0030", "decision", "CANON", "Zq base rule")
+    add_node(host.a, "ADR-0031", "decision", "PROPOSED", "Zq newer rule", members=("ADR-0030",))
+    host.a.commit("pair")
+
+
+def terminal_section(text: str) -> str:
+    """The page's terminal-list section."""
+    return text.split("Decide these in your terminal", 1)[1].split("</section>", 1)[0]
+
+
+def test_t8_a_node_that_would_move_an_excluded_one_goes_to_the_terminal(host: Host) -> None:
+    """T8 (d): offered A supersedes excluded B: A is listed for the terminal, B is nowhere."""
+    synthetic(host)
+    supersede_pair(host)
+    list_remote(host)
+    text, page, _, _ = make(host, "--exclude", "ADR-0030")
+    batch_id = page.batch()["batch_id"]
+    assert f"ADR-0031 Zq newer rule: {EXCLUDED_REASON}" in terminal_section(text)
+    _absent_everywhere(host, text, batch_id, "ADR-0030", "Zq base rule")
+    assert "ADR-0031" not in manifest_of(host, batch_id)["nodes"]
+    assert "ADR-0031" not in json.loads(batch_record(host, batch_id))["nodes"]
+
+
+def test_t8_an_excluded_member_sends_its_consolidated_node_to_the_terminal(host: Host) -> None:
+    """T8 (e): LORE_CONSOLIDATE on: excluding member ADR-0010 lists ADR-0013 for the terminal."""
+    from test_lore_review_apply import consolidated_project
+
+    consolidated_project(host.a)
+    list_remote(host)
+    text, page, _, _ = make(host, "--exclude", "ADR-0010", script=driver(consolidate=True))
+    assert f"ADR-0013 Consolidated rule: {EXCLUDED_REASON}" in terminal_section(text)
+    assert "Member ten" not in text
+    assert "ADR-0013" not in manifest_of(host, page.batch()["batch_id"])["nodes"]
+
+
+def test_t8_drafts_for_excluded_and_routed_nodes_are_dropped(host: Host) -> None:
+    """T8 (f): drafts for excluded B and routed A drop with a notice; others still refuse."""
+    synthetic(host)
+    supersede_pair(host)
+    list_remote(host)
+    drafts = host.tmp / "drafts.json"
+    drafts.write_text(
+        json.dumps({"ADR-0030": "It keeps the base rule.", "ADR-0031": "It keeps the newer rule."})
+    )
+    text, page, _, done = make(host, "--exclude", "ADR-0030", "--drafts", str(drafts))
+    for node_id in ("ADR-0030", "ADR-0031"):
+        assert f"notice: --drafts: draft for {node_id} dropped (not offered with --exclude)" in (
+            done.stdout
+        )
+    assert page.batch()["drafts"] == {}
+    drafts.write_text(json.dumps({"ADR-0021": "It replaces the kept one."}))
+    refused = run_remote(host, "--exclude", "ADR-0030", "--drafts", str(drafts))
+    assert refused.returncode == 2
+    assert "refused: draft for ADR-0021: not a node on the page" in refused.stderr
+
+
+def test_t8_unknown_and_canon_ids_print_a_notice(host: Host) -> None:
+    """T8 (g): an unknown id and a CANON id each print the not-on-the-page notice."""
+    synthetic(host)
+    list_remote(host)
+    _, _, _, done = make(host, "--exclude", "ADR-0999", "--exclude", "CANON-0001")
+    for node_id in ("ADR-0999", "CANON-0001"):
+        assert f"notice: --exclude {node_id}: not on the page" in done.stdout
+
+
+def test_t8_an_excluded_named_node_lets_the_page_be_written(host: Host) -> None:
+    """T8 (h): T3's node, excluded, no longer refuses the real scan."""
+    synthetic(host)
+    standin_titled(host)
+    list_standin(host)
+    host.env["HACF_EXPORT_DIGESTS"] = str(digests(host))
+    text, page, _, _ = make(host, "--scanner", str(SHIPPED_SCANNER), "--exclude", "STORY-0005")
+    _absent_everywhere(host, text, page.batch()["batch_id"], "STORY-0005")
+    assert STAND_IN not in text and STAND_IN not in json.dumps(page.batch())
