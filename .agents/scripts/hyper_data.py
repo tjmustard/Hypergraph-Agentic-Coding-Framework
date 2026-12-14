@@ -5,16 +5,35 @@
 id (or a private-store sha256), a verdict, the licence evidence and who checked. This module reads
 it and answers questions; it never writes a tracked file, opens a data file, or touches a network.
 
+A repo is adopted when its root SOURCES.yml parses with a `hacf.sources/v<n>` schema; a file of that
+name without one is the project's own, and nothing here judges it. Removing the schema from an
+adopted copy is refused like deleting the file, at commit and at push.
+
     hyper_data.py validate [--rev REV | --index]
     hyper_data.py verdict <path> [--oid OID] [--rev REV | --index]
     hyper_data.py attribution [--check] [--rev REV | --index]
     hyper_data.py mode
+    hyper_data.py adopted
     hyper_data.py inventory [--rev REV | --index]
     hyper_data.py adopt [--from-ts FILE --repo-prefix PREFIX/]
     hyper_data.py release-lines [--mark-absent]
 
 Exit codes: 0 ok, 1 refused or invalid, 2 usage or config error, 3 cannot tell (a git error,
 PyYAML missing, a schema newer than this script). The hooks treat 3 as block.
+
+An accepted-published record (a `published_path` entry) keeps a blob's true denying verdict and
+adds the person's acceptance for named push URLs. Only `scan-push` relaxes. A record counts only
+from the pushed ref's own tip. It is active when the push URL is one it records and its anchor,
+which reaches every listed blob, is an ancestor of a value the destination holds now (the non-zero
+`remote_sha` of a pushed ref, never a local tracking ref). Safety does not rest on the anchor walk
+(R475): every occurrence of an accepted blob in `<tip> --not <those values>` that is not unchanged
+from some parent is refused, so by induction a record cannot make a push deliver a blob the
+destination does not already hold, whatever it lists. Nothing in the repository binds `by: person`.
+
+Git LFS: in an adopted repo the kit's `pre-push` replaces the LFS one. `adopted` is the installer's
+question before it does that: exit 0 if the index or any local branch tip adopts, 1 if none does,
+3 if it cannot tell. `scan-push` then says how to upload the LFS objects, and `check --staged` says
+when a clone's `pre-push` is still a Git LFS hook. Both are notices and change no exit code.
 """
 
 from __future__ import annotations
@@ -48,6 +67,10 @@ import hyper_licences  # noqa: E402  (after the path line, so the sibling is fou
 OK, REFUSED, USAGE, CANNOT = 0, 1, 2, 3
 SCHEMA = "hacf.sources/v1"
 SOURCES = "SOURCES.yml"
+SCHEMA_NAME = re.compile(r"hacf\.sources/v[0-9]+")
+NOT_ADOPTED = f"notice: {SOURCES} does not declare the hacf.sources schema; not adopted"
+NOT_YAML = f"{SOURCES} mentions hacf.sources but is not valid YAML"
+TO_UNADOPT = "to un-adopt, the person sets git config --local hacf.dataGuard off first"
 HACF_YML = ".agents/local/hacf.yml"
 ATTRIBUTION_FILE = "DATA_ATTRIBUTION.md"
 VERDICTS = ("covered", "own", "research-use", "not-covered", "unknown")
@@ -55,8 +78,15 @@ RANK = {"unknown": 0, "not-covered": 1, "research-use": 2, "covered": 3, "own": 
 DENYING = ("research-use", "not-covered")
 ENTRY_KEYS = frozenset(
     "path store glob git_oid sha256 verdict licence quote url doi attribution derived_from "
-    "provenance allow_overlap cases checked".split()
+    "provenance allow_overlap cases checked published_path accepted_published".split()
 )
+PUBLISHED_KEYS = frozenset(
+    "published_path git_oid verdict url doi licence quote provenance checked "
+    "accepted_published".split()
+)
+ACCEPTED_KEYS = ("urls", "anchor", "by", "on", "row", "quote")
+ROW = re.compile(r"qitem-[0-9]{14}-[0-9a-f]+")
+URL_PASSWORD = re.compile(r"://[^/?#]*:[^/?#]*@")
 ATTRIBUTION_KEYS = ("creator", "title", "licence_url", "modified")
 CHECKED_KEYS = ("by", "on", "how")
 DATA_KEYS = frozenset({"guard", "paths", "project_id"})
@@ -87,17 +117,35 @@ class GitError(Exception):
 
 
 def _git(
-    cwd: Path, *args: str, ok: tuple[int, ...] = (0,), stdin: str | None = None
+    cwd: Path,
+    *args: str,
+    ok: tuple[int, ...] = (0,),
+    stdin: str | None = None,
+    true_objects: bool = False,
+    lossy: bool = False,
 ) -> subprocess.CompletedProcess[str]:
-    """Run one git command; a failure names the verb and the exit code, never git's output."""
+    """Run one git command; a failure names the verb and the exit code, never git's output.
+
+    `true_objects` turns replace refs off: a push sends the real objects. `lossy` replaces bytes
+    that are not UTF-8, for reading a file that may not be ours.
+    """
+    verb = args[2] if args[0] == "-c" else args[0]
+    env = {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"} if true_objects else None
     try:
         done = subprocess.run(
-            ["git", *args], cwd=cwd, capture_output=True, text=True, check=False, input=stdin
+            ["git", *args],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            errors="replace" if lossy else None,
+            check=False,
+            input=stdin,
+            env=env,
         )
     except (OSError, UnicodeDecodeError) as exc:
-        raise GitError(f"git {args[0]}: {_why(exc)}") from exc
+        raise GitError(f"git {verb}: {_why(exc)}") from exc
     if done.returncode not in ok:
-        raise GitError(f"git {args[0]} failed (exit {done.returncode})")
+        raise GitError(f"git {verb} failed (exit {done.returncode})")
     return done
 
 
@@ -151,8 +199,46 @@ def load_sources(text: str, origin: str = SOURCES) -> dict[str, Any]:
     return data
 
 
-def _read_sources(top: Path, rev: str | None, index: bool) -> dict[str, Any]:
-    """The SOURCES.yml of the work tree, a revision or the index."""
+def adopted_text(text: str) -> bool | None:
+    """Whether this SOURCES.yml text adopts the guard: its `schema` is `hacf.sources/v<n>`.
+
+    True or False by the parsed document; None for text that mentions `hacf.sources/` and does not
+    parse, which every caller treats as an error.
+    """
+    try:
+        doc = _yaml_load(text, SOURCES)
+    except (SourcesError, ValueError, TypeError, OverflowError, RecursionError):
+        return None if "hacf.sources/" in text else False
+    schema = doc.get("schema") if isinstance(doc, dict) else None
+    return isinstance(schema, str) and SCHEMA_NAME.fullmatch(schema) is not None
+
+
+def _adoption(top: Path, specs: list[str]) -> list[bool | None]:
+    """`adopted_text` of the blob at each object spec; anything but a blob is not adopted."""
+    if not specs:
+        return []
+    answers = _git(
+        top, "cat-file", "--batch-check", stdin="".join(f"{spec}\n" for spec in specs)
+    ).stdout.splitlines()
+    if len(answers) != len(specs):
+        raise GitError("git cat-file --batch-check answered a different number of lines")
+    read: dict[str, bool | None] = {}
+    found: list[bool | None] = []
+    for answer in answers:
+        fields = answer.split(" ")
+        if len(fields) != 3 or fields[1] != "blob":
+            found.append(False)
+            continue
+        if fields[0] not in read:
+            read[fields[0]] = adopted_text(
+                _git(top, "cat-file", "blob", fields[0], lossy=True).stdout
+            )
+        found.append(read[fields[0]])
+    return found
+
+
+def _sources_text(top: Path, rev: str | None, index: bool) -> str:
+    """The text of the SOURCES.yml of the work tree, a revision or the index."""
     if rev is not None or index:
         spec = f"{rev}:{SOURCES}" if rev is not None else f":{SOURCES}"
         text = _git(top, "show", spec).stdout
@@ -163,7 +249,12 @@ def _read_sources(top: Path, rev: str | None, index: bool) -> dict[str, Any]:
             raise ConfigError(f"{SOURCES}: not found") from None
         except (OSError, UnicodeDecodeError) as exc:
             raise ConfigError(f"{SOURCES}: {_why(exc)}") from None
-    return load_sources(text, SOURCES)
+    return text
+
+
+def _read_sources(top: Path, rev: str | None, index: bool) -> dict[str, Any]:
+    """The SOURCES.yml of the work tree, a revision or the index."""
+    return load_sources(_sources_text(top, rev, index), SOURCES)
 
 
 def _entries(data: dict[str, Any]) -> list[dict[str, Any]]:
@@ -260,9 +351,13 @@ def _check_entry(entry: dict[str, Any], fmt: str, known: set[str]) -> list[str]:
     problems: list[str] = []
     for name in sorted(set(entry) - ENTRY_KEYS):
         problems.append(f"unknown key '{name}'")
-    kinds = [k for k in ("path", "store", "glob") if k in entry]
+    kinds = [k for k in ("path", "store", "glob", "published_path") if k in entry]
+    if kinds == ["published_path"]:
+        return _check_published(entry, fmt)
     if len(kinds) != 1:
-        problems.append("exactly one of path, store, glob is required")
+        problems.append("exactly one of path, store, glob, published_path is required")
+    if "accepted_published" in entry:
+        problems.append("accepted_published belongs to published_path entries only")
     for kind in kinds:
         if not _rel_ok(entry[kind]):
             problems.append(
@@ -325,6 +420,88 @@ def _check_entry(entry: dict[str, Any], fmt: str, known: set[str]) -> list[str]:
     return problems
 
 
+def _check_published(entry: dict[str, Any], fmt: str) -> list[str]:
+    """Every problem with a `published_path` entry, the accepted-published record."""
+    problems = [
+        f"published_path entries do not take '{name}'"
+        for name in sorted(set(entry) - PUBLISHED_KEYS, key=str)
+    ]
+    length = 40 if fmt == "sha1" else 64
+    if not _rel_ok(entry["published_path"]):
+        problems.append(
+            "published_path must be a repo-relative POSIX path "
+            "(no .., not absolute, no empty segment)"
+        )
+    raw = entry.get("git_oid")
+    if "git_oid" not in entry:
+        problems.append("git_oid is required on a published_path entry")
+    elif not isinstance(raw, list):
+        problems.append("git_oid must be a list on a published_path entry")
+    elif not raw:
+        problems.append("git_oid must not be an empty list")
+    elif not all(_hex_ok(v, length) for v in raw):
+        problems.append(
+            f"git_oid must be {length} lowercase hex characters (this repository is {fmt})"
+        )
+    elif len(set(raw)) != len(raw):
+        problems.append("git_oid must not list an id twice")
+    verdict = entry.get("verdict")
+    if verdict not in DENYING:
+        problems.append(
+            "a published_path entry keeps its true verdict: research-use or not-covered"
+        )
+    elif not (isinstance(entry.get("doi"), str) or isinstance(entry.get("url"), str)):
+        problems.append(f"{verdict} needs a doi or url")
+    _check_checked(entry, problems)
+    for name in ("provenance", "quote", "url", "doi", "licence"):
+        if name in entry and not isinstance(entry[name], str):
+            problems.append(f"{name} must be a string")
+    _check_accepted(entry.get("accepted_published"), length, problems)
+    return problems
+
+
+def _check_accepted(block: Any, length: int, problems: list[str]) -> None:
+    """The person's acceptance. No message carries a URL: one may hold a secret."""
+    if not isinstance(block, dict):
+        problems.append(
+            f"a published_path entry needs accepted_published: {{{', '.join(ACCEPTED_KEYS)}}}"
+        )
+        return
+    for name in sorted(set(block) - set(ACCEPTED_KEYS), key=str):
+        problems.append(f"accepted_published has unknown key '{name}'")
+    for name in ACCEPTED_KEYS:
+        if name not in block:
+            problems.append(f"accepted_published needs {name}")
+    if "urls" in block:
+        urls = block["urls"]
+        if not (
+            isinstance(urls, list)
+            and urls
+            and all(
+                isinstance(u, str) and u and u.isprintable() and not any(c.isspace() for c in u)
+                for u in urls
+            )
+        ):
+            problems.append(
+                "accepted_published.urls must be a non-empty list of URLs without spaces or "
+                "control characters"
+            )
+        elif any(URL_PASSWORD.search(u) for u in urls):
+            problems.append(
+                "accepted_published.urls: a URL must not hold a password (://<user>:<secret>@)"
+            )
+    if "anchor" in block and not _hex_ok(block["anchor"], length):
+        problems.append(f"accepted_published.anchor must be a full commit id ({length} hex)")
+    if "by" in block and block["by"] != "person":
+        problems.append("accepted_published.by must be person")
+    if "on" in block and not _date_ok(block["on"]):
+        problems.append("accepted_published.on must be an ISO date (YYYY-MM-DD)")
+    if "row" in block and not (isinstance(block["row"], str) and ROW.fullmatch(block["row"])):
+        problems.append("accepted_published.row must be a queue row id (qitem-<14 digits>-<hex>)")
+    if "quote" in block and not (isinstance(block["quote"], str) and block["quote"].strip()):
+        problems.append("accepted_published.quote must be a non-empty string")
+
+
 def _check_covered(entry: dict[str, Any], problems: list[str]) -> None:
     """What `covered` adds: a safe licence, a quote, a url, and CC BY attribution."""
     licence = entry.get("licence")
@@ -377,21 +554,23 @@ def validate_sources(data: dict[str, Any], fmt: str = "sha1") -> list[str]:
     by_key = {e.get("path") or e.get("store"): e for e in keyed}
     seen: dict[tuple[str, str], int] = {}
     oid_owner: dict[str, list[tuple[int, str, bool]]] = {}
+    published: dict[str, int] = {}
     for n, entry in enumerate(raw, 1):
         if not isinstance(entry, dict):
             errs.append(f"{SOURCES}: entry {n} (?): not a mapping")
             continue
-        label = _key(entry) or "?"
+        named = entry.get("published_path")
+        label = _key(entry) or (named if isinstance(named, str) else "?")
         prefix = f"{SOURCES}: entry {n} ({label}): "
         errs.extend(
             prefix + p for p in _check_entry(entry, "sha256" if fmt == "sha256" else "sha1", known)
         )
-        for kind in ("path", "store", "glob"):
+        for kind in ("path", "store", "glob", "published_path"):
             if isinstance(entry.get(kind), str):
                 if (kind, entry[kind]) in seen:
                     errs.append(prefix + f"duplicate {kind} (also entry {seen[kind, entry[kind]]})")
                 seen.setdefault((kind, entry[kind]), n)
-        if label in by_key and _reaches(label, by_key):
+        if _key(entry) in by_key and _reaches(label, by_key):
             errs.append(prefix + "derived_from cycle")
         denies = "store" in entry or entry.get("verdict") in DENYING
         for value in _oid_list(entry):
@@ -399,6 +578,10 @@ def validate_sources(data: dict[str, Any], fmt: str = "sha1") -> list[str]:
                 oid_owner.setdefault(value, []).append(
                     (n, "store" if "store" in entry else "path", denies)
                 )
+            elif "published_path" in entry:
+                first = published.setdefault(value, n)
+                if first != n:
+                    errs.append(prefix + f"git_oid also on a published_path entry (entry {first})")
     for value, owners in oid_owner.items():
         kinds = {kind for _n, kind, _d in owners}
         if kinds == {"path", "store"} and not all(d for _n, _k, d in owners):
@@ -409,6 +592,13 @@ def validate_sources(data: dict[str, Any], fmt: str = "sha1") -> list[str]:
                         f"{SOURCES}: entry {n} ({_key(entry)}): git_oid shared with a store entry "
                         "and not both deny (R406)"
                     )
+    for value, owners in oid_owner.items():
+        for n, _kind, denies in owners:
+            if value in published and not denies:
+                errs.append(
+                    f"{SOURCES}: entry {n} ({_key(raw[n - 1])}): git_oid shared with a "
+                    "published_path entry and not both deny"
+                )
     return errs
 
 
@@ -499,6 +689,16 @@ def guarded(path: str, data: dict[str, Any], paths: tuple[str, ...]) -> bool:
     return any(e.get("path") == path for e in _entries(data))
 
 
+def published_records(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """git_oid -> the `published_path` entry that lists it."""
+    out: dict[str, dict[str, Any]] = {}
+    for entry in _entries(data):
+        if "published_path" in entry:
+            for oid in _oid_list(entry):
+                out.setdefault(oid, entry)
+    return out
+
+
 def decide(
     data: dict[str, Any], path: str, oid: str | None = None, data_paths: tuple[str, ...] = ()
 ) -> tuple[str, str]:
@@ -508,6 +708,9 @@ def decide(
     for entry in entries:
         if entry.get("path") == path:
             return eff[path], "path entry"
+    record = published_records(data).get(oid) if oid else None
+    if record is not None:
+        return record.get("verdict"), f"published_path entry {record.get('published_path')}"
     if oid:
         for entry in entries:
             if oid in _oid_list(entry) and _key(entry) in eff and "glob" not in entry:
@@ -1032,13 +1235,20 @@ def stale_hooks(top: Path) -> list[str]:
         if not same:
             out.append(
                 f"stale hooks: {name} differs from .agents/scripts/{name} "
-                "(run the HACF upgrade in this clone)"
+                "(refresh with: bash .agents/state/hacf/installer/HACF-install.sh; "
+                "--mode=repair keeps existing hooks)"
             )
     return out
 
 
 def _cmd_validate(args: argparse.Namespace) -> int:
     top = repo_top()
+    state = adopted_text(_sources_text(top, args.rev, args.index))
+    if state is False:
+        print(NOT_ADOPTED)
+        return OK
+    if state is None:
+        print(NOT_YAML)  # the load below adds where it fails
     problems = validate_data_block(_hacf_data(top))
     data = _load(args, top)
     problems = validate_sources(data, object_format(top)) + problems
@@ -1054,14 +1264,26 @@ def _cmd_validate(args: argparse.Namespace) -> int:
         print(line)
     if problems:
         return REFUSED
+    for entry in _entries(data):
+        if "published_path" in entry:
+            print(
+                f"published: {entry['published_path']} ({len(_oid_list(entry))} blob(s), "
+                f"row {entry['accepted_published']['row']})"
+            )
     print(f"{SOURCES}: ok ({len(_entries(data))} entries)")
     return OK
 
 
 def _cmd_verdict(args: argparse.Namespace) -> int:
     top = repo_top()
-    verdict, how = decide(_load(args, top), args.path, args.oid, data_paths(top))
-    print(f"{args.path}: {verdict} ({how})")
+    data = _load(args, top)
+    verdict, how = decide(data, args.path, args.oid, data_paths(top))
+    record = published_records(data).get(args.oid) if args.oid else None
+    accepted = record.get("accepted_published") if record else None
+    note = ""
+    if isinstance(accepted, dict):
+        note = f" (accepted-published record, row {accepted.get('row')})"
+    print(f"{args.path}: {verdict} ({how}){note}")
     return OK if verdict in ("covered", "own") else REFUSED
 
 
@@ -1101,18 +1323,15 @@ def _cmd_mode(_args: argparse.Namespace) -> int:
 
 OFF_LINE = "⚠️  data guard off (git config --local hacf.dataGuard)"
 WARN_LINE = "⚠️  data guard warn (data.guard in .agents/local/hacf.yml)"
+LFS_COMMIT_LINE = (
+    "⚠️  data guard: this clone's pre-push is a Git LFS hook, so pushes are not checked "
+    "(refresh with: bash .agents/state/hacf/installer/HACF-install.sh)"
+)
 
 
 def _tracked(top: Path, rel: str) -> bool:
     """True if the index holds the path."""
     return bool(_git(top, "ls-files", "-z", "--", rel).stdout)
-
-
-def _in_head(top: Path, rel: str) -> bool:
-    """True if HEAD exists and holds the path."""
-    if _git(top, "rev-parse", "-q", "--verify", "HEAD", ok=(0, 1)).returncode != 0:
-        return False
-    return bool(_git(top, "ls-tree", "-z", "HEAD", "--", rel).stdout)
 
 
 def staged_records(top: Path) -> list[tuple[str, str, str, str]]:
@@ -1141,15 +1360,21 @@ def staged_records(top: Path) -> list[tuple[str, str, str, str]]:
     return records
 
 
-def _staged_refusals(top: Path) -> list[str]:
-    """Every reason the staged change set may not be committed (R401, R408, R409, R413)."""
-    if not _tracked(top, SOURCES):
-        if _in_head(top, SOURCES):
+def _staged_refusals(top: Path, index: bool | None, head: bool | None) -> list[str]:
+    """Every reason the staged change set may not be committed (R401, R408, R409, R413).
+
+    `index` and `head` are `_adoption` of the two copies of SOURCES.yml.
+    """
+    if index is not True:
+        if index is None or head is None:
+            return [NOT_YAML]
+        if not head:
+            return []  # not adopted: nothing to check
+        if SOURCES in _git(top, "ls-files", "-z", "--", SOURCES).stdout.split("\0"):
             return [
-                f"{SOURCES} is deleted in an adopted repo; to un-adopt, the person sets "
-                "git config --local hacf.dataGuard off first"
+                f"{SOURCES} no longer declares schema {SCHEMA} in an adopted repo; {TO_UNADOPT}"
             ]
-        return []  # not adopted: nothing to check
+        return [f"{SOURCES} is deleted in an adopted repo; {TO_UNADOPT}"]
     try:
         data = load_sources(_git(top, "show", f":{SOURCES}").stdout, SOURCES)
     except SourcesError as exc:
@@ -1195,13 +1420,35 @@ def _staged_refusals(top: Path) -> list[str]:
     return lines
 
 
+def _lfs_pre_push(top: Path) -> bool:
+    """Whether the installed pre-push is a Git LFS hook rather than the kit's; unreadable: no."""
+    common = _git(top, "rev-parse", "--git-common-dir").stdout.strip()
+    try:
+        hook = (top / common / "hooks" / "pre-push").read_bytes()
+    except OSError:
+        return False
+    try:
+        kit = (top / ".agents" / "scripts" / "pre-push").read_bytes()
+    except OSError:
+        kit = None
+    return hook != kit and (b"git lfs" in hook or b"git-lfs" in hook)
+
+
 def check_staged(top: Path) -> int:
-    """The pre-commit check: print every refusal; exit 1 in mode on, 0 in warn and off."""
+    """The pre-commit check: print every refusal; exit 1 in mode on, 0 in warn and off.
+
+    A repo adopted in neither the index nor HEAD prints nothing.
+    """
+    index, head = _adoption(top, [f":{SOURCES}", f"HEAD:{SOURCES}"])
+    if index is False and head is False:
+        return OK
+    if _lfs_pre_push(top):
+        print(LFS_COMMIT_LINE)
     commit_mode, _push, _where = mode(top, index=True)
     if commit_mode == "off":
         print(OFF_LINE)
         return OK
-    lines = _staged_refusals(top)
+    lines = _staged_refusals(top, index, head)
     if commit_mode == "warn":
         for line in lines:
             print(f"⚠️  {line}")
@@ -1225,6 +1472,10 @@ HISTORY_LINE = (
     '(OPS.md, "The data guard").'
 )
 ZERO_OID = re.compile(r"0+")
+# `<remote> <branch>` stay literal: a push URL can hold a credential.
+LFS_PUSH_LINE = (
+    "⚠️  LFS: this repo uses Git LFS; upload its objects with: git lfs push <remote> <branch>"
+)
 
 
 def _debug(message: str) -> None:
@@ -1246,6 +1497,7 @@ class _Copy:
             if key in self.eff and "glob" not in entry:
                 for oid in _oid_list(entry):
                     self.by_oid.setdefault(oid, key)
+        self.published = {oid: e["verdict"] for oid, e in published_records(data).items()}
         self.paths = {e["path"] for e in entries if isinstance(e.get("path"), str)}
         self.globs = [
             (e["glob"], e.get("allow_overlap") is True)
@@ -1255,6 +1507,8 @@ class _Copy:
 
     def judge(self, path: str, oid: str, data_globs: tuple[str, ...]) -> str:
         """The verdict of a blob by its object id: an entry with that oid, then an own glob."""
+        if oid in self.published:
+            return self.published[oid]
         key = self.by_oid.get(oid)
         if key is not None:
             return self.eff[key]
@@ -1280,8 +1534,11 @@ def _parse_push_lines(text: str) -> list[tuple[str, str, str, str]]:
 
 def _tip_copies(
     top: Path, tips: list[tuple[str, str]], fmt: str
-) -> tuple[list[_Copy], dict[str, str], set[str], list[str]]:
-    """The SOURCES.yml copies and data.paths of the tips: `(copies, deny, globs, problems)`."""
+) -> tuple[list[_Copy], dict[str, str], set[str], list[str], dict[str, _Copy]]:
+    """The SOURCES.yml copies and data.paths of the tips.
+
+    Returns `(copies, deny, globs, problems, by_tip)`; `by_tip` maps a tip to its own copy.
+    """
     query = []
     for sha, _label in tips:
         query.append(f"{sha}:{SOURCES}")
@@ -1297,12 +1554,16 @@ def _tip_copies(
         raise GitError("git cat-file --batch-check answered a different number of lines")
     sources: dict[str, str] = {}
     configs: dict[str, str] = {}
-    for n, (_sha, label) in enumerate(tips):
+    tip_blob: dict[str, str] = {}
+    for n, (sha, label) in enumerate(tips):
         for answer, into in ((answers[2 * n], sources), (answers[2 * n + 1], configs)):
             fields = answer.split(" ")
             if len(fields) == 3 and fields[1] == "blob":
                 into.setdefault(fields[0], label)
+                if into is sources:
+                    tip_blob[sha] = fields[0]
     copies: list[_Copy] = []
+    by_blob: dict[str, _Copy] = {}
     deny: dict[str, str] = {}
     globs: set[str] = set()
     problems: list[str] = []
@@ -1317,6 +1578,12 @@ def _tip_copies(
         if isinstance(raw, list):
             globs.update(g for g in raw if isinstance(g, str))
     for oid, label in sorted(sources.items(), key=lambda kv: kv[1]):
+        state = adopted_text(_git(top, "cat-file", "blob", oid, lossy=True).stdout)
+        if state is False:
+            continue
+        if state is None:
+            problems.append(f"{label}: {NOT_YAML}")
+            continue
         try:
             data = load_sources(_git(top, "cat-file", "blob", oid).stdout, SOURCES)
         except SourcesError as exc:
@@ -1326,10 +1593,211 @@ def _tip_copies(
         if found:
             problems.extend(f"{label}: {line}" for line in found)
             continue
-        copies.append(_Copy(data))
+        by_blob[oid] = _Copy(data)
+        copies.append(by_blob[oid])
         for key, verdict in deny_map(data).items():
             deny.setdefault(key, verdict)
-    return copies, deny, globs, problems
+    by_tip = {sha: by_blob[oid] for sha, oid in tip_blob.items() if oid in by_blob}
+    return copies, deny, globs, problems, by_tip
+
+
+# ---- accepted-published records (B42) ----
+
+REASON_SHALLOW = "this is a shallow clone"
+REASON_NO_VALUE = (
+    "no pushed ref's value on the destination is known here (a new branch, or not fetched)"
+)
+REASON_NO_ANCHOR = "its anchor is not in this clone"
+REASON_NOT_HELD = "the destination does not hold its anchor"
+REASON_UNREACHED = "a listed blob is not reached by its anchor"
+
+
+def _norm_url(url: str) -> str:
+    """One trailing `/` off, then one trailing `.git`; nothing else is folded or mapped."""
+    return url.removesuffix("/").removesuffix(".git")
+
+
+def _commits(top: Path, names: list[str]) -> dict[str, str]:
+    """Map each name that is (or peels to) a commit present here to its commit id."""
+    if not names:
+        return {}
+    answers = _git(
+        top,
+        "cat-file",
+        "--batch-check",
+        stdin="".join(f"{name}^{{commit}}\n" for name in names),
+        true_objects=True,
+    ).stdout.splitlines()
+    if len(answers) != len(names):
+        raise GitError("git cat-file --batch-check answered a different number of lines")
+    out = {}
+    for name, answer in zip(names, answers, strict=True):
+        fields = answer.split(" ")
+        if len(fields) == 3:  # "<id> <type> <size>"; anything else is missing or ambiguous
+            out[name] = fields[0]
+    return out
+
+
+def _reached(top: Path, anchors: list[str], wanted: set[str]) -> set[str]:
+    """Which of `wanted` one walk over the anchors lists.
+
+    The walk goes commit by commit and is stopped once every id has been seen, so only a record
+    that claims too much pays for the whole history.
+    """
+    missing = set(wanted)
+    try:
+        with subprocess.Popen(
+            ["git", "rev-list", "--objects", "--no-object-names", "--in-commit-order", *anchors],
+            cwd=top,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env={**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"},
+        ) as proc:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                missing.discard(line.decode("ascii", "replace").strip())
+                if not missing:
+                    proc.kill()
+                    break
+            code = proc.wait()
+    except OSError as exc:
+        raise GitError(f"git rev-list: {_why(exc)}") from exc
+    if missing and code != 0:
+        raise GitError(f"git rev-list failed (exit {code})")
+    return wanted - missing
+
+
+def _held(top: Path, anchor: str, live: list[str]) -> bool:
+    """True if the anchor is an ancestor of, or is, a value the destination holds now."""
+    return any(
+        _git(
+            top, "merge-base", "--is-ancestor", anchor, value, ok=(0, 1), true_objects=True
+        ).returncode
+        == 0
+        for value in live
+    )
+
+
+def _accepted(
+    top: Path,
+    url: str,
+    pushes: list[tuple[str, str, str, str]],
+    by_tip: dict[str, _Copy],
+) -> tuple[list[str], dict[str, dict[str, dict[str, Any]]], dict[str, str]]:
+    """Which records are active for which pushed tip.
+
+    Returns `(live, active, inactive)`: the destination's live commits, `active[tip][oid]` the
+    record that accepts the oid on that tip, and `inactive[published_path]` the reason a record
+    naming this URL does not apply.
+    """
+    wanted = _norm_url(url)
+    matched: dict[str, list[dict[str, Any]]] = {}
+    for _local_ref, sha, _remote_ref, _remote_sha in pushes:
+        copy = None if ZERO_OID.fullmatch(sha) else by_tip.get(sha)
+        if copy is None:
+            continue
+        records = [
+            e
+            for e in _entries(copy.data)
+            if "published_path" in e
+            and any(_norm_url(u) == wanted for u in e["accepted_published"]["urls"])
+        ]
+        if records:
+            matched[sha] = records
+    if not matched:
+        return [], {}, {}
+    everyone = [e for records in matched.values() for e in records]
+    values = sorted({s for _l, _s, _r, s in pushes if not ZERO_OID.fullmatch(s)})
+    live = sorted(set(_commits(top, values).values()))
+    anchors = sorted({e["accepted_published"]["anchor"] for e in everyone})
+    present = {a for a, commit in _commits(top, anchors).items() if a == commit}
+    shallow = _git(top, "rev-parse", "--is-shallow-repository").stdout.strip() != "false"
+    held = set() if shallow else {a for a in present if _held(top, a, live)}
+    claimed = {
+        o for e in everyone if e["accepted_published"]["anchor"] in held for o in _oid_list(e)
+    }
+    reached = _reached(top, sorted(held), claimed) if held else set()
+    active: dict[str, dict[str, dict[str, Any]]] = {}
+    inactive: dict[str, str] = {}
+    for sha, records in matched.items():
+        for entry in records:
+            anchor = entry["accepted_published"]["anchor"]
+            if shallow:
+                reason = REASON_SHALLOW
+            elif not live:
+                reason = REASON_NO_VALUE
+            elif anchor not in present:
+                reason = REASON_NO_ANCHOR
+            elif anchor not in held:
+                reason = REASON_NOT_HELD
+            elif not reached.issuperset(_oid_list(entry)):
+                # One walk over all the anchors: a blob another record's anchor reaches counts.
+                reason = REASON_UNREACHED
+            else:
+                for oid in _oid_list(entry):
+                    active.setdefault(sha, {})[oid] = entry
+                continue
+            inactive.setdefault(entry["published_path"], reason)
+    return live, active, inactive
+
+
+def _introductions(
+    top: Path, tip: str, live: list[str], active: dict[str, dict[str, Any]]
+) -> list[str]:
+    """A refusal line for every accepted blob that `tip --not <live>` introduces.
+
+    An occurrence unchanged from at least one parent is inherited. `-c` lists a merge's path only
+    when it differs from every parent; oids are compared, never modes.
+    """
+    text = _git(
+        top,
+        "-c",
+        "core.quotePath=false",
+        "log",
+        "-c",
+        "--raw",
+        "--no-abbrev",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-show-signature",
+        "--root",
+        "-z",
+        "--format=%x00%H",
+        tip,
+        "--not",
+        *live,
+        "--",
+        true_objects=True,
+    ).stdout
+    parts = text.split("\0")
+    lines: list[str] = []
+    commit, i = "", 0
+    while i < len(parts):
+        token = parts[i].lstrip("\n")
+        i += 1
+        if not token:
+            continue
+        if not token.startswith(":"):
+            if not HEX.fullmatch(token):
+                raise GitError("git log gave a record this script cannot read")
+            commit = token
+            continue
+        parents = len(token) - len(token.lstrip(":"))
+        fields = token[parents:].split()
+        if len(fields) != 2 * parents + 3 or i >= len(parts):
+            raise GitError("git log gave a record this script cannot read")
+        before, result = fields[parents + 1 : 2 * parents + 1], fields[2 * parents + 1]
+        path = parts[i]
+        i += 1
+        entry = active.get(result)
+        if entry is None or result in before:
+            continue
+        lines.append(
+            f"{path}: {entry['verdict']} blob {result[:SHORT_OID]} introduced by {commit[:7]} "
+            "(accepted only where the destination already holds it, row "
+            f"{entry['accepted_published']['row']})"
+        )
+    return lines
 
 
 def _ref_tips(top: Path, remote: str, named: bool) -> list[tuple[str, str]]:
@@ -1345,18 +1813,84 @@ def _ref_tips(top: Path, remote: str, named: bool) -> list[tuple[str, str]]:
     return rows
 
 
-def scan_push(top: Path, remote: str, text: str) -> int:
-    """Refuse a push that reaches a denied blob, adds an unlisted guarded blob or drops SOURCES."""
+def _removals(top: Path, range_args: list[str]) -> list[str]:
+    """A line per way a commit in the range stops an adopted SOURCES.yml being adopted.
+
+    Each commit that deletes it, changes it or changes its type (a symlink or a gitlink in its
+    place) is compared with each of its parents.
+    """
+    log = ("log", "-m", "--diff-filter=DMT", "--format=%H %P")
+    listed = _git(top, *log, *range_args, "--", SOURCES).stdout.splitlines()
+    commits = list({row.split()[0]: row.split() for row in listed if row}.values())
+    states = iter(_adoption(top, [f"{oid}:{SOURCES}" for row in commits for oid in row]))
+    gone = _git(
+        top, "log", "-m", "--diff-filter=D", "--format=%H", *range_args, "--", SOURCES
+    ).stdout.split()
+    found: dict[str, str] = {}
+    for row in commits:
+        short = row[0][:7]
+        adopted = next(states)
+        parents = [next(states) for _parent in row[1:]]
+        if adopted is True:
+            continue
+        unreadable = adopted is None or (None in parents and True not in parents)
+        if row[0] in gone:
+            if True in parents or None in parents:
+                found.setdefault(
+                    "deletes",
+                    f"a commit in this push deletes {SOURCES} ({short}); {TO_UNADOPT}",
+                )
+        elif unreadable:
+            found.setdefault("yaml", f"{NOT_YAML} (commit {short})")
+        elif True in parents:
+            found.setdefault(
+                "removes",
+                f"a commit in this push removes the hacf.sources schema from {SOURCES} "
+                f"({short}); {TO_UNADOPT}",
+            )
+    return list(found.values())
+
+
+def _lfs_notice(top: Path, pushes: list[tuple[str, str, str, str]]) -> None:
+    """Say once how to upload LFS objects when an adopted pushed tip uses Git LFS."""
+    tips = [sha for _ref, sha, _r, _s in pushes if not ZERO_OID.fullmatch(sha)]
+    states = _adoption(top, [f"{sha}:{SOURCES}" for sha in tips])
+    line = None
+    for sha, state in zip(tips, states, strict=True):
+        if state is not True:
+            continue
+        where = ("--", ":(glob)**/.gitattributes")
+        try:
+            grep = ("grep", "-qF", "-e", "filter=lfs", sha, *where)
+            found = _git(top, *grep, ok=(0, 1), true_objects=True).returncode == 0
+        except GitError:
+            line = LFS_PUSH_LINE.replace("this repo uses", "this repo may use")
+            continue
+        if found:
+            line = LFS_PUSH_LINE
+            break
+    if line:
+        print(line)
+
+
+def scan_push(top: Path, remote: str, text: str, url: str = "") -> int:
+    """Refuse a push that reaches a denied blob, adds an unlisted guarded blob or drops SOURCES.
+
+    A push in which no tip's SOURCES.yml adopts the guard prints nothing.
+    """
     started = time.monotonic()
-    _commit, push_mode, _where = mode(top)
-    if push_mode == "off":
-        print(PUSH_OFF_LINE)
-        return OK
     pushes = _parse_push_lines(text)
     named = remote in _git(top, "remote").stdout.split()
     tips = [(sha, ref) for ref, sha, _r, _s in pushes if not ZERO_OID.fullmatch(sha)]
     tips += _ref_tips(top, remote, named)
-    copies, deny, copy_globs, problems = _tip_copies(top, tips, object_format(top))
+    if all(state is False for state in _adoption(top, [f"{s}:{SOURCES}" for s, _ in tips])):
+        return OK
+    _lfs_notice(top, pushes)
+    _commit, push_mode, _where = mode(top)
+    if push_mode == "off":
+        print(PUSH_OFF_LINE)
+        return OK
+    copies, deny, copy_globs, problems, by_tip = _tip_copies(top, tips, object_format(top))
     if problems:
         for line in problems:
             print(line)
@@ -1368,18 +1902,13 @@ def scan_push(top: Path, remote: str, text: str) -> int:
         _debug("full walk: the remote is not a configured remote's name")
     lines: list[str] = []
     history = False
+    live, active, inactive = _accepted(top, url, pushes, by_tip)
+    skipped: dict[str, str] = {}  # accepted oid the deny walk met -> its record's row
     for _local_ref, sha, remote_ref, _remote_sha in pushes:
         if ZERO_OID.fullmatch(sha):
             continue
         range_args = [sha, "--not", *excl] if excl else [sha]
-        gone = _git(
-            top, "log", "--format=%H", "-m", "--diff-filter=D", *range_args, "--", SOURCES
-        ).stdout.split()
-        if gone:
-            lines.append(
-                f"a commit in this push deletes {SOURCES} ({gone[0][:7]}); to un-adopt, the "
-                "person sets git config --local hacf.dataGuard off first"
-            )
+        lines.extend(line for line in _removals(top, range_args) if line not in lines)
         if deny:
             began = time.monotonic()
             listed = _git(top, "rev-list", "--objects", sha).stdout.splitlines()
@@ -1388,6 +1917,9 @@ def scan_push(top: Path, remote: str, text: str) -> int:
                 oid, _, path = row.partition(" ")
                 if oid in deny and oid not in seen:
                     seen.add(oid)
+                    if oid in active.get(sha, {}):
+                        skipped[oid] = active[sha][oid]["accepted_published"]["row"]
+                        continue
                     history = True
                     lines.append(
                         f"{path or oid}: {deny[oid]} blob {oid[:SHORT_OID]} is reachable from "
@@ -1396,6 +1928,12 @@ def scan_push(top: Path, remote: str, text: str) -> int:
             _debug(f"deny walk {len(listed)} objects in {time.monotonic() - began:.2f}s")
         else:
             _debug("deny walk skipped (empty deny set)")
+        if sha in active:
+            began = time.monotonic()
+            found = _introductions(top, sha, live, active[sha])
+            history = history or bool(found)
+            lines.extend(line for line in found if line not in lines)
+            _debug(f"introduction check in {time.monotonic() - began:.2f}s")
         began = time.monotonic()
         listed = _git(top, "rev-list", "--objects", *range_args).stdout.splitlines()
         wanted = []
@@ -1434,12 +1972,39 @@ def scan_push(top: Path, remote: str, text: str) -> int:
         lines.append(HISTORY_LINE)
     for line in lines:
         print(line)
+    for name, reason in inactive.items():
+        print(f"notice: accepted-published record for {name} is inactive for this push: {reason}")
+    if skipped:
+        rows = ", ".join(dict.fromkeys(skipped.values()))
+        print(
+            f"⚠️  {len(skipped)} accepted-published blob(s) already on the destination were not "
+            f"refused (SOURCES.yml; rows {rows})"
+        )
     _debug(f"scan-push total {time.monotonic() - started:.2f}s")
     return REFUSED if lines else OK
 
 
 def _cmd_scan_push(args: argparse.Namespace) -> int:
-    return scan_push(repo_top(), args.remote, sys.stdin.read())
+    return scan_push(repo_top(), args.remote, sys.stdin.read(), args.url)
+
+
+def _cmd_adopted(_args: argparse.Namespace) -> int:
+    """Exit 0 if the index or a local branch tip adopts, 1 if none does, 3 if it cannot tell."""
+    try:
+        top = repo_top()
+        tips = _git(top, "for-each-ref", "--format=%(objectname)", "refs/heads/").stdout.split()
+        states = _adoption(top, [f":{SOURCES}", *(f"{oid}:{SOURCES}" for oid in tips)])
+    except GitError:
+        raise
+    except Exception as exc:  # an uncaught error exits 1, which would read as "not adopted"
+        print(f"hyper_data: cannot tell: {_why(exc)}", file=sys.stderr)
+        return CANNOT
+    if True in states:
+        return OK
+    if None in states:
+        print(f"hyper_data: cannot tell: {NOT_YAML}", file=sys.stderr)
+        return CANNOT
+    return REFUSED
 
 
 # ---- the private store ----
@@ -1618,6 +2183,10 @@ def _cmd_release_lines(args: argparse.Namespace) -> int:
     if not (top / SOURCES).is_file():
         print(f"hyper_data: {SOURCES}: not found", file=sys.stderr)
         return REFUSED
+    state = adopted_text(_sources_text(top, None, False))
+    if state is not True:
+        print(NOT_ADOPTED if state is False else NOT_YAML, file=sys.stderr)
+        return REFUSED
     data = _read_sources(top, None, False)
     root = store_root(top) if args.mark_absent else None
     for line, absent in release_rows(data, root):
@@ -1724,6 +2293,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     ado.set_defaults(fn=_cmd_adopt)
     sub.add_parser("mode", help="the commit and push modes").set_defaults(fn=_cmd_mode)
+    sub.add_parser("adopted", help="exit 0 if this repo adopted the guard").set_defaults(
+        fn=_cmd_adopted
+    )
     res = sub.add_parser("resolve", help="the path of a store file, by its ref or a case")
     res.add_argument("ref")
     res.set_defaults(fn=_cmd_resolve)

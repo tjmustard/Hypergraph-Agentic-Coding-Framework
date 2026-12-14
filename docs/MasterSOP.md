@@ -122,7 +122,7 @@ python3 .agents/scripts/hyper_engine.py gc --older-than 14d --apply
 
 **Landing.** `land <run_id>` applies the run to your main checkout. A tracked ledger rides along in the integration commits; an untracked one is staged in the run directory and applied by `land` under the ledger lock, with validation. Without `--merge`, `land` prints the `git merge --ff-only` command; with `--merge` it fast-forwards the checked-out base branch, only if it is clean. If the main checkout's ledger changed since the run started, `land` refuses (exit 5, with a report). `land --rebase-ledger` instead replays the run's recorded ledger entries onto the current ledger, validating; an entry that touches a node changed since the base is a conflict, and the land is refused with a per-node report.
 
-**Garbage collection.** `gc` lists, and `gc --apply` removes, what landed or abandoned runs left behind: kept worktrees (then `git worktree prune`), `swimlane/hacf/<run>/*` branches, run directories and `refs/hacf/candidates/*`. `--older-than` takes an age such as `14d`. It never touches a run that holds the engine lock.
+**Garbage collection.** `gc` lists, and `gc --apply` removes, what landed or abandoned runs left behind: kept worktrees (then `git worktree prune`), `swimlane/hacf/<run>/*` branches, run directories and `refs/hacf/candidates/*`. `--older-than` takes an age such as `14d`. It never touches a run that holds the engine lock. `refs/hacf/kept/*` holds the commits that proofs name: neither `gc` nor a person should delete it.
 
 **Defense in depth.** The Bash allow and deny rules given to agent phases are defense in depth only, not a security boundary; the OS sandbox's denies on git metadata are the control. Review what a run integrates before you land it.
 

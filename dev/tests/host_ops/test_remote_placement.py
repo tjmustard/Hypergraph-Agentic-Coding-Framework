@@ -33,6 +33,9 @@ from .test_rig_dev_copy import Guard
 from .test_scheduler import Sched, finish, still_waiting, wait_for
 
 PY = sys.executable
+# The --wait-s of a job whose ticket the test must see: the ticket lives only while the job
+# waits, so it must outlive a pause of the test process.
+TICKET_WAIT_S = "10"
 LOCAL = "macos" if sys.platform == "darwin" else "linux"
 V0610 = (
     "3163eb492906f78cd75eef565708747015b46498",
@@ -614,7 +617,7 @@ def test_busy_fallback_0_never_falls_back(remote) -> None:
     """It waits, then 75 `runner busy`."""
     remote.config(busy=0)
     remote.seed(runner_a="full", runner_b="full")
-    proc = remote.start("--runner-tier", "linux", "--wait-s", "2")
+    proc = remote.start("--runner-tier", "linux", "--wait-s", TICKET_WAIT_S)
     remote.waiting("pytest-x")
     remote.backdate("pytest-x", 600)
     code, _, err = finish(proc)
@@ -645,7 +648,7 @@ def test_what_never_falls_back(remote, flags, state: str) -> None:
     """75 after --wait-s, with the reason; nothing runs here."""
     other = flags[1] if flags[0] == "--runner" else "runner-m"
     remote.seed(**{other.replace("-", "_"): state, "runner_a": state})
-    proc = remote.start(*flags, "--wait-s", "1")
+    proc = remote.start(*flags, "--wait-s", TICKET_WAIT_S if state == "full" else "1")
     if state == "full":
         remote.waiting("pytest-x")
         remote.backdate("pytest-x", 600)

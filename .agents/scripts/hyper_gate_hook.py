@@ -92,6 +92,7 @@ LORE_VERBS = (
     "retire",
     "reopen",
     "review",
+    "supersede",
     "apply-review",
     "review-page",
     "review-check",
@@ -104,7 +105,7 @@ LORE_VERBS = (
     "renumber",
     "install-drivers",
 )
-GATED = ("approve", "reject", "retire", "reopen", "review")
+GATED = ("approve", "reject", "retire", "reopen", "review", "supersede")
 PREFLIGHT = "preflight"  # LORE_REMOTE_SINGLE on: refused where a gated verb could not ask
 PERSON_ONLY = ("apply-review",)  # refused to an agent's shell in every mode, never a ticket
 PERSON_ONLY_REASON = (
@@ -117,8 +118,10 @@ LEADS = {
     "retire": "Retire {}",
     "reopen": "Reopen {}",
     "review": "Review {} as still valid",
+    "supersede": "Mark {} superseded",
 }
 NO_TITLE = "(title not in pending record)"
+NO_SUCCESSOR = "(not in pending record)"
 TICKET_SCHEMA = "hacf.lore-ticket/v1"
 TICKET_TTL = timedelta(seconds=120)
 TICKETS_REL = ".agents/state/lore/tickets"
@@ -502,13 +505,22 @@ def _fed(before: list[str], argv: list[str] | bool | object | None, assigned: bo
     return argv
 
 
-def _parse_gated(args: list[str]) -> tuple[list[str], str | None, str | None]:
-    """Return (ids, nonce, warrant file) from the arguments after a gated verb."""
+def _parse_gated(
+    args: list[str], by_option: bool = False
+) -> tuple[list[str], str | None, str | None, str | None]:
+    """Return (ids, nonce, warrant file, --by) from the arguments after a gated verb.
+
+    Only supersede reads `--by <id>` (by_option); for every other verb the value stays an id.
+    """
     ids: list[str] = []
-    nonce = warrant = None
+    nonce = warrant = by = None
     tokens = iter(args)
     for token in tokens:
-        if token == "--nonce":
+        if by_option and token == "--by":
+            by = next(tokens, None)
+        elif by_option and token.startswith("--by="):
+            by = token.split("=", 1)[1]
+        elif token == "--nonce":
             nonce = next(tokens, None)
         elif token.startswith("--nonce="):
             nonce = token.split("=", 1)[1]
@@ -518,7 +530,7 @@ def _parse_gated(args: list[str]) -> tuple[list[str], str | None, str | None]:
             warrant = token.split("=", 1)[1]
         elif not token.startswith("-"):
             ids.append(token)
-    return ids, nonce, warrant
+    return ids, nonce, warrant, by
 
 
 def _data_only(assignments: list[str], tokens: list[str]) -> bool:
@@ -677,9 +689,11 @@ def _scan(
             elif verb == PREFLIGHT and not depth and _single_switch():
                 gated.append((verb, [], None, None))  # counts for the mode decision only
             elif verb in GATED:
-                ids, nonce, warrant = _parse_gated(rest)
-                if any(_expands(value or "") for value in (*ids, nonce, warrant)):
+                ids, nonce, warrant, by = _parse_gated(rest, verb == "supersede")
+                if any(_expands(value or "") for value in (*ids, nonce, warrant, by)):
                     unresolved = True
+                elif verb == "supersede" and not by:
+                    unresolved = True  # MR 4: a missing --by is never bound to a ticket
                 elif warrant and cwd is None and not warrant.startswith(("/", "~")):
                     unresolved = True
                 elif depth and (len(ids) != 1 or not nonce or not warrant):
@@ -764,8 +778,15 @@ def _frame(verb: str, node_id: str, pending: dict, label: str) -> tuple[str, str
     tail = ""
     if verb == "approve":
         tail = f"; supersedes/retires/re-anchors: {', '.join(ids) or 'none'}"
+        later = affects.get("superseded_by_canon") if isinstance(affects, dict) else None
+        if isinstance(later, list) and later:  # OPR.99.0.31.3 MR 6
+            tail += f"; already superseded by: {', '.join(_clean(value) for value in later)}"
     elif verb == "retire":
         tail = f"; retires: {', '.join(ids) or 'none'}"
+    elif verb == "supersede":  # from the pending record, never from argv (MR 4)
+        successor = pending.get("supersede_by")
+        shown = _clean(successor)[:MAX_TITLE] if isinstance(successor, str) else ""
+        tail = f"; by: {shown or NO_SUCCESSOR}"
     return f"{LEADS[verb].format(node_id)} {title}; {label}: ", tail
 
 

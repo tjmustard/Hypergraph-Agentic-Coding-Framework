@@ -284,7 +284,7 @@ AT_REST = frozenset({"compiled", "audited", "superseded"})
 FRONTMATTER_RE = re.compile(r"^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?=\r?\n|$)")
 SESSION_RE = re.compile(r"[A-Za-z0-9._-]+@[A-Za-z0-9._-]+")
 STATE_SCHEMA_RE = re.compile(r"hacf\.host/v([0-9]+)")
-HACF_HOST_VERSION = "0.6.15"  # the release bumps it with HACF_VERSION; guards the installed copy
+HACF_HOST_VERSION = "0.6.16"  # the release bumps it with HACF_VERSION; guards the installed copy
 TICK_INTERVAL_S = 120  # the timer's period
 TIMEOUT_PARK_S = 300  # TimeoutStartSec's share for a park: its snapshot and `rig down` (P75 a)
 TIMEOUT_MARGIN_S = 60
@@ -4277,6 +4277,8 @@ class Ticket(NamedTuple):
     blocked: str | None
     fit_polls: int | None = None  # fitting polls since it was last unfit; None: never unfit
     lane: str | None = None  # "cpu" or "gpu"; None: a v1 client's ticket, in both lane orders
+    rule: str | None = None  # the rule behind `blocked`, where status names it: "R364"
+    until: str | None = None  # when that rule ends; None: unknown, or no rule
 
     @property
     def order(self) -> tuple[int, datetime, str]:
@@ -4307,10 +4309,13 @@ def _ticket(name: str, data: Mapping) -> Ticket | None:
         return None
     kind = blocked.get("kind") if isinstance(blocked, dict) else None
     polls, lane = data.get("fit_polls"), data.get("lane")
+    detail = blocked if isinstance(blocked, dict) else {}
+    rule, until = detail.get("rule"), detail.get("until")
     return Ticket(
         name, data["job"], owner, data["pid"], data["tier"], needs["ram_mb"], needs["gpu"],
         enqueued, kind if isinstance(kind, str) else None, polls if _is_count(polls) else None,
-        lane if lane in LANE_CLASSES else None,
+        lane if lane in LANE_CLASSES else None, rule if isinstance(rule, str) else None,
+        until if isinstance(until, str) else None,
     )  # fmt: skip
 
 
@@ -4944,16 +4949,19 @@ def _budget_of(needs: object, config: Mapping) -> int:
     return ram if ram > 0 else config["undeclared_ram_mb"]
 
 
-def _overbudget_refusal(lock: Path, waiter: _Waiter, config: Mapping) -> str | None:
-    """Why this rig runs alone: an over-budget release of its in the last 7 days (R364)."""
+def _overbudget_hold(lock: Path, waiter: _Waiter, config: Mapping) -> tuple[str, str | None] | None:
+    """Why this rig runs alone (R364) and until when, or None when it may join.
+
+    The until-time is None when the history cannot be read, so no end can be given.
+    """
     now = utcnow()
     since = now - timedelta(days=OVER_BUDGET_DAYS)
     seen = _read_log(lock)
     unknown = "over-budget history unknown"
     if not seen.readable:
-        return unknown
+        return unknown, None
     if seen.partial and (seen.partial_from is None or seen.partial_from > since):
-        return unknown  # the read begins inside the window: older releases may be unread
+        return unknown, None  # the read begins inside the window: older releases may be unread
     rig = waiter.rig or "-"
     found = None
     for at, event, fields, _ in seen.events:
@@ -4967,10 +4975,17 @@ def _overbudget_refusal(lock: Path, waiter: _Waiter, config: Mapping) -> str | N
         return None
     at, job, peak, budget = found
     until = (at + timedelta(days=OVER_BUDGET_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return (
+    reason = (
         f"rig {rig} ran {job} over budget ({peak} > {budget} MB) at "
         f"{at.strftime('%Y-%m-%dT%H:%M:%SZ')}; it runs alone until {until}"
     )
+    return reason, until
+
+
+def _overbudget_refusal(lock: Path, waiter: _Waiter, config: Mapping) -> str | None:
+    """Why this rig runs alone: an over-budget release of its in the last 7 days (R364)."""
+    held = _overbudget_hold(lock, waiter, config)
+    return None if held is None else held[0]
 
 
 def _peaked_holder(lock: Path, lane: str, config: Mapping, waiter: object = None) -> str | None:
@@ -5029,8 +5044,8 @@ def _co_refusal(
         return {"kind": "ram", "reason": peaked}
     if swapping := _swap_blocked(lock, config) or _swap_unknown(lock, config):
         return {"kind": "swap", "reason": swapping}
-    if history := _overbudget_refusal(lock, waiter, config):
-        return {"kind": "ram", "reason": history}
+    if held := _overbudget_hold(lock, waiter, config):
+        return {"kind": "ram", "reason": held[0], "rule": "R364", "until": held[1]}
     return None
 
 
@@ -5380,6 +5395,8 @@ class _Waiter:
     def publish(self, blocked: dict | None, config: Mapping) -> None:
         """Write the ticket, or its changed `blocked` verdict; keys added by others are kept.
 
+        The verdict has changed when its kind, its rule or that rule's until-time has.
+
         Raises:
             NewerSchema: The host state is newer, whether or not there is anything to write.
         """
@@ -5389,9 +5406,10 @@ class _Waiter:
         except StateError:
             current = None
         if current is not None and "blocked" in current:
-            before = current["blocked"]
-            kind = before.get("kind") if isinstance(before, dict) else None
-            if kind == (blocked or {}).get("kind"):
+            before = current["blocked"] if isinstance(current["blocked"], dict) else {}
+            after = blocked or {}
+            keys = ("kind", "rule", "until")
+            if [before.get(k) for k in keys] == [after.get(k) for k in keys]:
                 return
 
         def mutate(data: dict) -> None:
@@ -6380,6 +6398,8 @@ def _queue_entries(tickets: Sequence[Ticket]) -> list[dict]:
             "enqueued_at": t.enqueued.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "waiting_s": max(0, int((now - t.enqueued).total_seconds())),
             "blocked": t.blocked,
+            "blocked_rule": t.rule,
+            "blocked_until": t.until,
             "lane": t.lane,
             "v1": t.lane is None,
         }
@@ -6490,6 +6510,9 @@ def _order_keys(view: _Heavy) -> dict:
     held = None
     if head is not None:
         why = f"short of {head.blocked}" if head.lane else "an older kit's ticket heads both orders"
+        if head.lane and head.rule == "R364":
+            entry = {"blocked": head.blocked, "blocked_rule": head.rule}
+            why = _blocked_text({**entry, "blocked_until": head.until})
         held = f"both lanes held for {head.label}: {why}"
     return {
         "reservations": {lane: _reserved_line(r) for lane, r in view.reservations.items()},
@@ -6668,11 +6691,21 @@ def status_lane_lines(view: Mapping) -> list[str]:
     return lines
 
 
+def _blocked_text(entry: Mapping) -> str:
+    """What holds a queued job: its `blocked` kind, or the runs-alone rule by name (R364)."""
+    if entry.get("blocked_rule") != "R364":
+        return entry["blocked"]
+    until = entry.get("blocked_until")
+    if until:
+        return f"runs alone (R364) until {until}"
+    return "runs alone (R364), over-budget history unknown"
+
+
 def _lane_mark(entry: Mapping) -> str:
     """` [<lane>, blocked: <kind>]` of a queued job, with two lanes."""
     parts = ["v1: both lanes" if entry["v1"] else entry["lane"]]
     if entry["blocked"]:
-        parts.append(f"blocked: {entry['blocked']}")
+        parts.append(f"blocked: {_blocked_text(entry)}")
     return f" [{', '.join(parts)}]"
 
 
@@ -8419,7 +8452,7 @@ def _heavy_lines(report: Mapping) -> list[str]:
             lines.append(unknown if report["locked"] else "holder: none")
     lines.append("queue:" if report["queue"] else "queue: empty")
     for entry in report["queue"]:
-        held = f", blocked: {entry['blocked']}" if entry["blocked"] else ""
+        held = f", blocked: {_blocked_text(entry)}" if entry["blocked"] else ""
         held = _lane_mark(entry) if two else held
         lines.append(
             _one_line(

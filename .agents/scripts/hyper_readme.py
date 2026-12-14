@@ -886,17 +886,31 @@ def _data_lines(changelog: str, release: Version) -> tuple[int, list[str] | None
 
 
 def _data_step(root: Path, release: Version, report: Report) -> bool:
-    """The data-licence gate, for a project with SOURCES.yml. True when the check must stop."""
+    """The data-licence gate, for an adopted project. True when the check must stop."""
+    try:
+        text = (root / SOURCES_REL).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        text = None  # the data step reports it
+    mentions = text is None or "hacf.sources/" in text
     if not (Path(__file__).resolve().parent / "hyper_data.py").is_file():
+        if not mentions:
+            return False
         report.add(SOURCES_REL, 1, "SOURCES.yml present but hyper_data.py is missing")
         report.finish("unknown", EXIT_UNKNOWN)
         return True
     try:
         import hyper_data
     except ImportError as error:
+        if not mentions:
+            return False
         report.add(SOURCES_REL, 1, f"SOURCES.yml present but hyper_data.py cannot be used: {error}")
         report.finish("unknown", EXIT_UNKNOWN)
         return True
+    state = True if text is None else hyper_data.adopted_text(text)
+    if state is not True:
+        if state is None:
+            report.add(SOURCES_REL, 1, hyper_data.NOT_YAML)
+        return False
     try:
         changelog = _read(root / CHANGELOG_REL, CHANGELOG_REL)
     except Unreadable:

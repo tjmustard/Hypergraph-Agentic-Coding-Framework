@@ -21,10 +21,12 @@ CLI:
          [--agent A] [--slice S] [--anchors a,b]
     stale [--nodes a,b] [--files g1,g2] --reason R
     resolve-anchors
-    approval-request <ID> [--draft-file F]   (--draft-file: LORE_DRAFT_WARRANT, on)
+    approval-request <ID> [--draft-file F] [--supersede-by <NEW>]
+                                             (--draft-file: LORE_DRAFT_WARRANT, on)
     approval-cancel <ID>
     approve | reject | retire | reopen <ID> --nonce N --warrant-file F
     review <ID> --still-valid --nonce N --warrant-file F
+    supersede <ID> --by <NEW> --nonce N --warrant-file F    (the person's terminal only)
     apply-review <export.json>                       (the person's own terminal; ships off)
     review-page [--all-projects] [--out <file>] [--ttl-hours 24] [--exclude <id>]...
                 [--drafts <file>]       (LORE_DRAFT_WARRANT, on)
@@ -115,8 +117,26 @@ forged ticket and a direct Python write to lore_hypergraph.yml remain possible.
   unexpired request may be pending; expired and unreadable records are cleared automatically.
   It is refused under HACF_OUTBOX and HACF_AUTONOMOUS=1. `approval-cancel <ID>` deletes it.
 - Gated verbs: approve (PROPOSED -> CANON), reject (PROPOSED -> REJECTED, node and file kept),
-  retire (CANON -> RETIRED), reopen (REJECTED -> PROPOSED) and `review --still-valid` (clears
-  stale on a stale CANON node). Every other (status, verb) pair exits 4 with nothing written.
+  retire (CANON -> RETIRED), reopen (REJECTED -> PROPOSED), `review --still-valid` (clears
+  stale on a stale CANON node) and supersede (CANON or RETIRED -> SUPERSEDED, below). Every
+  other (status, verb) pair exits 4 with nothing written.
+- Back-link at approve (B30): when a CANON node Y lists the approved node X in `supersedes`, X
+  becomes SUPERSEDED with `superseded_by: Y` (the first such Y in id order), keeps its approval
+  and canon file, and its history entry reads `PROPOSED -> SUPERSEDED`, ref `approve nonce <N>
+  (already superseded by Y)`. The request records Y as `affects.superseded_by_canon`. A node
+  with `origin: user-decision` becomes CANON as before (E3), and validate's notice reports it.
+  No back-link names a Y the node was superseded by and then reopened from (P332): that reopen
+  was the person's choice. Only the single gated approve does this; apply-review's is unchanged.
+- `approval-request <old> --supersede-by <new>` is the request for supersede and serves no other
+  verb. It refuses unless <old> is CANON or RETIRED and not a user decision (E3), and <new> is
+  CANON and lists <old> in `supersedes` (the verb never adds that entry). The record adds
+  `"supersede_by": "<new>"` and binds <new>'s status and body sha under `affects_bound`.
+  `supersede <old> --by <new>` needs that request, with the same <new>, then the warrant and
+  the ticket or TTY confirmation as retire; in the write it checks those conditions again and
+  the bound status and sha (drift refuses), sets <old> SUPERSEDED, `superseded_by: <new>`,
+  `stale: false`, and appends {from: CANON|RETIRED, to: SUPERSEDED, warrant, ref: `supersede
+  nonce <N> (by <new>)`}. Nothing else changes and nothing is deleted. It is never offered on
+  the review page, apply-review, review-check or any remote path.
   Before any write each one requires: HACF_AUTONOMOUS unset (or 0) and HACF_OUTBOX unset; one
   <ID>; the pending record of that id with the same nonce, unexpired, whose sha equals the
   pointer file's current sha; a --warrant-file that is non-empty and differs from the title;
@@ -125,9 +145,9 @@ forged ticket and a direct Python write to lore_hypergraph.yml remain possible.
 - Ticket: a file under `<repo>/.agents/state/lore/tickets/` (written by the PreToolUse hook)
   whose JSON is
       {"schema": "hacf.lore-ticket/v1", "verb", "id", "nonce", "created_at", "expires_at"}
-  with `verb` one of approve|reject|retire|reopen|review and `expires_at` at most 120 s after
-  `created_at`. It must match this invocation's verb, id and nonce and be unexpired; it is
-  deleted on use (method `AskUserQuestion+PreToolUse-ask+ticket`). Expired or malformed
+  with `verb` one of approve|reject|retire|reopen|review|supersede and `expires_at` at most
+  120 s after `created_at`. It must match this invocation's verb, id and nonce and be unexpired;
+  it is deleted on use (method `AskUserQuestion+PreToolUse-ask+ticket`). Expired or malformed
   tickets never match.
 - Without a matching ticket the verb proceeds only when stdin and stdout are TTYs and the user
   types the node id at the prompt (method `tty-confirm`); otherwise exit 4. The script never
@@ -493,13 +513,15 @@ EFFECT_KEYS = ("id", "title", "kind", "status", "sha")
 TOP_KEYS = ("schema", "id_counters", "nodes")
 
 # Gated verb -> (required statuses, new status). review also requires the node to be stale.
-# reopen lists SUPERSEDED too, but accepts it only while LORE_CONSOLIDATE is on.
+# reopen lists SUPERSEDED too, but accepts it only while LORE_CONSOLIDATE is on. supersede needs a
+# request made with --supersede-by and a CANON successor that lists the node (OPR.99.0.31.3).
 TRANSITIONS = {
     "approve": (("PROPOSED",), "CANON"),
     "reject": (("PROPOSED",), "REJECTED"),
     "retire": (("CANON",), "RETIRED"),
     "reopen": (("REJECTED", "SUPERSEDED"), "PROPOSED"),
     "review": (("CANON",), "CANON"),
+    "supersede": (("CANON", "RETIRED"), "SUPERSEDED"),
 }
 
 ID_RE = re.compile(r"^(ADR|STORY|CANON)-(\d{4,})$")
@@ -2751,15 +2773,20 @@ def _draft_problem(text: str, node: dict) -> str | None:
 
 
 def do_approval_request(
-    top: Path, node_id: str, draft_file: str | None = None
+    top: Path, node_id: str, draft_file: str | None = None, supersede_by: str | None = None
 ) -> tuple[dict, str, str]:
-    """Write the pending record of one node; return (record, pointer path, body)."""
+    """Write the pending record of one node; return (record, pointer path, body).
+
+    With supersede_by the request is for `supersede` only: it binds the successor (MR 2).
+    """
     _refuse_modes("approval-request")
     if draft_file is not None and not LORE_DRAFT_WARRANT:
         raise UsageError(DRAFT_OFF)
     data, node = _gate_node(top, node_id)
     allowed = ("PROPOSED", "CANON", "REJECTED") + (("SUPERSEDED",) if LORE_CONSOLIDATE else ())
-    if node.get("status") not in allowed:
+    if supersede_by is not None:
+        _check_successor(data, node, supersede_by)
+    elif node.get("status") not in allowed:
         raise Refused(f"{node_id} is {node.get('status')}; no gated verb applies to it")
     with lore_lock(top):
         now = _now()
@@ -2772,9 +2799,13 @@ def do_approval_request(
                 f"{other}`"
             )
         data, node = _gate_node(top, node_id)
+        if supersede_by is not None:
+            _check_successor(data, node, supersede_by)
         rel, body = _body_of(top, node)
         bound = None
-        if (
+        if supersede_by is not None:
+            bound = _bind_targets(top, data, [supersede_by])
+        elif (
             LORE_CONSOLIDATE
             and node.get("status") == "PROPOSED"
             and claims_consolidation(top, node)
@@ -2793,6 +2824,12 @@ def do_approval_request(
             "expires_at": (now + PENDING_TTL).isoformat(),
             "affects": affects(data, node, top),
         }
+        if supersede_by is None and node.get("status") == "PROPOSED":
+            successor = canon_successor(data, node)
+            if successor is not None:  # MR 6: approving it gives it this back-link
+                record["affects"]["superseded_by_canon"] = [successor]
+        if supersede_by is not None:
+            record["supersede_by"] = supersede_by
         if bound is not None:
             record["affects_bound"] = bound
         if draft_file is not None:
@@ -2813,6 +2850,102 @@ def _bind_targets(top: Path, data: dict, targets: list[str]) -> dict[str, dict[s
         _, body = _body_of(top, index[target])
         bound[target] = {"status": index[target].get("status"), "sha": _sha_text(body)}
     return bound
+
+
+def canon_successor(data: dict, node: dict) -> str | None:
+    """Return the first CANON node, in id order, whose supersedes lists node (MR 6), else None.
+
+    A user decision has none: it is never superseded as a side effect of its approval (E3). Nor
+    is a Y the node was reopened from: its history holds a SUPERSEDED -> PROPOSED reopen after a
+    supersession by that Y, the person's own choice to bring it back (lead ruling P332).
+    """
+    if node.get("origin") == "user-decision":
+        return None
+    reopened = _reopened_from(node)
+    listers = [
+        other["id"]
+        for other in nodes_of(data)
+        if isinstance(other.get("id"), str)
+        and other.get("id") != node.get("id")
+        and other.get("id") not in reopened
+        and other.get("status") == "CANON"
+        and node.get("id") in _id_list(other.get("supersedes"))
+    ]
+    return min(listers, key=_id_key) if listers else None
+
+
+def _superseded_by_in(entry: dict) -> str | None:
+    """Return the successor a history entry into SUPERSEDED names in its ref, else None.
+
+    The ref is the successor's id (approve's target move), `... (by <Y>)` (supersede) or
+    `... (already superseded by <Y>)` (the back-link at approve).
+    """
+    ref = entry.get("ref")
+    if entry.get("to") != "SUPERSEDED" or not isinstance(ref, str):
+        return None
+    if ID_RE.match(ref):
+        return ref
+    match = re.search(r"\((?:already superseded )?by ([A-Z]+-\d{4,})\)$", ref)
+    return match.group(1) if match else None
+
+
+def _reopened_from(node: dict) -> set[str]:
+    """Return every Y the node was superseded by and later reopened from (P332)."""
+    history = node.get("history") if isinstance(node.get("history"), list) else []
+    out: set[str] = set()
+    last: str | None = None
+    for entry in history:
+        if not isinstance(entry, dict):
+            continue
+        named = _superseded_by_in(entry)
+        if named is not None:
+            last = named
+        elif entry.get("from") == "SUPERSEDED" and entry.get("to") == "PROPOSED" and last:
+            out.add(last)
+            last = None
+    return out
+
+
+def _check_successor(data: dict, node: dict, successor: str) -> None:
+    """Refuse a supersede the graph does not allow: MR 2's conditions, checked on `data`."""
+    node_id = node.get("id")
+    if node.get("status") not in TRANSITIONS["supersede"][0]:
+        raise Refused(
+            f"refused: {node_id} is {node.get('status')}; supersede needs a CANON or RETIRED node"
+        )
+    if node.get("origin") == "user-decision":
+        raise Refused(f"refused: {node_id} is a user decision; it is never superseded (E3)")
+    new = node_map(data).get(successor) if ID_RE.match(successor) else None
+    if (
+        new is None
+        or successor == node_id
+        or new.get("status") != "CANON"
+        or node_id not in _id_list(new.get("supersedes"))
+    ):
+        raise Refused(f"refused: {successor} must be CANON and list {node_id} in supersedes")
+
+
+def _check_bound_successor(top: Path, data: dict, record: dict) -> None:
+    """Refuse when the successor's status or body sha differs from what the request bound."""
+    successor = record["supersede_by"]
+    saved = (record.get("affects_bound") or {}).get(successor)
+    current = node_map(data).get(successor)
+
+    def drift(why: str) -> Refused:
+        return Refused(
+            f"refused: {successor} changed since the request ({why}); nothing was written"
+        )
+
+    if current is None or not isinstance(saved, dict):
+        raise drift("status")
+    if current.get("status") != saved.get("status"):
+        raise drift("status")
+    try:
+        _, body = _body_of(top, current)
+    except (LoreError, OSError, UnicodeDecodeError):
+        raise drift("sha") from None
+    if _sha_text(body) != saved.get("sha"):
+        raise drift("sha")
 
 
 def _check_bound(top: Path, data: dict, node: dict, record: dict) -> None:
@@ -3095,8 +3228,13 @@ def _promote(
         )
 
 
-def do_gated(top: Path, verb: str, ids: list[str], nonce: str, warrant_file: str) -> str:
-    """Run one gated verb: preconditions, then a ticket or a TTY confirmation, then the write."""
+def do_gated(
+    top: Path, verb: str, ids: list[str], nonce: str, warrant_file: str, by: str | None = None
+) -> str:
+    """Run one gated verb: preconditions, then a ticket or a TTY confirmation, then the write.
+
+    `by` is supersede's successor; it must equal the pending record's supersede_by.
+    """
     _refuse_modes(verb)
     if len(ids) != 1:
         raise Refused(f"refused: {verb} takes exactly one id per invocation (there is no batch)")
@@ -3104,6 +3242,18 @@ def do_gated(top: Path, verb: str, ids: list[str], nonce: str, warrant_file: str
     _, node = _gate_node(top, node_id)
     _check_transition(verb, node)
     record, sha = _check_pending(top, node, nonce)
+    bound_to = record.get("supersede_by")
+    if verb == "supersede" and (not isinstance(bound_to, str) or bound_to != by):
+        raise Refused(
+            f"refused: the pending request for {node_id} was not made for --supersede-by "
+            f"{_printable(str(by))}"
+        )
+    if verb != "supersede" and bound_to is not None:
+        raise Refused(
+            f"refused: the pending request for {node_id} was made for supersede --by "
+            f"{_printable(str(bound_to))}; run supersede, or cancel it with "
+            f"`hyper_lore.py approval-cancel {node_id}`"
+        )
     source: dict | None = None
     if LORE_DRAFT_WARRANT:
         warrant, warrant_source = _read_warrant_source(warrant_file, node, record)
@@ -3112,7 +3262,7 @@ def do_gated(top: Path, verb: str, ids: list[str], nonce: str, warrant_file: str
             source["draft_sha256"] = record["draft_sha256"]
     else:
         warrant = _read_warrant(warrant_file, str(node.get("title") or ""))
-    by = _git_identity(top)
+    who = _git_identity(top)
     if consume_ticket(top, verb, node_id, nonce):
         method = TICKET_METHOD
     elif tty_confirm(verb, node_id, str(node.get("title") or "")):
@@ -3134,11 +3284,16 @@ def do_gated(top: Path, verb: str, ids: list[str], nonce: str, warrant_file: str
             raise Refused(f"refused: the body of {node_id} changed during the request")
         if verb == "approve":
             _check_bound(top, data, current, record)
+        if verb == "supersede":  # MR 3: MR 2's conditions again, on the graph being written
+            _check_successor(data, current, record["supersede_by"])
+            _check_bound_successor(top, data, record)
         at = _runtime.utc_now_iso()
         old_status = current["status"]
+        target_status = new_status
+        ref = f"{verb} nonce {nonce}"
         if verb == "approve":
             approval = {
-                "approved_by": by,
+                "approved_by": who,
                 "approved_at": at,
                 "warrant": warrant,
                 "warrant_sha256": _sha_text(warrant),
@@ -3149,18 +3304,28 @@ def do_gated(top: Path, verb: str, ids: list[str], nonce: str, warrant_file: str
             }
             supersedes = record.get("affects", {}).get("supersedes", []) or []
             _promote(top, data, current, body, approval, supersedes, txn)
+            successor = canon_successor(data, current)  # after _promote: what is CANON now
+            if successor is not None:  # MR 6: already superseded; the back-link, not CANON
+                target_status = "SUPERSEDED"
+                current["superseded_by"] = successor
+                current["stale"] = False
+                current["stale_reason"] = None
+                ref += f" (already superseded by {successor})"
         if verb == "review":
             current["stale"] = False
             current["stale_reason"] = None
-        current["status"] = new_status
-        ref = f"{verb} nonce {nonce}"
+        if verb == "supersede":
+            current["superseded_by"] = record["supersede_by"]
+            current["stale"] = False
+            ref += f" (by {record['supersede_by']})"
+        current["status"] = target_status
         if LORE_CONSOLIDATE and verb == "reopen":
             ref += " (ticket)" if method == TICKET_METHOD else " (tty)"
             if old_status == "SUPERSEDED":
                 current["superseded_by"] = None
-        _append_history(current, at, old_status, new_status, by, warrant, ref, source=source)
+        _append_history(current, at, old_status, target_status, who, warrant, ref, source=source)
         txn.after.append(lambda: _unlink_quietly(pending_path))
-        return f"{verb}: {node_id} {old_status} -> {new_status} ({method})"
+        return f"{verb}: {node_id} {old_status} -> {target_status} ({method})"
 
     result = write_graph(top, mutate)  # regenerates MAP.md and CANON.md when MAP.md exists
     if result is None:
@@ -7097,7 +7262,7 @@ def cmd_sync(ns: argparse.Namespace) -> int:
 
 def cmd_approval_request(ns: argparse.Namespace) -> int:
     """Print the hashed body, its sha, the nonce and the affected ids; write the pending record."""
-    record, rel, body = do_approval_request(repo_top(), ns.id, ns.draft_file)
+    record, rel, body = do_approval_request(repo_top(), ns.id, ns.draft_file, ns.supersede_by)
     affected = record["affects"]
     print(f"approval-request {record['id']}: {_printable(str(record['title']))}")
     print(f"pointer: {rel}")
@@ -7109,6 +7274,10 @@ def cmd_approval_request(ns: argparse.Namespace) -> int:
     print(f"expires_at: {record['expires_at']}")
     for key in ("supersedes", "retires", "reanchors"):
         print(f"{key}: {', '.join(affected[key]) or 'none'}")
+    if affected.get("superseded_by_canon"):
+        print(f"already superseded by: {', '.join(affected['superseded_by_canon'])}")
+    if "supersede_by" in record:
+        print(f"supersede by: {record['supersede_by']} (this request serves supersede only)")
     print(f"pending record: {PENDING_REL}/{record['id']}.json")
     print(BODY_BEGIN)
     sys.stdout.write(body)
@@ -7128,8 +7297,9 @@ def cmd_approval_cancel(ns: argparse.Namespace) -> int:
 
 
 def cmd_gated(ns: argparse.Namespace) -> int:
-    """Run approve, reject, retire, reopen or review --still-valid on one node."""
-    print(do_gated(repo_top(), ns.verb, ns.ids, ns.nonce, ns.warrant_file))
+    """Run approve, reject, retire, reopen, review --still-valid or supersede on one node."""
+    by = getattr(ns, "by", None)
+    print(do_gated(repo_top(), ns.verb, ns.ids, ns.nonce, ns.warrant_file, by))
     return EXIT_OK
 
 
@@ -7518,6 +7688,11 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="F",
         help="freeze this one-sentence draft warrant into the request",
     )
+    p.add_argument(
+        "--supersede-by",
+        metavar="NEW",
+        help="request supersede: NEW is CANON and lists this node in supersedes",
+    )
     p = command("approval-cancel", cmd_approval_cancel, "delete a pending approval request")
     p.add_argument("id", help="node id")
 
@@ -7529,12 +7704,24 @@ def build_parser() -> argparse.ArgumentParser:
         ("retire", "CANON -> RETIRED (gated)"),
         ("reopen", "REJECTED -> PROPOSED (gated)"),
         ("review", "clear stale on a CANON node (gated; needs --still-valid)"),
+        (
+            "supersede",
+            "CANON|RETIRED -> SUPERSEDED under a CANON successor that lists it "
+            "(gated; terminal only)",
+        ),
     ):
         p = command(verb, cmd_gated, text)
         p.set_defaults(verb=verb)
         p.add_argument("ids", nargs="+", metavar="ID", help="exactly one node id")
         if verb == "review":
             p.add_argument("--still-valid", required=True, action="store_true", help="required")
+        if verb == "supersede":
+            p.add_argument(
+                "--by",
+                required=True,
+                metavar="NEW",
+                help="the CANON successor, as in approval-request --supersede-by",
+            )
         p.add_argument("--nonce", required=True, help="nonce printed by approval-request")
         p.add_argument("--warrant-file", required=True, metavar="F", help="the user's warrant")
 

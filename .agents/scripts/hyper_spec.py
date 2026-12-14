@@ -16,7 +16,9 @@ CLI:
     proof --slice <dir> --artifact-type guard|qa|rev1-r1|rev1-r2|adjudication
           --verdict CLEAR|BLOCKING|CONCERNING|PASS|NOT-CLEAR --candidate-sha <sha|auto>
           --money-evidence <line> --file <f> --name <NN>-<type>.md [--swimlane-sha <sha>]
+          [--no-keep-ref]
     status [--json]
+    keep-refs [--apply]
 
 Exit codes: 0 ok, 1 findings (lint errors), 2 usage, 3 lock timeout, 4 refused, 5 conflict.
 
@@ -44,6 +46,17 @@ Semantics:
   `--candidate-sha auto` is HEAD when the slice's `hacf_touches` are clean, else a snapshot
   commit from a temp index seeded from HEAD, stored at `refs/hacf/candidates/<slice-id>`; the
   user's index and work tree are untouched.
+- proof then keeps the recorded candidate_sha, when it is a commit here, under
+  `refs/hacf/kept/<slice-id>-proof<NN>` (`-<sha12>` added when that name holds another commit), so
+  `git gc` cannot delete it; a ref it cannot write is a warning, and HACF_OUTBOX writes none. lint
+  warns (`proof_candidate_unref`, never an error) about a recorded candidate_sha or swimlane_sha
+  that no ref reaches. `keep-refs` lists the refs missing over every mission's proofs and `--apply`
+  creates them (exit 4 under HACF_OUTBOX, 1 when a ref cannot be written). These refs are only
+  ever created, never moved or deleted. The engine passes `proof --no-keep-ref`, because its ref
+  guard reverts a ref it did not make: it holds the commit by its slice branch and
+  `refs/hacf/candidates/<slice-id>` and merges it, and should a later squash or rebase leave the
+  commit unreachable, lint warns and `keep-refs --apply` repairs it. For the same reason do not run
+  `keep-refs --apply` while an engine run is going.
 - Writes take `$(git rev-parse --git-common-dir)/hacf/locks/spec.lock` and are compare-and-swap
   (hyper_openrig.cas_write: sha256 at read, re-read just before os.replace, exit 5 on a change),
   because rig writes the same files without HACF's locks. With HACF_OUTBOX set, progress writes
@@ -203,6 +216,8 @@ MISSION_ACCEPTANCE = (
 PROOF_NAME_RE = re.compile(r"^\d{2}-[A-Za-z0-9][A-Za-z0-9._-]*\.md$")
 ARTIFACTS_HEADINGS = ("## Artifacts", "## Artifacts (media in proof/)")  # HACF's, rig's template
 CANDIDATE_REF = "refs/hacf/candidates/"
+KEPT_REF = "refs/hacf/kept/"
+SHA_KEYS = ("candidate_sha", "swimlane_sha")  # the C1 header fields that name a commit
 LEGACY_UNRECORDED = "legacy-unrecorded"
 
 RESOLVE_KEYS = (
@@ -275,7 +290,7 @@ class Finding(NamedTuple):
 
 
 def _git(
-    args: list[str], cwd: Path, env: dict[str, str] | None = None
+    args: list[str], cwd: Path, env: dict[str, str] | None = None, stdin: str | None = None
 ) -> subprocess.CompletedProcess:
     """Run git with an argv list (never a shell) and capture its output; never raises on exit."""
     try:
@@ -283,6 +298,7 @@ def _git(
             ["git", *args],
             cwd=str(cwd),
             env=env,
+            input=stdin,
             capture_output=True,
             text=True,
             timeout=GIT_TIMEOUT,
@@ -850,6 +866,140 @@ def proof_findings(slice_dir: Path, top: Path) -> list[Finding]:
             continue
         found += candidate_findings(hyper_openrig.split_frontmatter(text)[2], rel, top)
     return found
+
+
+# ---------------------------------------------------------------------------
+# Kept refs (B44): proof, lint and keep-refs. A ref is only ever created.
+# ---------------------------------------------------------------------------
+
+
+def _git_here(args: list[str], top: Path, stdin: str | None = None) -> subprocess.CompletedProcess:
+    """Run git for the kept refs: a partial clone fetches no missing object for these calls."""
+    return _git(args, top, {**os.environ, "GIT_NO_LAZY_FETCH": "1"}, stdin)
+
+
+def _commit_of(top: Path, sha: str) -> str | None:
+    """Return the full id of the commit sha names here, or None (nothing is fetched for it)."""
+    proc = _git_here(["rev-parse", "--verify", "-q", f"{sha}^{{commit}}"], top)
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
+
+def _unreached(top: Path, commits: set[str]) -> set[str]:
+    """Return the commits no ref reaches, asking git once; refuse when git fails."""
+    if not commits:
+        return set()
+    stdin = "".join(f"{commit}\n" for commit in sorted(commits))
+    proc = _git_here(["rev-list", "--stdin", "--not", "--all"], top, stdin)
+    if proc.returncode != 0:
+        reason = " ".join(proc.stderr.split()) or f"git exited {proc.returncode}"
+        raise Refused(f"git rev-list failed: {reason}")
+    return commits & set(proc.stdout.split())
+
+
+def _proof_shas(slice_dir: Path) -> Iterator[tuple[Path, dict[str, str]]]:
+    """Yield each proof/*.md of a slice whose header names a sha, with those shas by key."""
+    proof = Path(slice_dir) / "proof"
+    if not proof.is_dir():
+        return
+    for entry in sorted(proof.iterdir()):
+        if entry.suffix.lower() != ".md" or not entry.is_file():
+            continue
+        try:
+            header = hyper_openrig.split_frontmatter(_read(entry))[2]
+        except (OSError, SpecError, hyper_openrig.OpenRigError):
+            continue  # proof_findings reports it
+        shas = {
+            key: value
+            for key in SHA_KEYS
+            if isinstance(value := header.get(key), str) and hyper_openrig.SHA_RE.match(value)
+        }
+        if shas:
+            yield entry, shas
+
+
+def _ref_holds(top: Path, ref: str) -> str | None:
+    """Return None when no ref has this exact name, else its commit ("" when it holds none)."""
+    symbolic = _git_here(["symbolic-ref", "-q", ref], top).returncode == 0
+    proc = _git_here(["show-ref", "--verify", "--hash", ref], top)
+    if proc.returncode == 0:
+        return _commit_of(top, proc.stdout.strip()) or ""
+    return "" if symbolic else None
+
+
+def _kept_choice(
+    top: Path, base: str, commit: str, planned: dict[str, str] | None = None
+) -> tuple[str, str | None]:
+    """Return (ref, what it holds now) for keeping commit: base, else base-<sha12>."""
+    planned = planned or {}
+    held = planned.get(base) or _ref_holds(top, base)
+    if held is None or held == commit:
+        return base, held
+    other = f"{base}-{commit[:12]}"
+    return other, planned.get(other) or _ref_holds(top, other)
+
+
+def _create_ref(top: Path, ref: str, commit: str) -> str | None:
+    """Create ref at commit; return why not. An existing ref is never moved or replaced."""
+    if _ref_holds(top, ref) is not None:
+        return f"{ref} already exists"
+    proc = _git_here(["update-ref", "--no-deref", ref, commit, ""], top)
+    if proc.returncode == 0:
+        return None
+    return " ".join(proc.stderr.split()) or f"git exited {proc.returncode}"
+
+
+def _no_kept_ref(commit: str, reason: str) -> str:
+    return f"warning: no kept ref for {commit[:12]}: {reason}"
+
+
+def keep_candidate(top: Path, base: str, sha: str) -> None:
+    """Keep the commit a new proof names and say so; a failure is only a warning."""
+    commit = _commit_of(top, sha)
+    if commit is None:
+        return
+    ref, held = _kept_choice(top, base, commit)
+    error = None if held == commit else _create_ref(top, ref, commit)
+    print(_no_kept_ref(commit, error) if error else f"proof: kept {ref}")
+
+
+def unref_findings(specs: list[Spec], top: Path) -> list[Finding]:
+    """Warn about each recorded commit that exists here and that no ref reaches."""
+    recorded: list[tuple[str, str, str, str]] = []
+    for spec in specs:
+        if spec.layout != SLICE:
+            continue
+        for entry, shas in _proof_shas(spec.path.parent):
+            seen: set[str] = set()
+            for key, sha in shas.items():
+                commit = _commit_of(top, sha)
+                if commit and commit not in seen:
+                    seen.add(commit)
+                    recorded.append((_rel(entry, top), key, sha, commit))
+    try:
+        loose = _unreached(top, {commit for *_, commit in recorded})
+    except Refused as exc:
+        message = f"the proof ref check did not run: {exc}"
+        return [Finding("warning", ".", "proof_ref_check_failed", message)]
+    return [
+        Finding(
+            "warning",
+            rel,
+            "proof_candidate_unref",
+            f"{key} {sha} exists but no ref reaches it, so git gc can delete it; "
+            "run hyper_spec.py keep-refs --apply",
+        )
+        for rel, key, sha, commit in recorded
+        if commit in loose
+    ]
+
+
+def _kept_base(folder: Path, entry: Path, key: str, commit: str) -> str:
+    """Return the ref name for one proof's sha (recovered-<sha12> without a slice id or <NN>)."""
+    slice_id = _front_of(folder / "SPEC.md").get("id")
+    if not (hyper_openrig.is_slice_dot_id(slice_id) and PROOF_NAME_RE.match(entry.name)):
+        return f"{KEPT_REF}recovered-{commit[:12]}"
+    suffix = "-swimlane" if key == "swimlane_sha" else ""
+    return f"{KEPT_REF}{slice_id}-proof{entry.name[:2]}{suffix}"
 
 
 # ---------------------------------------------------------------------------
@@ -1518,6 +1668,7 @@ def cmd_lint(ns: argparse.Namespace) -> int:
     ids = known_ids(mroot)
     for spec in specs:
         findings += lint_spec(spec, ids, top)
+    findings += unref_findings(specs, top)
     if ns.min_confidence is not None:
         findings += confidence_findings(specs, ns.min_confidence)
     if ns.mission_close:
@@ -1634,7 +1785,56 @@ def cmd_proof(ns: argparse.Namespace) -> int:
                 os.unlink(artifact)  # the artifact this call wrote; PROOF.md never listed it
             raise
     print(f"proof: wrote {_rel(artifact, top)} (candidate_sha {candidate})")
+    keep = not ns.no_keep_ref and not os.environ.get(hyper_ledger.OUTBOX_ENV)
+    if keep and candidate != LEGACY_UNRECORDED:
+        keep_candidate(top, f"{KEPT_REF}{slice_id}-proof{ns.name[:2]}", candidate)
     return EXIT_OK
+
+
+def cmd_keep_refs(ns: argparse.Namespace) -> int:
+    """List the recorded commits no ref reaches, over every mission; --apply adds their refs."""
+    if os.environ.get(hyper_ledger.OUTBOX_ENV):
+        raise Refused("keep-refs is refused under HACF_OUTBOX: the engine owns refs there (R1)")
+    top, mroot = _context()
+    proofs = [
+        (folder, entry, shas)
+        for mission in mission_dirs(mroot)
+        for folder in slice_dirs(mission)
+        for entry, shas in _proof_shas(folder)
+    ]
+    found = {sha: _commit_of(top, sha) for *_, shas in proofs for sha in shas.values()}
+    loose = _unreached(top, {commit for commit in found.values() if commit})
+    planned: dict[str, str] = {}  # dry run: the names already spoken for
+    done: set[str] = set()
+    failed = False
+    for folder, entry, shas in proofs:
+        rel = _rel(entry, top)
+        for key, sha in shas.items():
+            commit = found[sha]
+            if commit is None:
+                swimlane = shas.get("swimlane_sha")
+                covered = key == "candidate_sha" and swimlane and found[swimlane]
+                why = "covered by swimlane_sha" if covered else "not recoverable here"
+                print(f"missing {sha[:12]} ({rel}): {why}")
+                continue
+            if commit not in loose or commit in done:
+                continue
+            base = _kept_base(folder, entry, key, commit)
+            ref, _ = _kept_choice(top, base, commit, planned)
+            if ns.apply:
+                error = _create_ref(top, ref, commit)
+                if error:
+                    print(_no_kept_ref(commit, error))
+                    failed = True
+                    continue
+                print(f"kept {ref} {commit[:12]}")
+            else:
+                planned[ref] = commit
+                print(f"would keep {ref} {commit[:12]} ({rel})")
+            done.add(commit)
+    if not done and not failed:
+        print("keep-refs: nothing to keep")
+    return EXIT_FINDINGS if failed else EXIT_OK
 
 
 def slice_status(folder: Path, top: Path) -> dict[str, Any]:
@@ -1744,8 +1944,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--file", required=True, help="the artifact body")
     p.add_argument("--name", required=True, help="the artifact file name, <NN>-<type>.md")
     p.add_argument("--swimlane-sha", help="the build-branch commit the proof was made against")
+    p.add_argument(
+        "--no-keep-ref",
+        action="store_true",
+        help="write no kept ref: for the engine, which holds the commit itself",
+    )
     p = command("status", cmd_status, "list missions and slices with their statuses")
     p.add_argument("--json", action="store_true", help="print JSON")
+    text = (
+        "keep the commits that proofs name and no ref reaches (do not --apply during an engine run)"
+    )
+    p = command("keep-refs", cmd_keep_refs, text)
+    p.add_argument("--apply", action="store_true", help="create the refs (else only list them)")
     return parser
 
 

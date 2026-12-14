@@ -14,9 +14,11 @@
 #     system value is ignored and never allows a tag. Allow a name in this clone with
 #     `git config --add hacf.allowTag '<glob>'`.
 # A deletion (all-zero local sha) skips the commit and tag-name checks.
-# The data guard (adopted repos only): when SOURCES.yml is on a pushed tip, a local branch or a
-# tip under the remote, every accepted line also goes to `hyper_data.py scan-push`, the boundary
-# for the project's data. A repo that has not adopted runs nothing and prints nothing.
+# The data guard (adopted repos only): adoption is a root SOURCES.yml that declares the
+# hacf.sources schema. When a copy on a pushed tip, a local branch or a tip under the remote
+# mentions hacf.sources/, every accepted line also goes to `hyper_data.py scan-push`, which
+# decides and is the boundary for the project's data. A repo with no such copy runs nothing and
+# prints nothing.
 #
 # Threat model: an accident guard: `--no-verify`, `-c core.hooksPath`, or creating a branch at
 # the commit all defeat it. It does not stop code that runs with the user's credentials (a
@@ -99,9 +101,10 @@ do
     printf '%s\n' "$local_sha" >>"$tips_file"
 done
 
-# --- Data guard: only a repo that has adopted it (SOURCES.yml on a pushed tip, a branch or a tip
-# under the remote). Git alone decides adoption: a repo that has not adopted prints nothing and
-# starts no python3. Any git failure blocks.
+# --- Data guard: only a repo that has adopted it, by a root SOURCES.yml that declares the
+# hacf.sources schema. git and grep pick the candidates (a copy on a pushed tip, a branch or a tip
+# under the remote that mentions hacf.sources/) and hyper_data.py decides. A repo with no such
+# copy prints nothing and starts no python3. Any git or grep failure blocks.
 rc=0
 git for-each-ref --format='%(objectname)' refs/heads/ >>"$tips_file" || rc=$?
 if [[ $rc -eq 0 ]]; then
@@ -121,11 +124,11 @@ if [[ $rc -eq 0 ]]; then
     sort -u "$tips_file" | sed 's/$/:SOURCES.yml/' >"$probe_file" || rc=$?
 fi
 if [[ $rc -eq 0 ]]; then
-    git cat-file --batch-check <"$probe_file" >"$tips_file" || rc=$?
+    git cat-file --batch <"$probe_file" >"$tips_file" || rc=$?
 fi
 if [[ $rc -eq 0 ]]; then
     found=0
-    grep -qv ' missing$' "$tips_file" || found=$?  # 0 a tip holds it, 1 none, 2 error
+    grep -qF 'hacf.sources/' "$tips_file" || found=$?  # 0 a copy mentions it, 1 none, 2 error
     if [[ $found -eq 0 ]]; then
         adopted=yes
     elif [[ $found -ne 1 ]]; then

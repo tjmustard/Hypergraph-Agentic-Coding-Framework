@@ -113,7 +113,7 @@ USAGE
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
-HACF_VERSION="0.6.15"
+HACF_VERSION="0.6.16"
 DEFAULT_REPO_URL="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework.git"
 DEFAULT_BRANCH="main"
 CBM_VERSION="0.12.1"
@@ -2634,9 +2634,23 @@ render_firewall() {
   echo ""
 }
 
+# is_lfs_hook DST KIT: DST is a Git LFS hook of the project's own (it is not the kit's).
+is_lfs_hook() {
+  [ -f "$1" ] && [ -f "$2" ] && grep -qF -e 'git lfs' -e 'git-lfs' -- "$1" \
+    && [ "$(py_sha "$1")" != "$(py_sha "$2")" ]
+}
+
+# data_guard_not_adopted SCRIPTS: true only on a clear "no": exit 1 with no output. A python
+# crash also exits 1, but it prints, so the guard's hook is installed (it wins over LFS).
+data_guard_not_adopted() {
+  local out rc=0
+  out=$(python3 "$1/hyper_data.py" adopted </dev/null 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] && [ -z "$out" ]
+}
+
 install_hooks() {
   # FLOW 13: pre-commit (staged-only), commit-msg, pre-push; existing hooks are backed up.
-  local dir hook src dst sha
+  local dir hook src dst sha kit scripts lfs line
   dir="$(git rev-parse --git-common-dir </dev/null)/hooks"
   echo "🪝  Git hooks ($dir):"
   if [ -n "$(git config --get core.hooksPath 2>/dev/null </dev/null || true)" ]; then
@@ -2645,6 +2659,24 @@ install_hooks() {
   fi
   for hook in "${GIT_HOOKS[@]}"; do
     src=".agents/scripts/$hook"; dst="$dir/$hook"
+    lfs=false
+    if [ "$hook" = "pre-push" ] && [ "$MODE" != "repair" ]; then
+      # A dry run has not copied the new kit, so it asks the source's.
+      kit="$src"; scripts=".agents/scripts"
+      if $DRY_RUN; then kit="$SRC/$src"; scripts="$SRC/.agents/scripts"; fi
+      if is_lfs_hook "$dst" "$kit"; then lfs=true; fi
+    fi
+    if $lfs && data_guard_not_adopted "$scripts"; then
+      if $DRY_RUN; then echo "    [DRY-RUN] would keep your Git LFS pre-push hook: $dst"; continue; fi
+      line="Git hooks: pre-push NOT installed: kept your Git LFS pre-push hook. HACF's push checks (research/ and swimlane/ refs, tags) do not run here. To use them instead, replace $dst with .agents/scripts/pre-push and upload LFS objects with: git lfs push <remote> <branch>"
+      echo "    ⚠️   $line"
+      report "$line"
+      continue
+    fi
+    if $lfs && $DRY_RUN; then
+      echo "    [DRY-RUN] would replace your Git LFS pre-push hook (a backup is kept): $dst"
+      continue
+    fi
     if [ ! -f "$src" ]; then echo "    ⚠️   $src not found — skipping."; continue; fi
     if $DRY_RUN; then echo "    [DRY-RUN] would install $dst"; continue; fi
     if [ -f "$dst" ] && [ "$MODE" = "repair" ]; then echo "    ✓  $hook already present."; continue; fi
@@ -2659,6 +2691,11 @@ install_hooks() {
     sha=$(py_sha "$dst")
     printf '{"name": "%s", "path": "%s", "sha256": "%s"}\n' "$hook" "$dst" "$sha" >>"$TMP_DIR/hooks.jsonl"
     echo "    ✅  $hook"
+    if $lfs; then
+      line="Git hooks: pre-push replaced your Git LFS pre-push hook (backup: .agents/.backup/$BACKUP_TS/git-hooks/$hook). Pushes no longer upload LFS objects; after each push run: git lfs push <remote> <branch>"
+      echo "    ⚠️   $line"
+      report "$line"
+    fi
   done
   echo ""
 }

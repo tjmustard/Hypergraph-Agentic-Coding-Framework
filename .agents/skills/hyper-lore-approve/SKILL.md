@@ -10,7 +10,7 @@ This skill puts one lore node at a time through the CANON gate. The gate is harn
 ## Rules
 
 - One node per approval, one id per gated command. There is no approve-all and no batching in this flow. Many nodes at once go through the person's own page and command ("Many nodes" below).
-- Never run a gated verb (`approve`, `reject`, `retire`, `reopen`, `review`) through a script, test, make target or check. Run it as one direct Bash call, so that the PreToolUse hook can issue its ticket.
+- Never run a gated verb (`approve`, `reject`, `retire`, `reopen`, `review`, `supersede`) through a script, test, make target or check. Run it as one direct Bash call, so that the PreToolUse hook can issue its ticket.
 - Never run `apply-review`. It is the person's own command, denied to agents in every permission mode.
 - Call every script with `python3`.
 
@@ -30,6 +30,16 @@ Use this when the person wants to decide many PROPOSED nodes in one sitting. You
 **Consolidated nodes.** A consolidated node lists every member that approval moves to SUPERSEDED; the request binds each member's status and text, and approval refuses if any changed. Read the members before you ask the person.
 
 **From your phone (remote batch).** Only in the project's lore session, never from a rig seat. When the person pastes a remote page's decisions JSON, save it verbatim with your file-write tool to `.agents/state/lore/remote/<batch_id>.decisions.json` (never over an existing file). From the project root, run `python3 .agents/scripts/hyper_lore.py review-check --channel remote-batch --batch <batch_id> --decisions .agents/state/lore/remote/<batch_id>.decisions.json`, which writes nothing, and show its report. Then run the one line it prints, once, in this session, exactly as printed: this one form of `apply-review` is the exception to step 4. The person's answer to Claude Code's own prompt, which lists every decision and effect, is the confirmation; never answer or retry it for them.
+
+## Supersede
+
+Use this when a CANON or retired node is already listed in the `supersedes` of a newer CANON node and the person wants it marked superseded. It is the single-node flow of "How to use it" with three differences. Never run it from a seat, a script or any remote path.
+
+- **Request.** Run `python3 .agents/scripts/hyper_lore.py approval-request <ID> --supersede-by <NEW>`. It refuses unless `<NEW>` is CANON and already lists `<ID>` in its `supersedes`, and `<ID>` is CANON or RETIRED and not a user decision. Never add the `supersedes` entry to make it pass: the newer record must already say it.
+- **Ask.** Show both nodes, and use **AskUserQuestion** with the options 'Supersede (marked superseded by <NEW>)' and 'Keep'. On 'Keep', run `python3 .agents/scripts/hyper_lore.py approval-cancel <ID>`.
+- **Run.** After the warrant step, the Supersede command is `python3 .agents/scripts/hyper_lore.py supersede <ID> --by <NEW> --nonce <nonce> --warrant-file .agents/state/lore/pending/<ID>.warrant.md`, as one direct Bash call. The prompt reads "Mark <ID> superseded …; by: <NEW>". A request made with `--supersede-by` serves no other verb.
+
+Approving a node that a CANON node already supersedes needs no extra step: the request shows "already superseded by", and the approval gives the node that back-link unless it is a user decision.
 
 ## How to use it
 

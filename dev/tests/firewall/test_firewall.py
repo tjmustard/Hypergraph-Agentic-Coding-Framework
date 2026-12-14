@@ -319,3 +319,11 @@ def test_check_missing_agentignore(firewall, tmp_git_repo):
     (tmp_git_repo.path / ".agentignore").unlink()
     assert firewall("check").returncode == 1
     assert firewall("render").returncode == 5
+
+
+def test_supersede_is_an_ask_rule():
+    """OPR.99.0.31.3 MR 4: the gated supersede verb renders its two ask rules."""
+    assert "supersede" in hyper_firewall.GATED_VERBS
+    ask = hyper_firewall.render_claude(SHIPPED)["permissions"]["ask"]
+    for python in ("python3", "python"):
+        assert f"Bash({python} .agents/scripts/hyper_lore.py supersede *)" in ask

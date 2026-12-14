@@ -26,11 +26,12 @@
 - lore approval from your phone, drafted warrants, lore consolidation, a per-seat dirty-tree guard and per-seat Compact instructions (v0.6.12);
 - a second CPU heavy lane admitted on measured RAM, off by default, with a kit check and a job report for tuning (v0.6.13);
 - a data-licence guard a project adopts, and one safe-licence list with BSL-1.0 (Boost) (v0.6.14);
-- OpenRig 0.7.31 accepted, and a remote lore review page that finds the kit's scanner, names no project and takes `--exclude` (v0.6.15).
+- OpenRig 0.7.31 accepted, and a remote lore review page that finds the kit's scanner, names no project and takes `--exclude` (v0.6.15);
+- data-guard records for restricted files that are already published, adoption decided by schema, a lore supersede verb, and OpenRig 0.7.32 accepted (v0.6.16).
 <!-- /hacf:pitch -->
 
 <p align="center">
-    <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/releases/latest"><img src="https://img.shields.io/badge/release-v0.6.15-blue" alt="Latest Release"/></a>
+    <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/releases/latest"><img src="https://img.shields.io/badge/release-v0.6.16-blue" alt="Latest Release"/></a>
     <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/stargazers"><img src="https://img.shields.io/github/stars/tjmustard/Hypergraph-Agentic-Coding-Framework?style=social" alt="GitHub stars"/></a>
     <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/blob/main/LICENSE"><img src="https://img.shields.io/github/license/tjmustard/Hypergraph-Agentic-Coding-Framework" alt="License"/></a>
 </p>
@@ -82,7 +83,7 @@ Coding 4.0 was HACF as five skills you ran in order: `/hyper-architect`, `/hyper
 | Human gates | Architect interview, forced trade-offs, CANON approval, candidate-output promotion | The same gates, reached through decision rows on the human channel |
 | Starting it | Nothing to start | `bash HACF-install.sh --rig`, then `rig up` by hand |
 
-**Why 4.1 and not 5.0.** The handoffs between stages are automated; the judgement is not. The architect still interviews you one question at a time, resolve still makes you choose between forced trade-offs, only you approve a lore node into CANON (`/hyper-lore-approve`, or Phase 3.5 of `/hyper-audit`), and only you promote a novel test output into `tests/fixtures/`. A seat that needs one of those decisions posts a decision row and waits for your answer.
+**Why 4.1 and not 5.0.** The handoffs between stages are automated; the judgement is not. The architect still interviews you one question at a time, resolve still makes you choose between forced trade-offs, only you approve a lore node into CANON (`/hyper-lore-approve`, a review page whose result you apply, or Phase 3.5 of `/hyper-audit`), and only you promote a novel test output into `tests/fixtures/`. A seat that needs one of those decisions posts a decision row and waits for your answer.
 
 The five skills still work on their own, with no OpenRig installed. OpenRig support is partial and is described as it stands in [Running HACF with an OpenRig Team](#-running-hacf-with-an-openrig-team).
 
@@ -215,7 +216,7 @@ What each release added or changed, oldest first. [CHANGELOG.md](CHANGELOG.md) h
 
 ### The data-licence guard and one safe-licence list (v0.6.14)
 
-- The guard is off until a project adopts it, by committing a `SOURCES.yml` at the project root.
+- The guard is off until a project adopts it, by committing a `SOURCES.yml` that declares `schema: hacf.sources/v1` at the project root.
 - Once adopted, every data file in the guarded set needs a recorded licence verdict, checked at commit and at push by git object id.
 - Research-use data is kept in a private store outside the repository, never in git.
 - The licence rule now lists BSL-1.0 (Boost) as safe and covers data. Adoption steps are in `openrig/hacf/OPS.md`.
@@ -226,6 +227,16 @@ What each release added or changed, oldest first. [CHANGELOG.md](CHANGELOG.md) h
 - The page names the project only as "this project"; the local manifest keeps the name.
 - `--exclude` works with `--remote`, and a node that would move an excluded node is left for the terminal.
 - OpenRig 0.7.31 accepted.
+
+### Published files, adoption by schema and the lore supersede verb (v0.6.16)
+
+- If a restricted file was published before your project adopted the data guard, you can accept it for that push address. Pushes there stop being refused for that file; every new copy, path or address is still refused.
+- The data guard is on only when your `SOURCES.yml` declares its schema, so a file of your own with that name changes nothing.
+- In a project that has adopted the guard, its push hook wins over Git LFS, and each push reminds you to run `git lfs push`. A project that has not adopted keeps its LFS hook.
+- `hyper_lore.py supersede` marks an older lore record replaced by a newer one that lists it. Only you can run it, in a terminal.
+- `hacf-host.py status` says when a job waits because it must run alone, and until when, instead of blaming memory.
+- A slice proof keeps a git ref for the commit it names, so `git gc` cannot delete it.
+- OpenRig 0.7.32 accepted.
 
 ## ⚡ Get Started
 
@@ -271,7 +282,7 @@ The installer checks git, bash >= 4, `python3` >= 3.10 and PyYAML >= 5.4 before 
 3. runs the project scaffold, `python3 .agents/scripts/hyper_scaffold.py apply` (see below);
 4. writes the HACF managed block into `AGENTS.md`, `CLAUDE.md` and `GEMINI.md`, keeping every byte outside it;
 5. merges its Claude Code settings and renders the agent firewall from `.agentignore`;
-6. installs the git hooks: `pre-commit` (staged files only), `commit-msg` (drops an agent commit's `Claude-Session:` line and adds its missing `Agentic-Framework` line, else rewrites `Claude-Session:` to `Agentic Coding Assisted: Claude Code`) and `pre-push`, an accident guard that blocks pushing `research/*` and `swimlane/*` branches, and any pushed commit (branch or tag, peeled to its commit) that no ordinary local branch contains, and refuses a tag that is not `v*` unless a per-clone `git config --local hacf.allowTag` glob allows it (remote-tracking refs never count as containing, and a global value is ignored);
+6. installs the git hooks: `pre-commit` (staged files only), `commit-msg` (drops an agent commit's `Claude-Session:` line and adds its missing `Agentic-Framework` line, else rewrites `Claude-Session:` to `Agentic Coding Assisted: Claude Code`) and `pre-push`, an accident guard that blocks pushing `research/*` and `swimlane/*` branches, and any pushed commit (branch or tag, peeled to its commit) that no ordinary local branch contains, and refuses a tag that is not `v*` unless a per-clone `git config --local hacf.allowTag` glob allows it (remote-tracking refs never count as containing, and a global value is ignored). In a project that has adopted the data-licence guard, `pre-commit` and `pre-push` also run its checks. A Git LFS `pre-push` hook is replaced, with a backup, in a project that has adopted the guard, and kept in one that has not;
 7. writes `.agents/hacf-manifest.json`, which the uninstaller and `/hyper-update` use.
 
 **What the scaffold creates.** `hyper_scaffold.py apply` creates only what is missing and reports each item as `created`, `kept`, `adopted` or `skipped`; a second run writes nothing. It creates the root `SPEC.md`, `project.yaml`, `workspace.yaml` and `missions/` (OpenRig manifests are adopted unchanged); the lore tree `lore/ADRs/`, `lore/STORIES/`, `lore/proposed/` and `lore/canon/`; and, when no lore graph exists, an empty `lore_hypergraph.yml` with `lore/MAP.md` and `lore/CANON.md`, written by `python3 .agents/scripts/hyper_lore.py init`. An existing lore graph is kept unchanged. It also writes `.agents/local/hacf.yml`, `.agents/state/.gitignore`, `.agents/memory/activeContext.md`, the `spec/` and `tests/` directories, a managed block in `.gitignore`, and the lore merge drivers (repo-local git config plus `<git-common-dir>/info/attributes`, never a tracked `.gitattributes`). A root item that already exists and is not HACF's or OpenRig's stops the scaffold before it writes anything.
@@ -325,7 +336,7 @@ bash /path/to/hacf/HACF-install.sh --source=/path/to/hacf [--ref=<commit|branch|
 - Every install saves a copy of the installer at `.agents/state/hacf/installer/HACF-install.sh` (git-ignored) and records its sha256 in the manifest. Re-run it with no flags to reinstall from the recorded source and pin:
   `bash .agents/state/hacf/installer/HACF-install.sh`. The copy first checks its own sha256 against the manifest and refuses on a mismatch. This is corruption detection, not a boundary against a seat that can write the repo: such a seat can change the copy and the manifest together.
 - `--source` cannot be combined with `--repo-url` or `--branch`, on either script.
-- `/hyper-update` cannot update a local-source install yet; see the [0.6.0 known issues](CHANGELOG.md#known-issues-1).
+- `/hyper-update` cannot update a local-source install yet; see the [0.6.0 known issues](CHANGELOG.md#060---2026-11-21).
 
 #### Surgical file install
 
@@ -424,6 +435,8 @@ Every entry point is a `python3 .agents/scripts/<name>.py` command:
 | Scopes | `hyper_scope.py`, `hyper_openrig.py` | Project, mission and slice scopes; OpenRig manifests |
 | Lore | `hyper_lore.py`, `hyper_gates.py` | Lore graph writer (`init`, `propose`, `note`, `index`, …) and the CANON gate |
 | Firewall | `hyper_firewall.py`, `hyper_gate_hook.py` | Render `.agentignore` into tool rules; the PreToolUse gate hook |
+| Data licences | `hyper_data.py`, `hyper_licences.py` | The data-licence guard (`adopt`, `validate`, `inventory`, `verdict`, …), off until a project adopts it; the one safe-licence list |
+| README standard | `hyper_readme.py`, `hyper_media.py` | `check` the README, roadmap and CHANGELOG; make the icon and banner sizes |
 | Engine | `hyper_engine.py` | Parallel workflow engine: `preflight`, `run`, `status`, `land`, `gc` |
 | Migration | `hyper_migrate.py` | v0.5.x to v0.6.0: `detect`, `plan`, `apply`, `verify`, `rollback` |
 | Install | `hyper_scaffold.py`, `hyper_blocks.py` | Project scaffold; HACF managed blocks in shared files |
@@ -505,8 +518,8 @@ The **HACF state** box is the same whether a seat or you run a stage. Seats neve
 
 - **Get the team spec.** `bash HACF-install.sh --rig` copies it to `openrig/hacf/` in your project (or `--rig=<dir>` elsewhere) and names the rig `<slug>-hacf`. The copy is yours: upgrades never refresh it. Planning, launching and recovering a team are in [docs/OpenRig-Team.md](docs/OpenRig-Team.md); the seats and how work moves are in [openrig/hacf/README.md](openrig/hacf/README.md).
 - **Recommended team view.** `openrig/hacf/bin/view-layout.sh --rig <rig>` arranges a team's Herdr view with the lead on top, the build row, then the spec row; see [Recommended team view](docs/OpenRig-Team.md#recommended-team-view). `view-layout.sh` is deprecated: `openrig/hacf/bin/herdr-view.py --rig <rig>` also fixes the seats' window sizes, reopens a detached view, takes the layout from the rig spec and closes idle shells.
-- **Which OpenRig versions HACF calls.** HACF calls `rig` for two things, `rig proof add` and `rig scope audit`. `.agents/config/openrig_contract.yml` lists the accepted versions, 0.6.13, 0.7.16, 0.7.21, 0.7.23, 0.7.24, 0.7.26 and 0.7.31, and one probed range, 0.7.x with x at least 16: an unlisted version in that range is called only after an isolated probe passes. With any other version, HACF writes the OpenRig manifests and proof artifacts itself and prints a warning; with no `rig` on `PATH` it writes them silently.
-- **Launching is manual and not covered by HACF's tests.** You start a team yourself with `rig up` (run `--plan` first). HACF recorded one throwaway launch, on OpenRig 0.7.16, with the shipped `permission_policy: builtin:yolo` and `non_interruptive: true`: the seats run with permission prompts off. Other permission modes are untested, and `rig down --delete` leaves `.claude/plugins/openrig-core/` and `.claude/settings.local.json` behind (see the [0.6.1 known issues](CHANGELOG.md#known-issues)).
+- **Which OpenRig versions HACF calls.** HACF's spec scripts call `rig` for two things, `rig proof add` and `rig scope audit`, and the version contract covers those two. The lore review's feedback row and the team kit's own tools (host operations, the context guard, the team view) call other `rig` commands outside it. `.agents/config/openrig_contract.yml` lists the accepted versions, 0.6.13, 0.7.16, 0.7.21, 0.7.23, 0.7.24, 0.7.26, 0.7.31 and 0.7.32, and one probed range, 0.7.x with x at least 16: an unlisted version in that range is called only after an isolated probe passes. With any other version, HACF writes the OpenRig manifests and proof artifacts itself and prints a warning; with no `rig` on `PATH` it writes them silently.
+- **Launching is manual and not covered by HACF's tests.** You start a team yourself with `rig up` (run `--plan` first). HACF recorded one throwaway launch, on OpenRig 0.7.16, with the shipped `permission_policy: builtin:yolo` and `non_interruptive: true`: the seats run with permission prompts off. Other permission modes are untested, and `rig down --delete` leaves `.claude/plugins/openrig-core/` and `.claude/settings.local.json` behind (see the [0.6.1 known issues](CHANGELOG.md#061---2026-11-22)).
 - **Maintainer tooling, not installed into projects.** `dev/openrig_compat.sh <version>` checks a new OpenRig release against HACF in isolation, and an optional daily watcher (`dev/openrig_watch.sh`, a systemd user timer) runs it on each new release. The watcher's notifications are settings, `HACF_WATCH_NOTIFY_CMD` and `HACF_WATCH_ROW_DESTINATION`, both unset by default, and its evidence root defaults to `${XDG_STATE_HOME:-~/.local/state}/hacf/evidence`. See [DEVELOPMENT.md](DEVELOPMENT.md#openrig-compatibility).
 
 ## 📂 Directory Structure
@@ -519,6 +532,7 @@ What HACF creates and uses in your project after an install:
 | `project.yaml`, `workspace.yaml` | OpenRig project and workspace manifests |
 | `lore_hypergraph.yml` | The context hypergraph: the lore graph (`hacf.lore/v1`), written only by `hyper_lore.py` |
 | `lore/` | `MAP.md` (start here), `CANON.md`, `ADRs/`, `STORIES/`, `proposed/`, immutable `canon/` |
+| `SOURCES.yml`, `DATA_ATTRIBUTION.md` | Optional, only in a project that adopts the data-licence guard: each data file's licence verdict, and the attribution for CC BY data |
 | `missions/<mission>/` | `SPEC.md` (SuperPRD), `mission.yaml`, `slices/<NN-slug>/SPEC.md` (MiniPRD) |
 | `spec/active/` | Workbench: `Draft_PRD.md`, `RedTeam_Report.md` (temporary) |
 | `spec/compiled/` | `architecture.yml` (the component ledger, v2); legacy flat `MiniPRD_*.md` |
@@ -649,12 +663,12 @@ The engine caps spending per phase (`autonomy.max_budget_usd_per_phase`) and per
 - **Fixed in v0.6.6:** KI-3, K10, D2, KI-6 and K9 (see "Corrections to earlier Known issues" in [CHANGELOG.md](CHANGELOG.md)).
 - **Deferred, unplanned** (no version is promised): KI-1, KI-2, KI-4, KI-5, K11, `symbol_impact --include-tests`, the `.mcp.json` `env` block for the code-graph daemon, and the shared uv caches.
 - **Known limits** (shipped as they are, in [CHANGELOG.md](CHANGELOG.md)): KI-6, a user's save of `.claude/settings.json` in the milliseconds between HACF's write and its hash can skip the backup of that one save during one install (the original file is always backed up first); K9, a legacy `*.hacf-v0.6.0.md` sidecar edited between the uninstall's confirmation and its removal, inside one run, loses that edit.
-- **The OpenRig team's context guard and checkpoint watchdogs** are armed on the rig named `hacf` only. The host line is documented per rig; arming another team is the operator's step at that team's upgrade.
+- **The OpenRig team's context guard and checkpoint watchdogs** are armed per rig, by a host line the operator adds for that rig; a team with no such line has neither.
 - **The bare denies of the `claude-in-chrome` and `easel` MCP servers** ship in the role table. Measured on 7 live seats: those tools are gone, `codebase-memory-mcp` stays, and 9 of 9 rules hold; no token saving is claimed.
 - **A rig `env:` key** is stored by OpenRig 0.7.23 only when a rig is created, so `ENABLE_CLAUDEAI_MCP_SERVERS` reaches only the seats of rigs created with it (`openrig/hacf/OPS.md`). A draft for an upstream report is not yet filed.
 - **`harness: agy`** (or any community harness) in a seat config is validated and reported but not applied: OpenRig 0.7.23 has no per-seat path for a community harness.
 - **The progress report** leaves Lint / format / types, Licence check, Regressions caught and the recommended / not split of Decisions 'not recorded' by design. Its "tracked" rule skips an audited slice that has no `PROGRESS.md` at the tag, and for a release with no such file the reason can name the wrong cause; both are left for a later release.
-- Host operations: HACF trees older than v0.6.8 take the heavy-job lock directly and can run ahead of the priority queue; only one heavy job still runs at a time.
+- Host operations: HACF trees older than v0.6.8 take the heavy-job lock directly and can run ahead of the priority queue; with the lanes off, the default, only one heavy job still runs at a time.
 - Host operations: Auto-park is off by default, and its supervisor runs only with a systemd user session (Linux).
 - Host operations: OpenRig gaps found while building the host layer (no held rig state, no row-arrival hook, best-effort snapshots, no per-rig memory figure) are drafted for an upstream report, not filed.
 - Host operations: The park and restore cycle ran live on OpenRig 0.7.23 only, with one seat; 0.7.24 has not been run live. The grace rule fixed after the trial has had no dry-run trial, and the test rig's row closing is tested with fakes only.
@@ -668,7 +682,7 @@ The engine caps spending per phase (`autonomy.max_budget_usd_per_phase`) and per
 - Host operations: while the second CPU lane holds, an older kit's CPU job queues behind its ticket while that ticket fits the free memory or holds a reservation, and otherwise can join without counting it; a current kit reports that as a `mixed-kit` alarm. This ends when every kit on the host is current.
 - Host operations: an older kit's `--gpu` job can join beside the second CPU lane's holder without counting it; a current kit only reports it, as a `mixed-kit` alarm.
 - Host operations: a job's first run over its declared memory is not caught at admission; the headroom, the holder's peak margin, the swap guard and the operator's watch stand behind it.
-- Host operations: the lanes are off by default and have not been observed on a real workload.
+- Host operations: the lanes are off by default and have run real jobs on one Linux host only; three jobs at once have not been seen there.
 - Host operations: `host_gate.py status --json` prints the legacy holder record, including its token.
 - Host operations: the idle point and slice boundaries do not see a job running on a remote runner, so a remote job can still be running when the host reads as idle.
 - Host operations: the commit and tag messages of the published history that a remote job carries are not scanned; every bundled commit is already on the published branch.
@@ -695,8 +709,8 @@ The engine caps spending per phase (`autonomy.max_budget_usd_per_phase`) and per
 - Under a home folder that is itself a repository, the on-demand walk is not limited to the project.
 - Host operations: a heavy process started outside the scheduler is invisible to it.
 - The context guard's "cannot attribute" alert can repeat daily for an idle seat whose sample is attributed.
-- Compact instructions have not run on a live seat, the KEEP hook's command has not run inside Claude Code, and that the keys reach a seat only when its rig is created was measured for one key only.
-- A seat's launch line is judged only on OpenRig 0.7.30; on 0.7.31, the newest accepted version, as on any other, it reads `review (unknown-source)` and nothing is added.
+- Compact instructions have not run on a live seat, the KEEP hook's command has not run inside Claude Code, and that the keys reach a seat only when its rig is created was measured for one key only; a per-seat relaunch does not deliver them (measured on two rigs).
+- A seat's launch line is judged only on OpenRig 0.7.30; on 0.7.32, the newest accepted version, as on any other, it reads `review (unknown-source)` and nothing is added.
 - Two rig spec copies with one rig name share one compact record, and a failed installer rename leaves a record for a missing copy.
 - `HACF-install.sh --rig` adds the system-prompt key only; the hook stays `review` until `apply` runs on the launched rig.
 - Lore: a remote apply prompt the person refuses leaves its single-use 300 s ticket bound to that batch and those bytes.
@@ -704,12 +718,14 @@ The engine caps spending per phase (`autonomy.max_budget_usd_per_phase`) and per
 - Data guard: submodules and Git LFS object uploads are not guarded; the guard sees an LFS pointer file only.
 - Data guard: it is an accident guard. A clone without HACF's hooks, `--no-verify`, `-c core.hooksPath`, or a tool that pushes with your credentials is not guarded; in a project that has adopted it, `hyper_data.py validate` reports a clone whose hooks differ from the kit's.
 - Data guard: in a repository that once deleted and re-added `SOURCES.yml`, a push by URL is refused; push to a named remote.
-- Data guard: an invalid `SOURCES.yml` on a stale remote-tracking branch blocks pushes until `git fetch --prune` removes it.
+- Data guard: an invalid `SOURCES.yml` that names the guard's schema on a stale remote-tracking branch blocks pushes until `git fetch --prune` removes it.
 - Data guard: `hash-store --write` and `adopt --from-ts` rewrite `SOURCES.yml` and drop every comment except its leading block.
 - Data guard: no project has adopted it yet, and its push walk was timed on a synthetic repository only.
-- Data guard: a repository that already tracks its own `SOURCES.yml` at the root counts as adopted once the upgrade installs the hooks, so its commits and pushes are checked against that file and refused; rename the file, or set `git config --local hacf.dataGuard off`.
-- Upgrade: the installer replaces a `pre-push` hook that differs from the kit's. In a Git LFS repository, pushes then upload no LFS objects; run `git lfs push <remote> <branch>` after each push.
-- Lore: approving a record that an approved record already supersedes leaves it approved without a back-link; `validate` reports it as a notice.
+- Upgrade: the installer replaces a `pre-push` hook that differs from the kit's, and keeps a backup. In a project that has adopted the data guard this includes a Git LFS hook, so pushes then upload no LFS objects; run `git lfs push <remote> <branch>` after each push.
+- Lore: approving in a batch (`apply-review`) a record that an approved record already supersedes leaves it approved without a back-link; `validate` reports it as a notice, and `supersede` sets it.
+- Data guard: a push to a URL, from a clone where no local branch holds an adopted `SOURCES.yml`, can remove that file or its schema unseen. The commit check still refuses the removal; push to a named remote.
+- Host operations: a job that the 7-day over-budget rule holds waits until it can start alone, but another rig's job may still join beside it once it runs.
+- Upgrade: when a file in `.git/hooks` is a symlink, the installer writes the kit's hook into the file the link points to; the old bytes are in the backup.
 - Lore: on the remote review page, an offered node's `supersedes` or `relates to` row can show the bare id of a node left off with `--exclude`; that node's title, body and effects are not on the page.
 - Lore: the remote review page shows node text as written, so a node whose text names a private item keeps the page refused until it is left off with `--exclude`.
 - **Per-seat models** (v0.6.6): build-execute (`claude-sonnet-5-5`, medium) and desk-scribe (`claude-haiku-5-5`) ship as tiered defaults because they held in the H5 experiment; every other seat, including orch-lead, stays on `claude-opus-5-5`. The result is directional, in API list-price dollars, not the bill (`dev/telemetry/h5-v066.md`). The shipped model ids age while HACF is parked: override a retired id in `overrides.yml`. A fresh `rig up` runs each seat on the harness default until the commands seat-config-upgrade prints are run, and restoring to v0.6.5 leaves `overrides.yml`, which v0.6.5 does not read.
@@ -751,14 +767,21 @@ The plan is kept in [docs/ROADMAP.md](docs/ROADMAP.md).
 - v0.6.13: a second CPU heavy lane (off by default), co-holders admitted on measured RAM, the kit check and the operator's job report, and fixes to two-lane admission and nested jobs
 - v0.6.14: a data-licence guard a project adopts (SOURCES.yml, commit and push checks by git object id, a private store, data-licence lines in the release notes), one safe-licence list with BSL-1.0 (Boost), and three carried fixes
 - v0.6.15: OpenRig 0.7.31 accepted, and the remote lore review page finds the kit's scanner, names no project and takes `--exclude`
+- v0.6.16: data-guard records for restricted files that are already published, adoption decided by schema, a Git LFS rule, the lore supersede verb, job status that names the runs-alone rule, kept refs for proof commits, and OpenRig 0.7.32 accepted
 
 ### Planned
 
-- v0.7.0: legacy flat MiniPRDs are no longer read (no earlier than 2027-01-31)
+- v0.6.17: land work by pull request, for one team
+- v0.6.18: checks before landing: a security lint, dependency licences, a secret scan, a migration lint and a software bill of materials
+- v0.6.19: several teams on one machine, support for commits made without HACF, and signed land commits
+- v0.6.20: teams on different machines, and the first part of organization mode (named approvers sign, not one person)
+- v0.6.21: the rest of organization mode: server-side checks, and setup docs for each git host
+- v0.7.0: planning and testing driven by the code graph, with one risk tier. It starts later than planned, because the five versions above now come first: about 43 to 58 slices of work, which is an estimate, not a date. Legacy flat MiniPRDs are no longer read (no earlier than 2027-01-31)
+- v0.7.1: the rest of the earlier v0.7.0 list, in [docs/ROADMAP.md](docs/ROADMAP.md)
 - Agent compatibility: Aider
 - Agent compatibility: Continue.dev
 - Deferred, unplanned (no version is promised): KI-1, KI-2, KI-4, KI-5, K11, `symbol_impact --include-tests`, the `.mcp.json` `env` block, shared uv caches
-- Other deferred items are listed in [docs/ROADMAP.md](docs/ROADMAP.md)
+- Other deferred items, and the items carried from v0.6.16, are listed in [docs/ROADMAP.md](docs/ROADMAP.md)
 
 ## 📚 References
 

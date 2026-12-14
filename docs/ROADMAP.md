@@ -26,34 +26,19 @@ each release.
 - v0.6.13: a second CPU heavy lane (off by default), co-holders admitted on measured RAM, the kit check and the operator's job report, and fixes to two-lane admission and nested jobs
 - v0.6.14: a data-licence guard a project adopts (SOURCES.yml, commit and push checks by git object id, a private store, data-licence lines in the release notes), one safe-licence list with BSL-1.0 (Boost), and three carried fixes
 - v0.6.15: OpenRig 0.7.31 accepted, and the remote lore review page finds the kit's scanner, names no project and takes `--exclude`
+- v0.6.16: data-guard records for restricted files that are already published, adoption decided by schema, a Git LFS rule, the lore supersede verb, job status that names the runs-alone rule, kept refs for proof commits, and OpenRig 0.7.32 accepted
 
 ## Planned
 
-- v0.6.16: the lore approval back-link and the items carried from v0.6.15
-  - Carried: a data-guard record for restricted data published before adoption that is kept and not rewritten.
-  - Carried: the heavy-job status naming the rule that holds a job, not only the resource.
-  - Carried: approving a record that an approved record already supersedes sets its back-link, and a retired record can be marked superseded by an approved one (with a decision record).
-  - Carried: a push by URL after `SOURCES.yml` was deleted and re-added.
-  - Carried: the bootstrap gate script reading the lore validate notice as a difference.
-  - Carried: adoption decided by the schema line of `SOURCES.yml`, not by its name.
-  - Carried: the upgrade keeping a Git LFS `pre-push` hook's uploads, or reporting that it replaced one.
-  - Carried: the stale-hooks message naming the command that refreshes a clone's hooks.
-  - Carried: the review of the code-graph resolution component's ledger description.
-  - Carried: the auditor filling a slice proof's residue section at each pass.
-  - Carried: many component ledger descriptions are near the size limit, some nodes list no inputs or outputs, and one component is not resolved cleanly in the code graph.
-  - Carried: a consolidated node nested in another hiding its own members on the review page.
-  - Carried: the remote review page proposing rounds for a batch over 500 characters.
-  - Carried: the review pages at a phone's width, and the raw project path as the terminal page's heading.
-  - Carried: the tag on a question for the person being fixed text in the shipped guidance.
-  - Carried: an idle point that drains the queue and does not quiesce it.
-  - Carried: `slice create --order` appending out of order, which the lint does not report.
-  - Carried: proof of the restore order after a compaction.
-  - Carried: the on-demand walk under a home folder that is a repository.
-  - Carried: heavy processes started outside the scheduler, which it cannot see.
-  - Carried: the context guard's daily repeat of "cannot attribute" for an attributed idle seat.
-  - Carried: the compact record shared by two rig spec copies with one rig name, and the record a failed rename leaves.
-- v0.7.0: the v0.7 series (planned, not scheduled)
+- v0.6.17: land work by pull request, for one team
+- v0.6.18: checks before landing: a security lint, dependency licences, a secret scan, a migration lint and a software bill of materials
+- v0.6.19: several teams on one machine, support for commits made without HACF, and signed land commits
+- v0.6.20: teams on different machines, and the first part of organization mode (named approvers sign, not one person)
+- v0.6.21: the rest of organization mode: server-side checks, and setup docs for each git host
+- v0.7.0: planning and testing driven by the code graph, with one risk tier
+  - This starts later than planned, because the five versions above now come first. They are about 43 to 58 slices of work (a slice is one small change, built and audited on its own). That is an estimate, not a date.
   - Legacy flat MiniPRDs are no longer read (no earlier than 2027-01-31).
+- v0.7.1: the rest of the earlier v0.7.0 list (planned, not scheduled)
   - Path-protection hook delivered at the seat layer (needs an OpenRig seat-level hook capability).
   - A commit wrapper that refuses a non-conforming commit.
   - The `commit-msg` hook refusing a commit (today it never refuses one).
@@ -71,12 +56,36 @@ Not scheduled (no version is promised):
     `.mcp.json` `env` block for the code-graph daemon, and the shared uv caches.
   - Removing a recorded `ask` rule through `seat-rules.py --merge-from`.
   - A compat capture for the pinned copy of OpenRig's own launch asks.
-  - A `--role` on `seat-rules.py --check --merge-from`.
   - Running a failed project again from an export another project marked used.
-  - The documents that list only the five single-node gated verbs count `apply-review`.
+  - The documents that list only five of the single-node gated verbs count `supersede` and `apply-review`.
   - An `apply-review` mapping for retire or review.
   - `review-check` refusing a `warrant_source` of `none` with a warrant present.
   - Running `hyper_firewall.py check` from `dev/scripts/check.sh`.
   - Repeating the `--lang` notice while a detected project language `none` is sticky.
   - `--files=python-rules` on an older install without a full upgrade first.
   - Node rule targets in the README's `--files` table.
+  - Holding back other jobs as soon as a job that must run alone is next in line, and naming that rule on the blocked-head line.
+  - Refusing a job beside a running job that must run alone.
+  - Team seats on the `agy` harness.
+  - Cost telemetry: a price source for each model, and the run times of engine sessions. Both are recorded when a second model provider is added.
+  - Carried from v0.6.16. Each goes into a version when it fits without delaying that version:
+    - The push check seeing the removal of `SOURCES.yml` or its schema in a push by URL.
+    - The installer writing a kit hook through a symlinked hook file.
+    - A test of the Git LFS push notice with several pushed branches.
+    - The spec lint ending in a traceback on an impossible date in a proof header, and fetching a missing commit in a partial clone.
+    - A check that fails when the rendered agent permission rules are out of date.
+    - The README kit's image steps: a transparent icon, and a pick, change and approve loop.
+    - A push by URL after `SOURCES.yml` was deleted and re-added.
+    - The auditor filling a slice proof's residue section at each pass.
+    - Many component ledger descriptions are near the size limit, some nodes list no inputs or outputs, and one component is not resolved cleanly in the code graph.
+    - A consolidated node nested in another hiding its own members on the review page.
+    - The remote review page proposing rounds for a batch over 500 characters.
+    - The review pages at a phone's width, and the raw project path as the terminal page's heading.
+    - The tag on a question for the person being fixed text in the shipped guidance.
+    - An idle point that drains the queue and does not quiesce it.
+    - `slice create --order` appending out of order, which the lint does not report.
+    - Proof of the restore order after a compaction.
+    - The on-demand walk under a home folder that is a repository.
+    - Heavy processes started outside the scheduler, which it cannot see.
+    - The context guard's daily repeat of "cannot attribute" for an attributed idle seat.
+    - The compact record shared by two rig spec copies with one rig name, and the record a failed rename leaves.

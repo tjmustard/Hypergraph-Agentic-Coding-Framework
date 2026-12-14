@@ -572,10 +572,13 @@ it goes idle.
    a commit and out of a push. It does not stop a person who means to: `--no-verify`,
    `core.hooksPath`, a plain clone without the hooks, or a script that holds the user's credentials
    all defeat it.
-2. **The switch is adoption.** Nothing runs until `SOURCES.yml` is on some local branch. After
-   that, the phase is `data.guard: warn|on` in the tracked `.agents/local/hacf.yml`.
-   `git config --local hacf.dataGuard off` is the only relaxer: it skips the check and prints a
-   line on every commit and every push. `warn` relaxes commits only; a push is never relaxed by it.
+2. **The switch is adoption.** Nothing runs until `SOURCES.yml` is on some local branch, at the
+   repo root and declaring `schema: hacf.sources/v1`. After that, the phase is
+   `data.guard: warn|on` in the tracked `.agents/local/hacf.yml`.
+   `git config --local hacf.dataGuard off` is the only switch that relaxes the whole guard: it
+   skips the check and prints a line on every commit and every push.
+   `warn` relaxes commits only; a push is never relaxed by it;
+   an accepted-published record (item 10) relaxes only what the push destination already holds.
 3. **Adoption, in order.**
    - `python3 .agents/scripts/hyper_data.py inventory` is read-only: it lists history by git
      object id and reads no bytes of it.
@@ -589,19 +592,28 @@ it goes idle.
      commit that deletes it.
    - Switch `guard` to `on` when `inventory` shows nothing `unknown` in HEAD.
    - **Every clone that commits runs the HACF upgrade.** `hyper_data.py validate` reports
-     `stale hooks` when a clone's hooks differ from the kit's.
+     `stale hooks` when a clone's hooks differ from the kit's. Refresh them with
+     `bash .agents/state/hacf/installer/HACF-install.sh`; `--mode=repair` keeps existing hooks.
 4. **What a push refuses.** A denied blob reachable from a pushed ref, under any path; an unlisted
-   guarded blob in the new objects; a pushed deletion of `SOURCES.yml`. The deny walk is by git
+   guarded blob in the new objects; a pushed deletion of `SOURCES.yml`, or a commit that removes
+   its `hacf.sources` schema (refused at commit too: to un-adopt, the person sets
+   `git config --local hacf.dataGuard off` first). The deny walk is by git
    object id, so a blob has one verdict whatever path or name it is committed under. A file ever
    committed in local-only history, or already published, keeps the push refused while any pushed
-   ref reaches it. Removing it from what is pushed (a history rewrite or a filtered copy) is the
-   person's decision: the kit never rewrites history.
+   ref reaches it, unless an accepted-published record covers it on that destination (item 10).
+   Removing it from what is pushed (a history rewrite or a filtered copy) is the person's decision:
+   the kit never rewrites history.
    - When a remote-tracking ref still points at a `SOURCES.yml` that no longer validates, the way
      out is `git fetch --prune`.
    - After `SOURCES.yml` is deleted and added again, a push to a URL (not a named remote) is
-     refused: push to a named remote. A fix is planned (B34, v0.6.15).
+     refused: push to a named remote.
+   - A push to a URL, from a clone where no local branch holds an adopted `SOURCES.yml`, does not
+     see the file or its schema being removed; the commit check still refuses it.
 5. **What it does not catch.** An unlisted blob first seen under an unguarded path is not caught
    (K-2). Submodules and LFS object upload are out of scope.
+   In an adopted repo the kit's `pre-push` replaces a Git LFS one, so run
+   `git lfs push <remote> <branch>` after each push. In a repo that has not adopted, the upgrade
+   keeps the LFS hook and the kit's push checks do not run.
 6. **The store.** `git config --local hacf.dataStore`, else `~/.hacf-data/<project id>/`, and
    never inside the repository (a root that contains the repository is refused too).
    `hyper_data.py resolve <ref>`, `store-report` and `hash-store [--write]` work on it, and read a
@@ -618,6 +630,42 @@ it goes idle.
 9. **A converter's table.** `hyper_data.py adopt --from-ts <table> --repo-prefix <path/>` turns a
    path and sha256 table into `SOURCES.yml` entries. Like `hash-store --write`, it keeps only
    `SOURCES.yml`'s leading comment block.
+10. **A restricted blob already published (an accepted-published record).** A research-use or
+    not-covered blob that was published before the project adopted the guard keeps its true verdict
+    and gets the person's acceptance for named push URLs. Quote the `'on'` keys: YAML reads a bare
+    `on` as a boolean.
+
+    ```yaml
+    - published_path: data/a.xyz          # the path the person accepted; the oids decide
+      git_oid: [<full blob id>]           # always a list
+      verdict: research-use               # or not-covered
+      url: https://example.org/dataset    # the licence source (or doi)
+      checked: {by: build-execute, 'on': '2026-12-11', how: dataset landing page}
+      accepted_published:
+        urls: [file:///srv/git/project-a.git]   # push URLs, never with a password
+        anchor: <full commit id>                # a commit the destination holds that reaches the blobs
+        by: person
+        'on': '2026-12-11'
+        row: qitem-20261211000000-abc
+        quote: "stand-in"
+    ```
+
+    - **What activates it,** for each pushed ref: the record is in that ref's own tip; the push URL
+      is one of `urls` (one trailing `/`, then one trailing `.git`, is ignored); the anchor is here
+      and is an ancestor of a value the destination holds now for a ref in this push; the anchor
+      reaches every listed blob; the clone is not shallow. A record naming the URL but not active
+      prints a notice and never refuses by itself.
+    - **What it never covers:** a commit in the push that introduces the blob (a copy, a rename, a
+      restore or a revert after a deletion, a merge that adds it); another destination; a blob the
+      anchor does not reach; a destination that no longer holds the anchor. The commit check is
+      unchanged.
+    - **A push of only new refs gets no exemption:** push the new branch together with an updated
+      branch the destination holds.
+    - **What binds `by: person`: nothing in the repository.** `by`, `row` and `quote` are text a
+      seat can type, and the guard has no network to check the row. The bounds are three: a record
+      counts only from the pushed tip's own `SOURCES.yml`, so it arrives by a reviewable commit on
+      the branch being pushed; every push that uses it prints its rows; and it cannot make a push
+      deliver a blob the destination does not already hold.
 
 ## Rig env keys are stored when a rig is created (never a seat's step)
 
@@ -699,6 +747,9 @@ python3 <Rig spec>/bin/hacf-host.py job status
   `undeclared_ram_mb`) at any time in that holder's run; its rig has had no release over budget in
   the last 7 days; and the swap guard, when set, has a fresh reading. A job nested in a holder is
   never held by its own holder: that holder's lane, reservation and memory do not count against it.
+  `status` and `job status` show a job the 7-day rule holds as `blocked: runs alone (R364) until
+  <time>` (or `..., over-budget history unknown` when the log cannot say), not as `blocked: ram`.
+  The rule keeps that job from joining others; another rig's job may still join beside it.
 - **Older kits.** A v0.6.10 to v0.6.12 kit cannot see `cpu2`. Its CPU job queues behind a `cpu2`
   holder's ticket while that ticket fits the free memory or holds a reservation; otherwise it can
   take `cpu` without counting `cpu2`. Its `--gpu` job may be admitted beside a `cpu2` holder

@@ -508,8 +508,10 @@ def _superseded_member_off(capsys, repo) -> tuple[str, str]:
 def test_transitions_accept_a_tuple_of_statuses(on) -> None:
     """_check_transition takes allowed statuses; every other verb keeps exactly one."""
     assert set(hyper_lore.TRANSITIONS["reopen"][0]) == {"REJECTED", "SUPERSEDED"}
+    # OPR.99.0.31.3 MR 1: supersede takes a CANON or a RETIRED node.
+    assert set(hyper_lore.TRANSITIONS["supersede"][0]) == {"CANON", "RETIRED"}
     for verb, (required, _) in hyper_lore.TRANSITIONS.items():
-        if verb != "reopen":
+        if verb not in ("reopen", "supersede"):
             assert len(required) == 1, verb
 
 

@@ -1,6 +1,6 @@
-"""No document promises a version for an item v0.6.6 to v0.6.15 deferred (OPR.0.6.6.1 to .15.1).
+"""No document promises a version for an item v0.6.6 to v0.6.16 deferred (OPR.0.6.6.1 to .16.1).
 
-The README and the CHANGELOG's `[Unreleased]` and `[0.6.15]` to `[0.6.6]` sections may name a
+The README and the CHANGELOG's `[Unreleased]` and `[0.6.16]` to `[0.6.6]` sections may name a
 deferred item but never pair one with a `v0.6.` or `v0.7.` version as a target.
 A "line" here is one bullet (a bullet and its wrapped continuation lines). Released sections
 (`[0.6.5]` and older) are history and are not scanned. `docs/ROADMAP.md` is deliberately not
@@ -143,6 +143,19 @@ DEFERRED = (
     re.compile(r"on 0\.7\.31, the newest accepted version"),
     re.compile(r"restricted data published before adoption"),  # Carried
     re.compile(r"rule that holds a job, not only the resource"),
+    # v0.6.16's deferrals and carried items (OPR.0.6.16.1)
+    re.compile(r"remove that file or its schema unseen"),  # Known issue
+    re.compile(r"may still join beside it"),
+    re.compile(r"a file in `\.git/hooks` is a symlink"),
+    re.compile(r"seeing the removal of `SOURCES\.yml` or its schema"),  # Carried
+    re.compile(r"kit hook through a symlinked hook file"),
+    re.compile(r"LFS push notice with several pushed branches"),
+    re.compile(r"impossible date in a proof header"),
+    re.compile(r"rendered agent permission rules are out of date"),
+    re.compile(r"README kit's image steps"),
+    re.compile(r"holding back other jobs as soon as", re.IGNORECASE),
+    re.compile(r"refusing a job beside a running job", re.IGNORECASE),
+    re.compile(r"team seats on the `agy` harness", re.IGNORECASE),
 )
 TARGET = re.compile(r"\bv0\.[67]\.\d+")
 
@@ -166,12 +179,12 @@ def _bullets(text: str) -> list[str]:
 
 
 def _changelog_sections() -> str:
-    """The `[Unreleased]` and `[0.6.15]` to `[0.6.6]` sections of the CHANGELOG."""
+    """The `[Unreleased]` and `[0.6.16]` to `[0.6.6]` sections of the CHANGELOG."""
     text = CHANGELOG.read_text(encoding="utf-8")
     start = text.index("## [Unreleased]")
     end = text.index("## [0.6.5]")
     section = text[start:end]
-    assert all(f"## [0.6.{n}]" in section for n in (15, 14, 13, 12, 11, 10, 9, 8, 7, 6))
+    assert all(f"## [0.6.{n}]" in section for n in (16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6))
     return section
 
 

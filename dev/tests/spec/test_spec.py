@@ -710,7 +710,8 @@ def test_candidate_auto_does_not_touch_index(spec_repo: GitRepo, tmp_path: Path)
     proc = _proof_auto(spec_repo, tmp_path, "01-qa.md")
     assert proc.returncode == 0, proc.stderr
     assert _candidate(spec_repo, "01-qa.md") == head
-    assert spec_repo.git("for-each-ref", "refs/hacf") == ""
+    kept = spec_repo.git("for-each-ref", "--format=%(refname) %(objectname)", "refs/hacf")
+    assert kept == f"refs/hacf/kept/OPR.9.1.0.2-proof01 {head}\n"
 
     spec_repo.write("src/beta.py", "VALUE = 2\n")
     spec_repo.write("staged.txt", "staged by the user\n")

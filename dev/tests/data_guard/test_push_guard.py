@@ -795,7 +795,10 @@ def test_no_data_blob_is_read(tmp_path: Path) -> None:
     reads = [c for c in calls if c[:2] == ["cat-file", "blob"]]
     assert reads and all(c[2] in allowed for c in reads), reads
     banned = {"show", "diff", "blame", "grep", "archive"}
-    assert not [c for c in calls if c[0] in banned], calls
+    # The one content search (OPR.99.0.31.6 MR 4): it opens `.gitattributes` blobs only.
+    lfs = ["grep", "-qF", "-e", "filter=lfs", repo.sha(), "--", ":(glob)**/.gitattributes"]
+    assert lfs in calls, calls
+    assert not [c for c in calls if c[0] in banned and c != lfs], calls
     assert not [c for c in calls if c[0] == "cat-file" and "-p" in c], calls
     assert not [c for c in calls if c[0] == "log" and ("-p" in c or "--patch" in c)], calls
 

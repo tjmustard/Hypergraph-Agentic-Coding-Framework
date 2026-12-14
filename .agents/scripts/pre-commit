@@ -8,8 +8,9 @@
 set -euo pipefail
 
 list_file=$(mktemp)
+blob_file=$(mktemp)
 staged_graph=""
-trap 'rm -f -- "$list_file" ${staged_graph:+"$staged_graph"}' EXIT
+trap 'rm -f -- "$list_file" "$blob_file" ${staged_graph:+"$staged_graph"}' EXIT
 # git writes each NUL-separated list to $list_file first, so a failing git blocks the commit
 # (set -e does not see a failure inside a process substitution).
 
@@ -54,23 +55,60 @@ while IFS= read -r -d '' status; do
     fi
 done <"$list_file"
 
-# --- Data guard: only a repo that has adopted it (SOURCES.yml in the index or HEAD) ---
-# Git alone decides adoption: a repo that has not adopted prints nothing and starts no python3.
+# --- Data guard: only a repo that has adopted it ---
+# Adoption is a root SOURCES.yml that declares the hacf.sources schema, in the index or HEAD. git
+# and grep pick the candidates (a copy that mentions hacf.sources/) and hyper_data.py decides. A
+# repo with no such copy prints nothing and starts no python3.
+# mentions <blob id>: 0 the blob mentions hacf.sources/, 1 it does not, else git or grep failed.
+mentions() {
+    local status=0
+    git cat-file blob "$1" >"$blob_file" || status=$?
+    if [[ $status -ne 0 ]]; then
+        if [[ $status -eq 1 ]]; then  # 1 means "no mention": a git failure must not read as it
+            status=128
+        fi
+        return "$status"
+    fi
+    grep -qF 'hacf.sources/' "$blob_file"
+}
 adopted=false
+blobs=""
 rc=0
-git ls-files -z -- SOURCES.yml >"$list_file" || rc=$?
-if [[ $rc -eq 0 && -s $list_file ]]; then
-    adopted=true
-elif [[ $rc -eq 0 ]]; then
+git ls-files -s -z -- SOURCES.yml >"$list_file" || rc=$?
+if [[ $rc -eq 0 ]]; then
+    while IFS= read -r -d '' record; do  # "mode id stage<TAB>path"
+        read -r file_mode oid _ <<<"${record%%$'\t'*}"
+        if [[ ${record#*$'\t'} == SOURCES.yml && $file_mode != 160000 ]]; then
+            blobs+=" $oid"
+        fi
+    done <"$list_file"
     git rev-parse -q --verify HEAD >/dev/null || rc=$?  # 1: no commit yet
     if [[ $rc -eq 0 ]]; then
         git ls-tree -z HEAD -- SOURCES.yml >"$list_file" || rc=$?
-        if [[ $rc -eq 0 && -s $list_file ]]; then
-            adopted=true
+        if [[ $rc -eq 0 ]]; then
+            while IFS= read -r -d '' record; do  # "mode type id<TAB>path"
+                read -r _ kind oid <<<"${record%%$'\t'*}"
+                if [[ ${record#*$'\t'} == SOURCES.yml && $kind == blob ]]; then
+                    blobs+=" $oid"
+                fi
+            done <"$list_file"
         fi
     elif [[ $rc -eq 1 ]]; then
         rc=0
     fi
+fi
+if [[ $rc -eq 0 ]]; then
+    for oid in $blobs; do
+        found=0
+        mentions "$oid" || found=$?
+        if [[ $found -eq 0 ]]; then
+            adopted=true
+            break
+        elif [[ $found -ne 1 ]]; then
+            rc=$found
+            break
+        fi
+    done
 fi
 if [[ $rc -ne 0 ]]; then
     echo "❌ COMMIT BLOCKED!"

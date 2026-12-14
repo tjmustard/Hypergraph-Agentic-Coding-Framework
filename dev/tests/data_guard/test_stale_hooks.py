@@ -17,7 +17,8 @@ def line(hook: str) -> str:
     """The expected report line for one hook."""
     return (
         f"stale hooks: {hook} differs from .agents/scripts/{hook} "
-        "(run the HACF upgrade in this clone)"
+        "(refresh with: bash .agents/state/hacf/installer/HACF-install.sh; "
+        "--mode=repair keeps existing hooks)"
     )
 
 

@@ -2212,6 +2212,7 @@ class WorktreeRunner:
         money = str((record or {}).get("money_evidence") or "").strip().split("\n")[0]
         proof = ("proof", "--slice", item.path, "--artifact-type", "qa", "--verdict", "PASS")
         proof += ("--candidate-sha", commit, "--money-evidence", money or "engine audit PASS")
+        proof += ("--no-keep-ref",)  # the ref guard would revert it and block a parallel slice
         self._script(
             tree,
             FailureType.internal_error,

@@ -88,7 +88,7 @@ the gated verb proceeds only when stdin and stdout are a TTY and you type the no
 confirmation prompt (the ticketless TTY fallback). Otherwise it exits 4.
 
 **Permission modes.** Lore approvals need Claude Code's **default or acceptEdits** mode. The gate hook
-denies the gated verbs (approve, reject, retire, reopen, review) in bypassPermissions, dontAsk and plan
+denies the gated verbs (approve, reject, retire, reopen, review, supersede) in bypassPermissions, dontAsk and plan
 mode with "switch to default or acceptEdits (Shift+Tab) and retry". `apply-review` is denied to an agent
 in every permission mode, and never gets a ticket. The one exception is `apply-review --channel remote-batch`:
 while its switch (`LORE_REMOTE_BATCH`) is on, the hook asks the person about that one form, in default mode
@@ -100,6 +100,35 @@ approve it.
 
 After an approval session, `/hyper-lore-approve` recommends a commit that touches only lore paths; it
 does not commit for you.
+
+### When a newer record already supersedes it
+
+**At approve.** If a CANON node already lists the node you approve in its `supersedes`, approving it
+gives it that back-link: it becomes SUPERSEDED with `superseded_by` naming that CANON node (the lowest
+id when several do), and it still records your approval, warrant and canon file. Its history reads
+`PROPOSED -> SUPERSEDED`. The request names that node as "already superseded by", and so does Claude
+Code's prompt. A node with `origin: user-decision` is the exception: it becomes CANON as before and is
+never superseded as a side effect, and `validate` keeps printing its notice. So is a node you reopened
+after that same CANON node superseded it: reopening it was your choice, and re-approving it makes it
+CANON again. Only the single-node approve does this; a batch's approve is unchanged.
+
+**The supersede verb.** For a CANON or RETIRED node that a newer CANON node already lists in its
+`supersedes`, the person can mark it superseded:
+
+1. `approval-request <ID> --supersede-by <NEW>` refuses unless `<NEW>` exists, is CANON and lists `<ID>`
+   in its `supersedes`, and `<ID>` is CANON or RETIRED and not a user decision. The verb never adds the
+   `supersedes` entry: the newer record must already say it. The pending record names `<NEW>` and binds
+   its status and body, and it serves `supersede` only.
+2. `supersede <ID> --by <NEW> --nonce <n> --warrant-file <f>` goes through the same gate as retire: your
+   warrant, Claude Code's prompt ("Mark <ID> superseded …; by: <NEW>", the successor read from the
+   pending record) and the hook's ticket, or the TTY confirmation. It is denied in bypassPermissions,
+   dontAsk, plan and auto.
+3. In the write the script checks those conditions again, and refuses if `<NEW>` changed status or body
+   since the request. Then `<ID>` becomes SUPERSEDED with `superseded_by: <NEW>`, its history records the
+   move and your warrant, and nothing else changes; nothing is deleted.
+
+`supersede` is terminal only: it is never on the review page, in `apply-review` or `review-check`, or on
+any remote path. No seat runs it.
 
 ### Approving from your phone
 

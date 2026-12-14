@@ -7,6 +7,77 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.16] - 2026-12-14
+
+### Added
+- The data guard takes an accepted-published record: a restricted blob the person accepted as already on a push destination is not refused when a push to that destination's recorded URL only inherits it. Any new path, copy, re-add, other destination, or history the destination no longer holds is refused as before, and every push that uses a record prints it.
+- Lore: `supersede <old> --by <new>` marks an approved or retired record superseded by an approved record that lists it, through the same person gate as approve, in the terminal only. Approving one record that an approved record already supersedes now gives it that back-link; a batch (`apply-review`) does not. A user decision is never superseded this way.
+- `hyper_spec.py proof` keeps a ref for the commit it records, `lint` warns about a recorded commit that no ref reaches, and `keep-refs [--apply]` adds the missing refs.
+- OpenRig 0.7.32 is accepted by the person, with its compat baseline (no watched change and no help change against 0.7.31).
+
+### Changed
+- Adoption of the data guard is decided by the root `SOURCES.yml` declaring the `hacf.sources` schema, not by the file's name; removing the schema is refused like deleting the file. The stale-hooks line names the command that refreshes a clone's hooks. Both take effect in a clone once its hooks are refreshed.
+- Git LFS: in a project that has adopted the data guard, the upgrade replaces a Git LFS `pre-push` hook, reports it, and each push says to run `git lfs push <remote> <branch>`. In a project that has not adopted, the upgrade keeps the LFS hook and reports that HACF's push checks do not run there.
+- `hacf-host.py status` and `job status` show `blocked: runs alone (R364) until <time>` for a job that the 7-day over-budget rule holds, instead of `blocked: ram`; which jobs are admitted is unchanged.
+- The data guard's decision record is replaced by one that covers these three changes: accepted-published records, adoption by schema, and the Git LFS rule.
+
+### Fixed
+- The v0.6.0 bootstrap gate script no longer reads the lore validator's notice lines as a change.
+- The remote-placement tests wait longer for a queued job, so a busy machine no longer fails them.
+- `OPS.md` no longer names a release for a fix to pushes by URL that has not shipped.
+- Two carried items are closed with no code change: the kit-gate step in `OPS.md` already tells a lane kit from an older, lock-safe one, and the code-graph resolution component's ledger description is reviewed.
+
+### Known issues
+- Data guard: a push to a URL, from a clone where no local branch holds an adopted `SOURCES.yml`, can remove that file or its schema unseen. The commit check still refuses the removal; push to a named remote.
+- Host operations: a job that the 7-day over-budget rule holds waits until it can start alone, but another rig's job may still join beside it once it runs.
+- Upgrade: when a file in `.git/hooks` is a symlink, the installer writes the kit's hook into the file the link points to; the old bytes are in the backup.
+- Lore: on the remote review page, an offered node's `supersedes` or `relates to` row can show the bare id of a node left off with `--exclude`; that node's title, body and effects are not on the page.
+- Lore: the remote review page shows node text as written, so a node whose text names a private item keeps the page refused until it is left off with `--exclude`.
+- A seat's launch line is judged only on OpenRig 0.7.30; on 0.7.32, the newest accepted version, as on any other, it reads `review (unknown-source)` and nothing is added.
+- Data guard: for a file with no `SOURCES.yml` entry, the push check sees one path per file, so a file committed under both a guarded and an unguarded path can be missed; a file with a verdict is matched by its git object id under any path.
+- Data guard: submodules and Git LFS object uploads are not guarded; the guard sees an LFS pointer file only.
+- Data guard: it is an accident guard. A clone without HACF's hooks, `--no-verify`, `-c core.hooksPath`, or a tool that pushes with your credentials is not guarded; in a project that has adopted it, `hyper_data.py validate` reports a clone whose hooks differ from the kit's.
+- Data guard: in a repository that once deleted and re-added `SOURCES.yml`, a push by URL is refused; push to a named remote.
+- Data guard: an invalid `SOURCES.yml` that names the guard's schema on a stale remote-tracking branch blocks pushes until `git fetch --prune` removes it.
+- Data guard: `hash-store --write` and `adopt --from-ts` rewrite `SOURCES.yml` and drop every comment except its leading block.
+- Data guard: no project has adopted it yet, and its push walk was timed on a synthetic repository only.
+- Upgrade: the installer replaces a `pre-push` hook that differs from the kit's, and keeps a backup. In a project that has adopted the data guard this includes a Git LFS hook, so pushes then upload no LFS objects; run `git lfs push <remote> <branch>` after each push.
+- Lore: approving in a batch (`apply-review`) a record that an approved record already supersedes leaves it approved without a back-link; `validate` reports it as a notice, and `supersede` sets it.
+
+### Carried
+- Carried: the push check seeing the removal of `SOURCES.yml` or its schema in a push by URL.
+- Carried: the installer writing a kit hook through a symlinked hook file.
+- Carried: a test of the Git LFS push notice with several pushed branches.
+- Carried: the spec lint ending in a traceback on an impossible date in a proof header, and fetching a missing commit in a partial clone.
+- Carried: a check that fails when the rendered agent permission rules are out of date.
+- Carried: the README kit's image steps: a transparent icon, and a pick, change and approve loop.
+- Carried, not scheduled: holding back other jobs as soon as a job that must run alone is next in line, and naming that rule on the blocked-head line.
+- Carried, not scheduled: refusing a job beside a running job that must run alone.
+- Carried, not scheduled: team seats on the `agy` harness.
+- Carried: a push by URL after `SOURCES.yml` was deleted and re-added.
+- Carried: the auditor filling a slice proof's residue section at each pass.
+- Carried: many component ledger descriptions are near the size limit, some nodes list no inputs or outputs, and one component is not resolved cleanly in the code graph.
+- Carried: a consolidated node nested in another hiding its own members on the review page.
+- Carried: the remote review page proposing rounds for a batch over 500 characters.
+- Carried: the review pages at a phone's width, and the raw project path as the terminal page's heading.
+- Carried: the tag on a question for the person being fixed text in the shipped guidance.
+- Carried: an idle point that drains the queue and does not quiesce it.
+- Carried: `slice create --order` appending out of order, which the lint does not report.
+- Carried: proof of the restore order after a compaction.
+- Carried: the on-demand walk under a home folder that is a repository.
+- Carried: heavy processes started outside the scheduler, which it cannot see.
+- Carried: the context guard's daily repeat of "cannot attribute" for an attributed idle seat.
+- Carried: the compact record shared by two rig spec copies with one rig name, and the record a failed rename leaves.
+
+### Upgrade note
+- Adoption by schema takes effect in a clone only after its hooks are refreshed, so run the upgrade in every clone that commits or pushes. To refresh the hooks alone, run `bash .agents/state/hacf/installer/HACF-install.sh`; `--mode=repair` keeps existing hooks.
+- Upgrade every clone of a project before you write an accepted-published record: a clone on an older kit refuses a `SOURCES.yml` that holds one, at commit and at push.
+- An accepted-published record needs at least one updated branch in the push. A push whose every branch or tag is new to the destination gets no exception; push the new branch together with an updated branch the destination holds.
+- Git LFS: in a project that has adopted the data guard, this upgrade replaces an LFS `pre-push` hook and each push reminds you to run `git lfs push <remote> <branch>`. In a project that has not adopted, it keeps the LFS hook. If an earlier HACF upgrade replaced yours, the old hook is in `.agents/.backup/<time>/git-hooks/pre-push`; copy it back to `.git/hooks/pre-push`, and this and later upgrades keep it until the project adopts the guard.
+- `python3 .agents/scripts/hyper_spec.py keep-refs` lists recorded proof commits that no ref reaches, and `--apply` adds the refs, so a later `git gc` cannot delete them. Do not run `--apply` while a workflow engine run is going.
+- The upgrade adds two ask rules for the lore `supersede` verb to `.claude/settings.json`.
+- OpenRig 0.7.32 is accepted, so a host on 0.7.32 calls `rig` without the range probe.
+
 ## [0.6.15] - 2026-12-11
 
 ### Added

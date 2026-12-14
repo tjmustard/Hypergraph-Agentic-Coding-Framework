@@ -1588,12 +1588,15 @@ def _base_checkout(repo: Path, base: str) -> Iterator[Path]:
 
 
 def _findings(output: str, roots: tuple[Path, ...]) -> list[str]:
-    """Return the non-blank output lines, whitespace collapsed and each root as '<root>'."""
+    """Return the non-blank, non-notice output lines, whitespace collapsed, roots as '<root>'."""
     forms = {form for root in roots for form in (str(root), str(root.resolve()))}
     text = output
     for form in sorted(forms, key=len, reverse=True):
         text = text.replace(form, "<root>")
-    return [" ".join(line.split()) for line in text.splitlines() if line.strip()]
+    lines = [" ".join(line.split()) for line in text.splitlines() if line.strip()]
+    # notice: lines are read-only reports that never change a validator's exit code
+    # (hyper_lore.py canon_supersede_notices); they are not findings (B36)
+    return [line for line in lines if not line.startswith("notice:")]
 
 
 def _print_output(title: str, code: int, output: str) -> None:

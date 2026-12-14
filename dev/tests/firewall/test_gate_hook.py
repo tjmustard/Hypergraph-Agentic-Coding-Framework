@@ -1912,3 +1912,145 @@ def test_single_on_auto_refuses_an_unresolved_command(project, tmp_path, case):
     assert (proc.returncode, proc.stdout) == (2, ""), proc.stdout
     assert SWITCH in proc.stderr
     assert tickets(project) == []
+
+
+# ---------------------------------------------------------------------------
+# supersede is gated like retire; the successor shown comes from the pending record (OPR.99.0.31.3)
+# ---------------------------------------------------------------------------
+
+
+def supersede_command(project: Path, by: str = "ADR-0004") -> str:
+    """A complete supersede of ADR-0003, the successor given on argv as `by`."""
+    return (
+        f"python3 hyper_lore.py supersede ADR-0003 --by {by} --nonce n1 "
+        f"--warrant-file {project / 'warrant.txt'}"
+    )
+
+
+def test_t5_supersede_is_a_gated_lore_verb():
+    """T5: supersede is a subcommand the hook knows, gated, with its own lead."""
+    assert "supersede" in hyper_gate_hook.LORE_VERBS
+    assert "supersede" in hyper_gate_hook.GATED
+    assert hyper_gate_hook.LEADS["supersede"] == "Mark {} superseded"
+    assert "supersede" not in hyper_gate_hook.PERSON_ONLY
+    assert "supersede" not in hyper_gate_hook.HEREDOC_ALLOWED
+
+
+def test_t5_supersede_prompt_reads_the_successor_from_the_pending_record(project):
+    """The tail's successor is the pending record's supersede_by, never the --by argument."""
+    write_pending(
+        project,
+        title="Use the ledger",
+        supersede_by="ADR-0004",
+        affects={"supersedes": [], "retires": ["ADR-0003"], "reanchors": []},
+    )
+    reason = asked(run_hook(project, supersede_command(project, by="ADR-0009")))
+    assert reason == (
+        "Mark ADR-0003 superseded Use the ledger; warrant: the user said yes; by: ADR-0004"
+    )
+    (ticket,) = tickets(project)
+    fields = json.loads(ticket.read_text(encoding="utf-8"))
+    assert (fields["verb"], fields["id"], fields["nonce"]) == ("supersede", "ADR-0003", "n1")
+    expires = datetime.fromisoformat(fields["expires_at"])
+    assert expires - datetime.fromisoformat(fields["created_at"]) == timedelta(seconds=120)
+
+
+def test_t5_supersede_prompt_without_a_pending_successor(project):
+    """No pending record: the title and the successor both say they are missing."""
+    reason = asked(run_hook(project, supersede_command(project)))
+    assert reason.startswith("Mark ADR-0003 superseded (title not in pending record); ")
+    assert reason.endswith("; by: (not in pending record)")
+    assert "ADR-0004" not in reason
+
+
+def test_t5_supersede_prompt_cleans_the_pending_successor(project):
+    """Control characters and ANSI sequences in the pending successor never reach the prompt."""
+    write_pending(project, title="T", supersede_by="ADR-0004\x1b[31m\nX")
+    reason = asked(run_hook(project, supersede_command(project)))
+    assert "\x1b" not in reason and "\n" not in reason
+    assert "; by: ADR-0004" in reason
+
+
+@pytest.mark.parametrize("mode", ["dontAsk", "bypassPermissions", "plan", "auto"])
+def test_t5_supersede_is_denied_where_no_prompt_shows(project, mode):
+    """As retire: exit 2 with the switch-mode reason and no ticket (auto: LORE_REMOTE_SINGLE)."""
+    proc = run_hook(project, supersede_command(project), mode)
+    assert (proc.returncode, proc.stdout) == (2, "")
+    assert SWITCH in proc.stderr
+    assert tickets(project) == []
+
+
+@pytest.mark.parametrize("mode", ["default", "acceptEdits"])
+def test_t5_supersede_asks_with_one_ticket(project, mode):
+    """Where a prompt can show, supersede asks and binds exactly one ticket."""
+    reason = asked(run_hook(project, supersede_command(project), mode))
+    assert reason.startswith("Mark ADR-0003 superseded")
+    assert len(tickets(project)) == 1
+
+
+SUPERSEDE_UNRESOLVED = {
+    "substitution": 'supersede ADR-0003 --by "$(echo ADR-0004)"',
+    "backticks": "supersede ADR-0003 --by `echo ADR-0004`",
+    "variable": "supersede ADR-0003 --by $SUCCESSOR",
+    "braced-variable": "supersede ADR-0003 --by ${SUCCESSOR}",
+    "equals-variable": "supersede ADR-0003 --by=$SUCCESSOR",
+    "missing": "supersede ADR-0003",
+    "missing-value": "supersede ADR-0003 --nonce n1 --warrant-file /w --by",
+}
+
+
+@pytest.mark.parametrize("mode", ALL_MODES)
+@pytest.mark.parametrize("case", sorted(SUPERSEDE_UNRESOLVED))
+def test_t5_an_expanding_or_missing_by_is_unresolved(project, case, mode):
+    """A --by that expands, or none at all, is unresolved: no ticket in any mode."""
+    args = SUPERSEDE_UNRESOLVED[case]
+    if "--nonce" not in args:
+        args += f" --nonce n1 --warrant-file {project / 'warrant.txt'}"
+    command = f"python3 {LORE} {args}"
+    gated, unresolved = scan(command)
+    assert (gated, unresolved) == ([], True), case
+    assert_unresolved(project, command, mode)
+
+
+def test_t5_by_equals_form_resolves(project):
+    """--by=<id> is the same as --by <id>."""
+    command = (
+        f"python3 {LORE} supersede ADR-0003 --by=ADR-0004 --nonce n1 "
+        f"--warrant-file {project / 'warrant.txt'}"
+    )
+    assert scan(command, str(project)) == (
+        [("supersede", ["ADR-0003"], "n1", str(project / "warrant.txt"))],
+        False,
+    )
+
+
+def test_t5_by_stays_an_id_for_the_other_gated_verbs(project):
+    """Only supersede reads --by; on retire it is still an extra id, and the hook denies it."""
+    command = (
+        f"python3 {LORE} retire ADR-0003 --by ADR-0004 --nonce n1 "
+        f"--warrant-file {project / 'warrant.txt'}"
+    )
+    proc = run_hook(project, command)
+    assert proc.returncode == 2 and "exactly one lore id" in proc.stderr
+    assert tickets(project) == []
+
+
+def test_t5_approve_prompt_names_a_canon_successor(project):
+    """MR 6: an approve whose record is already superseded says so, from the pending record."""
+    write_pending(
+        project,
+        title="Use the ledger",
+        affects={
+            "supersedes": [],
+            "retires": [],
+            "reanchors": [],
+            "superseded_by_canon": ["ADR-0004"],
+        },
+    )
+    command = (
+        f"python3 hyper_lore.py approve ADR-0003 --nonce n --warrant-file {project}/warrant.txt"
+    )
+    assert asked(run_hook(project, command)) == (
+        "Approve ADR-0003 Use the ledger; warrant: the user said yes; "
+        "supersedes/retires/re-anchors: none; already superseded by: ADR-0004"
+    )
