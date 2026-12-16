@@ -43,7 +43,7 @@ Approving a node that a CANON node already supersedes needs no extra step: the r
 
 ## How to use it
 
-1. **Check the mode.** Run `python3 .agents/scripts/hyper_gates.py mode`. If it prints `autonomous`, refuse to run: say a person must make this decision, and stop. Then run `python3 .agents/scripts/hyper_lore.py preflight` as one direct Bash call. If the gate hook refuses it, tell the user to switch to default or acceptEdits (Shift+Tab) and stop before step 2; never collect a warrant first. Exit 0 is not proof of the mode, because only a loaded gate hook can refuse it. In the permission modes bypassPermissions, dontAsk and plan the gated command is denied, and `auto` is refused too, so tell the user to switch to default or acceptEdits (Shift+Tab) before continuing.
+1. **Check the mode.** Run `python3 .agents/scripts/hyper_gates.py mode`. If it prints `autonomous`, refuse to run: say a person must make this decision, and stop. Then run `python3 .agents/scripts/hyper_lore.py preflight` as one direct Bash call. If the gate hook refuses it, tell the user to switch to default or acceptEdits (Shift+Tab) and stop before step 2; never collect a warrant first. With change files on, if a command is refused because of where it runs, tell the person to run `hyper_pr.py lore --decide` in their own terminal, and stop. Exit 0 is not proof of the mode, because only a loaded gate hook can refuse it. In the permission modes bypassPermissions, dontAsk and plan the gated command is denied, and `auto` is refused too, so tell the user to switch to default or acceptEdits (Shift+Tab) before continuing.
 
 2. **Pick one node.** Use the id the user named. Otherwise run `python3 .agents/scripts/hyper_lore.py list --json` and pick one PROPOSED or stale node. Stale nodes come first.
 
@@ -73,4 +73,4 @@ Approving a node that a CANON node already supersedes needs no extra step: the r
 
 9. **Continue only after a new answer.** Ask whether to take another node, and start again at step 2 for one more.
 
-10. **Recommend the commit.** End by recommending a commit that touches only lore paths (`lore_hypergraph.yml`, `lore/`). List the changed paths and let the user make the commit; this skill does not commit.
+10. **Recommend the commit.** End by recommending a commit that touches only lore paths (`lore_hypergraph.yml`, `lore/`). List the changed paths and let the user make the commit; this skill does not commit. On a lore branch (`hacf/pr/lore-…`) with change files on, recommend `hyper_pr.py lore` instead of a commit: it commits, pushes and switches the checkout back.

@@ -61,6 +61,7 @@ Your objective is to verify newly written code against its strict requirements a
      ```
 
   * **Fallback:** if the sub-agent fails, draft the patch in the main context and apply it the same way.
+* With change files on, every node in the second command's `blast_radius` must be in the template. One that is missing was never flagged, and is a finding. For each conflict, compare `dropped` with the code, put what is still true into the patch, and name the conflict with `--settles`. If a node must be created, removed or given files again, that is a FAIL for the builder.
 * **Output:** Report the nodes reconciled and their changes. Output `[AUDIT COMPLETE & LEDGER RECONCILED]`.
 
 ### [PHASE 3.5: Lore Gate]
@@ -81,6 +82,7 @@ Your objective is to verify newly written code against its strict requirements a
      `python3 .agents/scripts/hyper_lore.py <verb> <ID> --nonce <nonce> --warrant-file .agents/state/lore/pending/<ID>.warrant.md`
   6. If the hook denies because of the permission mode, tell the user to switch to default or acceptEdits (Shift+Tab) and retry.
 * **Autonomous:** never approve and never ask. Run `python3 .agents/scripts/hyper_gates.py record --gate lore_decision_needed --slice <SID> --reason '<ID>'` for each selected node and stop this gate. It does not fail the audit, so continue to Phase 4.
+* With change files on, nobody decides on a branch. Report each pending proposal by its `change:` name and each record that would go stale, run the `lore_decision_needed` record for each, as the Autonomous line says, and go on. The person decides after the landing, in the lore pull request (hyper_pr.py lore --decide).
 * **Output:** Report each node's decision. Output `[LORE GATE COMPLETE]`.
 
 ### [PHASE 4: Close the Audit]
@@ -102,4 +104,5 @@ Your objective is to verify newly written code against its strict requirements a
   python3 .agents/scripts/archive_specs.py --miniprd <spec>
   ```
 
+* With change files on, the review wrote change files too. They go into the commit that closes the slice. After that commit run `python3 .agents/scripts/hyper_ledger.py change-files check`. On exit 1 the audit is not closed: name the files, and do not print `[AUDIT CLOSED]`.
 * **Output:** Output `[AUDIT CLOSED]` and inform the user the feature loop is complete.

@@ -27,16 +27,21 @@ each release.
 - v0.6.14: a data-licence guard a project adopts (SOURCES.yml, commit and push checks by git object id, a private store, data-licence lines in the release notes), one safe-licence list with BSL-1.0 (Boost), and three carried fixes
 - v0.6.15: OpenRig 0.7.31 accepted, and the remote lore review page finds the kit's scanner, names no project and takes `--exclude`
 - v0.6.16: data-guard records for restricted files that are already published, adoption decided by schema, a Git LFS rule, the lore supersede verb, job status that names the runs-alone rule, kept refs for proof commits, and OpenRig 0.7.32 accepted
+- v0.6.17: landing work by pull request for one team (ledger and lore writes on a branch travel as change files; `hyper_pr.py` opens, lands, carries lore and checks; HACF never pushes main), and new README images
 
 ## Planned
 
-- v0.6.17: land work by pull request, for one team
-- v0.6.18: checks before landing: a security lint, dependency licences, a secret scan, a migration lint and a software bill of materials
+- v0.6.18: checks before landing: a security lint, dependency licences, a secret scan, a migration lint, a software bill of materials, a home-path check on every commit, and exit codes in proofs checked against the job log
+  - From v0.6.17's work: an override that a seat committed on a branch counting as one that `open` wrote.
+  - From v0.6.17's work: a test that pins each row's commands in the pull-request page's table.
+  - From v0.6.17's work: `land` and `lore` printing each earlier landed branch once, not on every run.
+  - From v0.6.17's work: `open` refusing a branch that it would push as `hacf/pr/lore`.
+  - An independent check of compiled slices before they are built. Idea and approach: Zbigniew Sobiecki (https://github.com/zbigniewsobiecki).
 - v0.6.19: several teams on one machine, support for commits made without HACF, and signed land commits
 - v0.6.20: teams on different machines, and the first part of organization mode (named approvers sign, not one person)
 - v0.6.21: the rest of organization mode: server-side checks, and setup docs for each git host
 - v0.7.0: planning and testing driven by the code graph, with one risk tier
-  - This starts later than planned, because the five versions above now come first. They are about 43 to 58 slices of work (a slice is one small change, built and audited on its own). That is an estimate, not a date.
+  - This starts later than planned, because the four versions above now come first. They were about 33 to 45 slices of work when they were counted (a slice is one small change, built and audited on its own), and v0.6.18 has gained items since. That is an estimate, not a date.
   - Legacy flat MiniPRDs are no longer read (no earlier than 2027-01-31).
 - v0.7.1: the rest of the earlier v0.7.0 list (planned, not scheduled)
   - Path-protection hook delivered at the seat layer (needs an OpenRig seat-level hook capability).
@@ -57,7 +62,6 @@ Not scheduled (no version is promised):
   - Removing a recorded `ask` rule through `seat-rules.py --merge-from`.
   - A compat capture for the pinned copy of OpenRig's own launch asks.
   - Running a failed project again from an export another project marked used.
-  - The documents that list only five of the single-node gated verbs count `supersede` and `apply-review`.
   - An `apply-review` mapping for retire or review.
   - `review-check` refusing a `warrant_source` of `none` with a warrant present.
   - Running `hyper_firewall.py check` from `dev/scripts/check.sh`.
@@ -68,6 +72,8 @@ Not scheduled (no version is promised):
   - Refusing a job beside a running job that must run alone.
   - Team seats on the `agy` harness.
   - Cost telemetry: a price source for each model, and the run times of engine sessions. Both are recorded when a second model provider is added.
+  - Subscription-aware role routing: a planner reads each model subscription's weekly allowance and when it resets, and proposes which provider fills which seat role, so one subscription is not used up while another sits idle. Code is always reviewed by a model from a different provider than the one that wrote it, and no seat changes provider in the middle of a job. It needs seats on a second harness first (Pi or Codex). Idea and approach: Zbigniew Sobiecki (https://github.com/zbigniewsobiecki).
+  - A new diagram banner for the README: in the current one the text is cut off at the right edge.
   - Carried from v0.6.16. Each goes into a version when it fits without delaying that version:
     - The push check seeing the removal of `SOURCES.yml` or its schema in a push by URL.
     - The installer writing a kit hook through a symlinked hook file.
@@ -89,3 +95,8 @@ Not scheduled (no version is promised):
     - Heavy processes started outside the scheduler, which it cannot see.
     - The context guard's daily repeat of "cannot attribute" for an attributed idle seat.
     - The compact record shared by two rig spec copies with one rig name, and the record a failed rename leaves.
+  - Carried from v0.6.17. Each goes into a version when it fits without delaying that version:
+    - A branch name that is not valid UTF-8 ending a ledger write in a traceback when change files are on.
+    - The ledger accepting a node id that ends in a line break.
+    - With change files on, a lore proposal whose `--supersedes` names a record that does not exist being accepted.
+    - Ledger writes counting only valid change files, or naming the stray file, when a file that is not a change file is in `.agents/ledger/changes/`.

@@ -58,6 +58,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Protocol
 
 import _runtime
+import hyper_changes
 import hyper_executors as hx
 import hyper_ledger
 import hyper_spec
@@ -785,6 +786,14 @@ def _check_ledger(repo, config, flags, probes, report) -> Iterator[dict]:
             f"no ledger at {rel}: create one with `python3 .agents/scripts/hyper_ledger.py init`, "
             "or map the codebase with /hyper-discover (R21.6)"
         )
+        yield _result("ledger", False, message)
+        return
+    try:
+        changes = hyper_changes.mode(hyper_ledger, path) == "changes"
+    except hyper_ledger.LedgerError:
+        changes = True  # change files are here and this ledger does not know them
+    if changes:
+        message = "this project uses change files; engine runs are not supported there yet"
         yield _result("ledger", False, message)
         return
     report.base_ledger_bytes = path.read_bytes()

@@ -30,8 +30,8 @@ NEEDLES = (
     "The architect drafts",
     "The red-team seat checks",
     "reads each coverage table",
-    "The person alone approves, rejects, reopens or applies",
-    "A seat never approves, rejects, reopens or applies lore",
+    "The person alone approves, rejects, reopens, supersedes or applies",
+    "A seat never approves, rejects, reopens, supersedes or applies lore",
     # steps
     "hyper_lore.py consolidate plan",
     "`--max N` only if the person asked for a size",

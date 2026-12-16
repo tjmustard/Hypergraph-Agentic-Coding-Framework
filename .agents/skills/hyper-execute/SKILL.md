@@ -82,6 +82,7 @@ This skill implements a spec precisely, minimally, and in full, adhering to exis
 
    - A non-empty `unmapped` list goes in the summary of step 10.
    - The audit depends on these flags, so skipping this step corrupts the state machine.
+   - **Change files** (`python3 .agents/scripts/hyper_ledger.py change-files status` says `on`): the same commands write files under `.agents/ledger/changes/` and leave the ledger alone. Stage the new ones by name with the slice. Never edit, rename or delete one that is committed: run the command again to correct it.
 
 8. **Record Progress**
    - v6: `<slice dir>` is the directory holding the slice's `SPEC.md`, not a dot-id:

@@ -60,6 +60,7 @@ Entry points by role:
 | Specs | `archive_specs.py` | the only writer of `spec/archive/` (`--miniprd` or `--paths`) |
 | Scopes | `hyper_scope.py`, `hyper_openrig.py` | project, mission and slice scopes; OpenRig manifests (the v0alpha1 project, workspace, mission and slice manifests; accepted rig versions in `.agents/config/openrig_contract.yml`) |
 | Lore | `hyper_lore.py`, `hyper_gates.py` | lore graph writer and CANON gate; gate mode and lore-check |
+| Pull requests | `hyper_pr.py` | change files on only: open, check, land, lore; the person runs all but `check` and `status` |
 | Firewall | `hyper_firewall.py`, `hyper_gate_hook.py` | render `.agentignore` into tool rules; the PreToolUse gate hook |
 | Engine | `hyper_engine.py` | parallel workflow engine: preflight, run, status, land, gc |
 | Migration | `hyper_migrate.py` | v0.5.x to v0.6.0: detect, plan, apply, verify, rollback |
@@ -108,7 +109,7 @@ as data. They bind every agent:
 
 Agents propose lore (`propose`, `note`, `stale`); only a person approves it, through
 `/hyper-lore-approve` or `/hyper-audit` Phase 3.5. Lore approvals need **default or acceptEdits**
-permission mode: the gate hook denies the gated verbs (approve, reject, retire, reopen, review) in
+permission mode: the gate hook denies the gated verbs (approve, reject, retire, reopen, review, supersede) in
 bypassPermissions, dontAsk and plan. `hyper_lore.py apply-review` is the person's own command: it is
 denied to agents in every permission mode.
 

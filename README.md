@@ -1,8 +1,10 @@
 <div align="center">
-    <img src="./media/logo.png" alt="Hypergraph Agentic Coding Framework Logo" width="200" height="200"/>
+    <img src="./media/icons/web/icon-256.webp" alt="HACF logo: a pentagon-shaped network of blue and amber nodes above the letters HACF" width="200" height="200"/>
     <h1>Hypergraph Agentic Coding Framework (Coding 4.1)</h1>
     <h3><em>A staged, fresh-context pipeline for AI-assisted coding: specify, attack, resolve, build, audit. Run it stage by stage yourself, or as a team of OpenRig agent seats.</em></h3>
 </div>
+
+<p align="center"><img src="./media/banner/flagship/banner-flagship-1024x572.webp" alt="HACF at a glance: the pipeline Architect, Red Team, Resolve, Execute, Audit; a lore hypergraph whose records move from PROPOSED to CANON; a component ledger; and slices checked in sandboxed worktrees" width="100%"/></p>
 
 <!-- hacf:pitch -->
 <p align="center">
@@ -27,11 +29,12 @@
 - a second CPU heavy lane admitted on measured RAM, off by default, with a kit check and a job report for tuning (v0.6.13);
 - a data-licence guard a project adopts, and one safe-licence list with BSL-1.0 (Boost) (v0.6.14);
 - OpenRig 0.7.31 accepted, and a remote lore review page that finds the kit's scanner, names no project and takes `--exclude` (v0.6.15);
-- data-guard records for restricted files that are already published, adoption decided by schema, a lore supersede verb, and OpenRig 0.7.32 accepted (v0.6.16).
+- data-guard records for restricted files that are already published, adoption decided by schema, a lore supersede verb, and OpenRig 0.7.32 accepted (v0.6.16);
+- landing work by pull request on a protected main, for one team: ledger and lore writes travel with the branch, and HACF never pushes main (v0.6.17).
 <!-- /hacf:pitch -->
 
 <p align="center">
-    <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/releases/latest"><img src="https://img.shields.io/badge/release-v0.6.16-blue" alt="Latest Release"/></a>
+    <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/releases/latest"><img src="https://img.shields.io/badge/release-v0.6.17-blue" alt="Latest Release"/></a>
     <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/stargazers"><img src="https://img.shields.io/github/stars/tjmustard/Hypergraph-Agentic-Coding-Framework?style=social" alt="GitHub stars"/></a>
     <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/blob/main/LICENSE"><img src="https://img.shields.io/github/license/tjmustard/Hypergraph-Agentic-Coding-Framework" alt="License"/></a>
 </p>
@@ -238,6 +241,16 @@ What each release added or changed, oldest first. [CHANGELOG.md](CHANGELOG.md) h
 - A slice proof keeps a git ref for the commit it names, so `git gc` cannot delete it.
 - OpenRig 0.7.32 accepted.
 
+### Landing work by pull request (v0.6.17)
+
+- Change files, off until you turn them on: a branch's ledger and lore writes become small tracked files, so your ledger and lore change only when the branch lands.
+- `hyper_pr.py open` pushes the branch as `hacf/pr/<name>` for a pull request, and you merge it on your host. HACF never pushes main and never merges into it.
+- `hyper_pr.py land` folds the landed change files into your ledger and moves local main forward. New lore records follow in a pull request of their own (`hyper_pr.py lore`), where you can approve them before the merge.
+- `hyper_pr.py check` says `recommend`, `ask` or `stop` before you merge, with its reasons.
+- Only you run `open`, `land`, `lore` and `abandon`; a seat that tries is refused.
+- One page tells you how, and what your host needs first: [docs/PULL_REQUESTS.md](docs/PULL_REQUESTS.md).
+- A new icon and diagram banner at the top of this README.
+
 ## ⚡ Get Started
 
 ### Supported Platforms
@@ -428,8 +441,9 @@ Every entry point is a `python3 .agents/scripts/<name>.py` command:
 
 | Role | Entry point | Purpose |
 |---|---|---|
-| Ledger | `hyper_ledger.py` | Single writer of `architecture.yml`: `init`, `validate`, `impact`, `ensure-node`, `review-template`, `apply-review`, `mark`, `remove-node`, `repair-text` |
+| Ledger | `hyper_ledger.py` | Single writer of `architecture.yml`: `init`, `validate`, `impact`, `ensure-node`, `review-template`, `apply-review`, `mark`, `remove-node`, `repair-text`, `change-files` |
 | Ledger | `hypergraph_updater.py` | Blast radius: positional node ids, or `--from-diff <rev-range>` |
+| Pull requests | `hyper_pr.py`, `hyper_changes.py` | `hyper_pr.py`: `open`, `status`, `abandon`, `land`, `lore`, `check`, for landing a branch through a pull request (HACF never pushes main); `hyper_changes.py`: the change files behind `hyper_ledger.py change-files`, off until you turn them on |
 | Code graph | `hyper_codegraph.py` | Optional backend adapter: `index`, `status`, `search`, `symbol_impact`, `diff_impact`, `doctor` |
 | Specs | `hyper_spec.py`, `archive_specs.py` | Lint and progress of `SPEC.md` scopes; the only writer of `spec/archive/` |
 | Scopes | `hyper_scope.py`, `hyper_openrig.py` | Project, mission and slice scopes; OpenRig manifests |
@@ -536,6 +550,7 @@ What HACF creates and uses in your project after an install:
 | `missions/<mission>/` | `SPEC.md` (SuperPRD), `mission.yaml`, `slices/<NN-slug>/SPEC.md` (MiniPRD) |
 | `spec/active/` | Workbench: `Draft_PRD.md`, `RedTeam_Report.md` (temporary) |
 | `spec/compiled/` | `architecture.yml` (the component ledger, v2); legacy flat `MiniPRD_*.md` |
+| `.agents/ledger/changes/`, `.agents/ledger/lore-applied.txt` | Only in a project that turned change files on: a branch's ledger and lore writes as tracked files, and the lore entries that have become records |
 | `openrig/hacf/` | Optional: the OpenRig team spec, copied only by `--rig` |
 | `spec/archive/` | Written only by `archive_specs.py`; agents never read it |
 | `spec/process/` | Process documents; blocked from commits by the hooks |
@@ -544,7 +559,7 @@ What HACF creates and uses in your project after an install:
 | `.agents/` | `skills/` (the source of truth for every IDE), `scripts/`, `schemas/`, `rules/`, `config/`, `install-templates/`, `memory/activeContext.md`, `local/hacf.yml`, `state/` (machine-local) |
 | `.claude/`, `.windsurf/`, `.cursor/`, `.clinerules/`, `.roo/` | Thin IDE bridges to `.agents/` |
 | `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` | Always-on agent instructions; HACF owns only its managed block in your copies |
-| `docs/` | Human guides: [SOP](docs/MasterSOP.md), [Tutorial](docs/Tutorial.md), [Lore](docs/Lore.md), [Troubleshooting](docs/Troubleshooting.md), [Whitepaper](docs/Whitepaper.md) |
+| `docs/` | Human guides: [SOP](docs/MasterSOP.md), [Tutorial](docs/Tutorial.md), [Lore](docs/Lore.md), [Troubleshooting](docs/Troubleshooting.md), [Whitepaper](docs/Whitepaper.md), [Token findings](docs/Token-Findings.md), [Pull requests](docs/PULL_REQUESTS.md) |
 
 ## 🤖 Supported Integrations & Commands
 
@@ -728,6 +743,13 @@ The engine caps spending per phase (`autonomy.max_budget_usd_per_phase`) and per
 - Upgrade: when a file in `.git/hooks` is a symlink, the installer writes the kit's hook into the file the link points to; the old bytes are in the backup.
 - Lore: on the remote review page, an offered node's `supersedes` or `relates to` row can show the bare id of a node left off with `--exclude`; that node's title, body and effects are not on the page.
 - Lore: the remote review page shows node text as written, so a node whose text names a private item keeps the page refused until it is left off with `--exclude`.
+- Pull requests: a revert of a landed pull request leaves the ledger as it was; flag its nodes on a branch. When its lore still waits, `lore` and `check` stop and name the entries: `abandon` the lore branch, then run `lore`.
+- Pull requests: only one clone lands. Run `open`, `land` and `lore` in that clone; landing from a second clone is not supported.
+- Pull requests: in a project with an accepted-published data record, each `hacf/pr/` branch is created on the host first, by hand, before `open` pushes to it.
+- Pull requests: HACF runs git without a terminal, so a push that needs a typed password or passphrase fails. Git's own message is shown, and HACF says that it is not known whether the push arrived; use an SSH agent or a stored credential.
+- Pull requests: on a server that falls back to git's older protocols, a remote `hacf/pr/` branch that is a symbolic link to a missing branch, or to a branch other than main, is not detected, so a push can create a stray branch or move that other branch.
+- Pull requests: `land` and `lore` print a `landed (merged)` line for every earlier landed branch on every run, until you `abandon` that branch.
+- Ledger: a `.json` file put by hand under `.agents/ledger/changes/` makes every ledger write refused, even with change files off, and the refusal's advice to copy the ledger from the clone that lands does not help; move that file out of the folder.
 - **Per-seat models** (v0.6.6): build-execute (`claude-sonnet-5-5`, medium) and desk-scribe (`claude-haiku-5-5`) ship as tiered defaults because they held in the H5 experiment; every other seat, including orch-lead, stays on `claude-opus-5-5`. The result is directional, in API list-price dollars, not the bill (`dev/telemetry/h5-v066.md`). The shipped model ids age while HACF is parked: override a retired id in `overrides.yml`. A fresh `rig up` runs each seat on the harness default until the commands seat-config-upgrade prints are run, and restoring to v0.6.5 leaves `overrides.yml`, which v0.6.5 does not read.
 - **Live seats' first-turn context** (about 48.7k-50.4k tokens) is above the headless probe's 36.9k-41.9k; not re-measured in v0.6.6.
 
@@ -768,15 +790,15 @@ The plan is kept in [docs/ROADMAP.md](docs/ROADMAP.md).
 - v0.6.14: a data-licence guard a project adopts (SOURCES.yml, commit and push checks by git object id, a private store, data-licence lines in the release notes), one safe-licence list with BSL-1.0 (Boost), and three carried fixes
 - v0.6.15: OpenRig 0.7.31 accepted, and the remote lore review page finds the kit's scanner, names no project and takes `--exclude`
 - v0.6.16: data-guard records for restricted files that are already published, adoption decided by schema, a Git LFS rule, the lore supersede verb, job status that names the runs-alone rule, kept refs for proof commits, and OpenRig 0.7.32 accepted
+- v0.6.17: landing work by pull request for one team (ledger and lore writes on a branch travel as change files; `hyper_pr.py` opens, lands, carries lore and checks; HACF never pushes main), and new README images
 
 ### Planned
 
-- v0.6.17: land work by pull request, for one team
-- v0.6.18: checks before landing: a security lint, dependency licences, a secret scan, a migration lint and a software bill of materials
+- v0.6.18: checks before landing: a security lint, dependency licences, a secret scan, a migration lint, a software bill of materials, a home-path check on every commit, and exit codes in proofs checked against the job log
 - v0.6.19: several teams on one machine, support for commits made without HACF, and signed land commits
 - v0.6.20: teams on different machines, and the first part of organization mode (named approvers sign, not one person)
 - v0.6.21: the rest of organization mode: server-side checks, and setup docs for each git host
-- v0.7.0: planning and testing driven by the code graph, with one risk tier. It starts later than planned, because the five versions above now come first: about 43 to 58 slices of work, which is an estimate, not a date. Legacy flat MiniPRDs are no longer read (no earlier than 2027-01-31)
+- v0.7.0: planning and testing driven by the code graph, with one risk tier. It starts later than planned, because the four versions above now come first: about 33 to 45 slices of work by the last count, which is an estimate, not a date. Legacy flat MiniPRDs are no longer read (no earlier than 2027-01-31)
 - v0.7.1: the rest of the earlier v0.7.0 list, in [docs/ROADMAP.md](docs/ROADMAP.md)
 - Agent compatibility: Aider
 - Agent compatibility: Continue.dev

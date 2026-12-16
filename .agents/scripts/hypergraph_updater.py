@@ -43,6 +43,11 @@ status and those components. On any other status, stderr says "code graph <statu
 radius from git diff plus files: globs" and the output's `code_graph` entry lists no
 components. With the backend `none` (the default) the output is unchanged.
 
+Change files: with change files on (hyper_changes.py), a write leaves the ledger as it is.
+Every form reads this branch's view, so a node that is new on the branch is mapped and can be
+named. The radius is recorded as one or two `mark` change files, with `--slice` in each.
+HACF_OUTBOX is looked at first.
+
 Outbox: with HACF_OUTBOX set, or `--outbox <dir>` in the diff form, a write takes no lock and
 leaves the ledger byte-identical. It records hyper_ledger `mark` entries in that directory
 (the named or mapped nodes `dirty`, then the rest of the radius `needs_review`), which
@@ -63,13 +68,15 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import copy
 import json
 import os
 import sys
 from pathlib import Path
-from typing import Iterator, TextIO
+from typing import Callable, Iterator, TextIO
 
 import _runtime
+import hyper_changes
 import hyper_codegraph
 import hyper_ledger
 
@@ -202,7 +209,7 @@ def _write(
     """Apply propagate() to the ledger, or record it in the outbox; return the blast radius."""
     if outbox is not None:
         # No lock and no ledger write: the entries are replayed later by apply-outbox.
-        _, data = hyper_ledger.load_ledger(path)
+        _, data = hyper_changes.load_view(hyper_ledger, path)
         radius = propagate(data, ids, extra=extra)
         for args in _outbox_marks(ids, radius):
             entry = hyper_ledger.write_outbox_entry(outbox, "mark", args)
@@ -220,7 +227,44 @@ def _write(
         holder.append(propagate(data, ids, slice_id, extra))
         return f"mark {', '.join(ids)} dirty and their blast radius needs_review"
 
-    _report_write(hyper_ledger.update(path, mutate))
+    path = Path(os.path.abspath(path))
+    with hyper_ledger.ledger_lock(path):  # the mode read under the lock decides the route
+        if hyper_changes.mode(hyper_ledger, path) == "changes":
+            return _record_changes(path, ids, slice_id, extra, mutate)
+        result = hyper_ledger.update_locked(path, mutate)
+    _report_write(result)
+    return holder[0]
+
+
+def _record_changes(
+    path: Path,
+    ids: list[str],
+    slice_id: str | None,
+    extra: list[str] | None,
+    mutate: Callable[[dict], str],
+) -> list[str]:
+    """Record the marks of one impact as change files; return the radius on the view.
+
+    mutate is the direct write. It runs on a copy of the view first, so that a result that
+    cannot be saved (a `--slice` text, say) is refused with direct mode's own message. The
+    caller holds the ledger lock.
+    """
+    holder: list[list[str]] = []
+
+    def plan(view: dict) -> list[tuple[str, dict, str | None]]:
+        marked = copy.deepcopy(view)
+        label = mutate(marked)
+        if marked != view:
+            hyper_ledger.checked_text(view, marked, label)
+        radius = propagate(view, ids, extra=extra)
+        holder.append(radius)
+        return [
+            ("mark", hyper_ledger.normalize_args("mark", args), slice_id)
+            for args in _outbox_marks(ids, radius)
+        ]
+
+    for written in hyper_changes.record(hyper_ledger, path, plan):
+        print(hyper_changes.recorded_line("mark", written), file=sys.stderr)
     return holder[0]
 
 

@@ -60,7 +60,7 @@ def _fixture(path: Path, files: dict[str, str], *, ledger_tools: bool) -> Path:
         target.write_text(text, encoding="utf-8")
     if ledger_tools:
         (path / ".agents" / "scripts").mkdir(parents=True, exist_ok=True)
-        for name in ("hyper_ledger.py", "_runtime.py"):
+        for name in ("hyper_ledger.py", "hyper_changes.py", "_runtime.py"):
             shutil.copy2(SCRIPTS / name, path / ".agents" / "scripts" / name)
     _git(path, "add", "--force", ".")
     _git(path, "commit", "-q", "-m", "base")

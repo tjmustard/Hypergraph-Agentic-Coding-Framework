@@ -25,9 +25,10 @@ CANNOT_PROVE = "it shows a human-run path; it cannot prove that a person, not a 
 # sha256 of the single-node steps (from "## How to use it" to the next "## " heading). The flow
 # was last changed on purpose by the remote single-node slice (09-lore-remote-single): step 1 now
 # runs `hyper_lore.py preflight` and stops on a gate hook refusal, so no warrant is collected in a
-# mode that cannot confirm it. Any other change to these steps must change this value on purpose
-# too.
-SINGLE_NODE_STEPS_SHA = "01e04d79e873474ba354ba1b5a25b0d7b30eed483109268b99633379bf4625bc"
+# mode that cannot confirm it. With change files on, step 1 sends a refused command to
+# `hyper_pr.py lore --decide` and step 10 recommends `hyper_pr.py lore` on a lore branch (v0617
+# slice 12). Any other change to these steps must change this value on purpose too.
+SINGLE_NODE_STEPS_SHA = "73dbe7b0db661bfc5bbf54b7cef55efc7fd1437a17d90eb8753ef521102a4238"
 MISMATCH_REASON = "the example warrant does not match"
 # A claim that the gate proves who acted. "cannot prove" and "does not prove" stay allowed.
 PROOF_CLAIM = re.compile(
@@ -274,3 +275,167 @@ def test_lead_lore_row_names_the_one_save_path() -> None:
     text = section(LEAD, "Lore")
     assert DECISIONS_PATH in text
     assert "review-exports/` belongs to the terminal path" in text
+
+
+# -- every shipped list of the gated verbs names supersede (v0617 slice 05, B58) -----------------
+
+SKIPPED_TOP = {".git", "missions", "lore", "spec", "dev", "tests", "media", "node_modules"}
+SKIPPED_NAMES = {"CHANGELOG.md", "ROADMAP.md", "LICENSE.md"}
+TEXT_SUFFIXES = {".md", ".txt", ".yml", ".yaml"}
+RETIRE_WORDS = ("approve", "reject", "retire", "reopen")
+
+
+def shipped_text_files() -> list[Path]:
+    """Return the shipped text files: the tree minus work records, tests and history."""
+    found = []
+    for path in sorted(REPO_ROOT.rglob("*")):
+        rel = path.relative_to(REPO_ROOT)
+        if rel.parts[0] in SKIPPED_TOP or "__pycache__" in rel.parts:
+            continue
+        if path.is_file() and path.suffix in TEXT_SUFFIXES and path.name not in SKIPPED_NAMES:
+            found.append(path)
+    return found
+
+
+def gated_verb_lists(text: str) -> list[str]:
+    """Return each paragraph that lists approve, reject, retire and reopen (any verb form)."""
+    paragraphs = re.split(r"\n\s*\n", text)
+    forms = [re.compile(rf"\b{word}(?:s|d)?\b", re.I) for word in RETIRE_WORDS]
+    return [p for p in paragraphs if all(form.search(p) for form in forms)]
+
+
+def test_the_search_finds_the_lists_it_is_meant_to_check() -> None:
+    """The search reaches the known lists, so an empty result cannot pass for a clean tree."""
+    found = {
+        path.relative_to(REPO_ROOT).as_posix()
+        for path in shipped_text_files()
+        if gated_verb_lists(path.read_text(encoding="utf-8"))
+    }
+    assert {
+        "AGENTS.md",
+        "GEMINI.md",
+        ".agents/schemas/autonomy_prompt.md",
+        "openrig/hacf/startup/protocol.md",
+        "openrig/hacf/agents/hacf/guidance/audit.md",
+        "openrig/hacf/agents/hacf/guidance/lead.md",
+        "openrig/hacf/agents/hacf/guidance/resolve.md",
+        ".agents/install-templates/AGENTS.md",
+        ".agents/install-templates/GEMINI.md",
+    } <= found
+
+
+# No shipped file is excluded: every list of the gated verbs names supersede. A new entry fails
+# test_the_exclusion_list_is_pinned until it is added here and in the pin on purpose.
+T3_EXCLUDED: dict[str, str] = {}
+REOPEN_FORM = re.compile(r"\breopen(?:s|ed|ing)?\b", re.I)
+SUPERSEDE_FORM = re.compile(r"\bsupersed(?:e|es|ed|ing)\b", re.I)
+SIBLING_VERB = re.compile(r"\b(?:(?:approv|retir)(?:e|es|ed|ing)|reject(?:s|ed|ing)?)\b", re.I)
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z`*(\"])")
+LIST_ITEM_START = re.compile(r"\n(?=\s*(?:[-*]|\d+\.)\s)")
+
+
+def sentences_naming_reopen(text: str) -> list[str]:
+    """Return each sentence that lists reopen, in any form, beside approve, reject or retire.
+
+    A sentence ends at a full stop or where a list item starts. Whitespace is folded.
+    """
+    found = []
+    for paragraph in re.split(r"\n\s*\n", text):
+        for item in LIST_ITEM_START.split(paragraph):
+            for sentence in SENTENCE_END.split(re.sub(r"\s+", " ", item)):
+                if REOPEN_FORM.search(sentence) and SIBLING_VERB.search(sentence):
+                    found.append(sentence)
+    return found
+
+
+def reopen_sentences_without_supersede(exclude: dict[str, str]) -> list[str]:
+    """Return 'path: sentence start' for each shipped sentence naming reopen but not supersede."""
+    missing = []
+    for path in shipped_text_files():
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        if rel in exclude:
+            continue
+        for sentence in sentences_naming_reopen(path.read_text(encoding="utf-8")):
+            if not SUPERSEDE_FORM.search(sentence):
+                missing.append(f"{rel}: {sentence[:80]!r}")
+    return missing
+
+
+def test_the_sentence_search_reaches_the_known_lists() -> None:
+    """The sentence rule sees the nine B58 lists, so an empty result cannot pass for clean."""
+    for rel in (
+        "AGENTS.md",
+        "GEMINI.md",
+        ".agents/schemas/autonomy_prompt.md",
+        "openrig/hacf/startup/protocol.md",
+        "openrig/hacf/agents/hacf/guidance/audit.md",
+        "openrig/hacf/agents/hacf/guidance/lead.md",
+        "openrig/hacf/agents/hacf/guidance/resolve.md",
+        ".agents/install-templates/AGENTS.md",
+        ".agents/install-templates/GEMINI.md",
+        ".agents/skills/hyper-lore-consolidate/SKILL.md",
+    ):
+        assert sentences_naming_reopen((REPO_ROOT / rel).read_text(encoding="utf-8")), rel
+
+
+def test_every_list_of_the_gated_verbs_includes_supersede() -> None:
+    """A shipped sentence that names reopen, in any form, names supersede too."""
+    assert reopen_sentences_without_supersede(T3_EXCLUDED) == []
+
+
+VERB_FORMS = {
+    "approve": ("approve", "approves", "approved", "approving"),
+    "reject": ("reject", "rejects", "rejected", "rejecting"),
+    "retire": ("retire", "retires", "retired", "retiring"),
+    "reopen": ("reopen", "reopens", "reopened", "reopening"),
+}
+
+
+@pytest.mark.parametrize(
+    "verb,form", [(verb, form) for verb, forms in VERB_FORMS.items() for form in forms]
+)
+def test_the_sentence_rule_matches_every_form_of_every_verb(verb: str, form: str) -> None:
+    """T3's anchor matches each form of approve, reject, retire and reopen, so no list slips by."""
+    partner = "approves" if verb == "reopen" else "reopens"
+    sentence = f"A seat never {form} or {partner} lore."
+    assert sentences_naming_reopen(sentence) == [sentence]
+
+
+def test_the_exclusion_list_is_pinned() -> None:
+    """No file is excluded, and the search still reaches the Whitepaper list it no longer skips."""
+    assert T3_EXCLUDED == {}
+    assert reopen_sentences_without_supersede({}) == []
+    assert sentences_naming_reopen((REPO_ROOT / "docs/Whitepaper.md").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [
+        "AGENTS.md",
+        ".agents/install-templates/AGENTS.md",
+        "GEMINI.md",
+        ".agents/install-templates/GEMINI.md",
+        ".agents/schemas/autonomy_prompt.md",
+        "openrig/hacf/startup/protocol.md",
+        "openrig/hacf/agents/hacf/guidance/audit.md",
+        "openrig/hacf/agents/hacf/guidance/lead.md",
+        "openrig/hacf/agents/hacf/guidance/resolve.md",
+    ],
+)
+def test_each_list_also_covers_apply_review(rel: str) -> None:
+    """The nine lists of B58 name apply-review, in the list or beside it."""
+    (paragraph,) = gated_verb_lists((REPO_ROOT / rel).read_text(encoding="utf-8"))
+    assert "apply-review" in paragraph, rel
+
+
+def test_gemini_says_the_two_new_verbs_need_a_terminal() -> None:
+    """Gemini asks in the terminal for supersede like the others, and apply-review needs one."""
+    for rel in ("GEMINI.md", ".agents/install-templates/GEMINI.md"):
+        (paragraph,) = [
+            p
+            for p in re.split(r"\n\s*\n", (REPO_ROOT / rel).read_text(encoding="utf-8"))
+            if "Gemini CLI has no PreToolUse gate hook" in p
+        ]
+        flat_text = re.sub(r"\s+", " ", paragraph)
+        assert "reopen, review, supersede)" in flat_text, rel
+        assert "`apply-review` needs a terminal too" in flat_text, rel

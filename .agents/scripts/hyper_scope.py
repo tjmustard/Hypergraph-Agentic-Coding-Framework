@@ -82,6 +82,7 @@ from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
 import _runtime
+import hyper_changes
 import hyper_ledger
 import hyper_openrig
 import hyper_spec
@@ -1242,6 +1243,21 @@ def plan_slice(
     ]
 
 
+def _with_change_files(top: Path, touches: list[str] | None) -> list[str] | None:
+    """Add the change-files glob to a slice's scope when change files are on.
+
+    A slice without a scope (None) already covers the whole tree and stays that way.
+    """
+    if touches is None or hyper_changes.CHANGES_GLOB in touches:
+        return touches
+    try:
+        if hyper_changes.mode(hyper_ledger, top / hyper_ledger.LEDGER_REL) != "changes":
+            return touches
+    except hyper_ledger.LedgerError:
+        pass  # change files are here, though this ledger does not know them
+    return [*touches, hyper_changes.CHANGES_GLOB]
+
+
 def cmd_slice_create(ns: argparse.Namespace) -> int:
     """Create a slice in a mission and append it to the mission's composition."""
     _refuse_outbox("slice create")
@@ -1262,6 +1278,7 @@ def cmd_slice_create(ns: argparse.Namespace) -> int:
         problem = hyper_ledger.glob_problem(pattern)
         if problem:
             raise UsageError(f"--touches {pattern!r} {problem}")
+    touches = _with_change_files(top, touches)
     if ns.legacy_order is not None and ns.legacy_order < 0:
         raise UsageError("--legacy-order must be 0 or more")
     fields = {

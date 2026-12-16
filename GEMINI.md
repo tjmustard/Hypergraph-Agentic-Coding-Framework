@@ -16,8 +16,8 @@ AGENTS.md also lists the lore nodes that bind you and the stated limits of the a
 ### v0.6.0 Notes
 - Run every framework script with `python3`, never a bare `python`.
 - Gemini CLI has no PreToolUse gate hook, so a gated lore verb (approve, reject, retire, reopen,
-  review) asks for a confirmation in the terminal: the user types the node id. Without a terminal
-  it is refused.
+  review, supersede) asks for a confirmation in the terminal: the user types the node id. Without a
+  terminal it is refused. `apply-review` needs a terminal too.
 - `.geminiignore` is rendered from `.agentignore` as a context filter, not a security boundary.
 
 ### Tool Names

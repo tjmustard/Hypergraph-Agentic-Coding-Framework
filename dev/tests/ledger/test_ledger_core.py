@@ -1002,12 +1002,13 @@ CONTRACT = {
         "--set-member-of",
     ],
     "review-template": ["--json", "--status"],
-    "apply-review": ["--patch", "--slice"],
+    "apply-review": ["--patch", "--settles", "--slice"],  # --settles: v0.6.17 OPR.99.0.32.3
     "mark": ["--clean", "--dirty", "--ids", "--needs-review"],
     "remove-node": ["--reason", "--slice", "id"],
     "apply-outbox": ["--base-file", "dir"],
     "migrate-v2": ["--dry-run"],
     "repair-text": ["--dry-run"],
+    "change-files": ["action"],  # v0.6.17 OPR.99.0.32.2
 }
 
 

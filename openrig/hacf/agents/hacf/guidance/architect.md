@@ -56,7 +56,8 @@ draft early rather than saving everything for the end), otherwise `AGENTS.md` or
   PROPOSED nodes with `origin: user-decision` are **binding constraints** (`binding: true` in that
   output): the draft obeys each one and cites it by id. Other PROPOSED nodes are context. No verb
   creates a new `user-decision` node (the existing ones stay binding); a person makes a decision
-  binding by approving it to CANON. A
+  binding by approving it to CANON. `pending_stale` in that output names changes that have landed
+  or are on this branch and may have made a record wrong; treat it like `stale`. A
   REJECTED, SUPERSEDED or RETIRED node is the graveyard: if the person asks for one again, say so
   and cite its id.
 - **The ledger.** `python3 .agents/scripts/hyper_ledger.py show` prints

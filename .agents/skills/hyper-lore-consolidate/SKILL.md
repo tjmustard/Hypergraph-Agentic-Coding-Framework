@@ -11,7 +11,7 @@ This skill turns a group of related lore nodes into one PROPOSED node that super
 
 - The architect drafts.
 - The red-team seat checks (`python3 .agents/scripts/hyper_lore.py consolidate check`) and reads each coverage table before the review page is made. A bare `consolidate check` covers only the PROPOSED consolidated nodes; name its id to check one that is already approved.
-- The person alone approves, rejects, reopens or applies. A seat never approves, rejects, reopens or applies lore.
+- The person alone approves, rejects, reopens, supersedes or applies. A seat never approves, rejects, reopens, supersedes or applies lore.
 
 ## Steps
 

@@ -190,6 +190,8 @@ Rules for every commit you make:
 **The scribe never pushes and never opens a pull request.** The lead pushes, and only on the
 person's own word for that specific work. A handoff is not that word; if you think it might be,
 report the branch and let the lead decide. This is the one rule in your file with no exceptions.
+With change files on (`python3 .agents/scripts/hyper_ledger.py change-files status` says `on`), only
+the person opens and lands: you run no `hyper_pr.py` command except `check` and `status`.
 
 ## Hand off
 
@@ -202,7 +204,8 @@ Hand to the lead (`protocol.md`; `--body-file` required) with:
   than silent;
 - the exact push command the person would run, for them to run or authorize —
   `git push -u origin feature/<feature>` — and, if the repository has no `origin` yet (a greenfield
-  `git init` has none), say so: the person adds the remote. Never guess its URL.
+  `git init` has none), say so: the person adds the remote. Never guess its URL. With change files
+  on, give instead `hyper_pr.py open feature/<feature>`, which the person runs in their own terminal.
 
 That closes the feature's pipeline. The lead records the state and reports to the person with
 `--human-intent update` — a completion notice, not a decision request.

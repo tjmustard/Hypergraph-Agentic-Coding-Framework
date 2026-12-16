@@ -7,6 +7,87 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.17] - 2026-12-16
+
+### Added
+- Change files (off by default): after `hyper_ledger.py change-files on`, ledger writes on a branch become small tracked files under `.agents/ledger/changes/`, so the ledger is not changed by code that has not landed. Landing them comes with the pull-request commands.
+- With change files on, the ledger's readers show the branch's own ledger. An edit that no longer fits is shown as a conflict with the edit that was dropped, and only `apply-review --settles <id>` closes it.
+- With change files on, lore proposals and stale marks travel with the branch. A proposal gets its id when the branch lands, and lore decisions are made after that. `list`, `show` and `lore-check` name the records that a waiting mark would make stale.
+- Docs: `docs/Token-Findings.md` records the token-study finding that terse output rules on a cheap-model execute seat rarely pay (smaller diffs came mostly from fewer tests, and a terse run had two verification slips), and what HACF already checks for home paths.
+- `hyper_pr.py open`, `status` and `abandon`: in a project with change files on, the person puts a branch up for a pull request. HACF pushes only `hacf/pr/*`, and never main.
+- `hyper_pr.py land`: after a pull request is merged on the host, it updates the ledger from the remote's main, moves local main forward, and names every conflict, unrecorded change and lore entry that still waits. It pushes nothing.
+- `hyper_pr.py lore`: lore proposals and stale marks that have landed get their records in a pull request of their own, which the person opens and merges. `lore --decide` lets the person approve them in it, before the merge.
+- `hyper_pr.py check`: advice on a branch before its pull request is merged (`recommend`, `ask` or `stop`, with reasons). `--refresh` merges main in and runs the project's checks. `open` shows it, and an overridden `stop` keeps its reason in a tracked file.
+
+### Changed
+- `/hyper-publish` and the rig's guidance leave pushing to `hyper_pr.py` in projects with change files on. New page: docs/PULL_REQUESTS.md.
+- The execute and audit skills and the rig's guidance cover projects with change files: commit them with the slice, settle a conflict by name, and leave lore decisions until the branch has landed.
+- Every list of the gated lore verbs in the shipped guidance now includes `supersede`.
+- README: a new icon with a transparent background, and a diagram banner. `media/` holds both, and a second banner, in several sizes; `media/logo.png` is gone.
+- docs/PULL_REQUESTS.md says what the host needs before the first pull request: a push over SSH or with a token that has the `workflow` scope, a branch rule on `main` only, and a merge commit for code pull requests. A lore pull request may be squashed.
+
+### Known issues
+- Pull requests: a revert of a landed pull request leaves the ledger as it was; flag its nodes on a branch. When its lore still waits, `lore` and `check` stop and name the entries: `abandon` the lore branch, then run `lore`.
+- Pull requests: only one clone lands. Run `open`, `land` and `lore` in that clone; landing from a second clone is not supported.
+- Pull requests: in a project with an accepted-published data record, each `hacf/pr/` branch is created on the host first, by hand, before `open` pushes to it.
+- Pull requests: HACF runs git without a terminal, so a push that needs a typed password or passphrase fails. Git's own message is shown, and HACF says that it is not known whether the push arrived; use an SSH agent or a stored credential.
+- Pull requests: on a server that falls back to git's older protocols, a remote `hacf/pr/` branch that is a symbolic link to a missing branch, or to a branch other than main, is not detected, so a push can create a stray branch or move that other branch.
+- Pull requests: `land` and `lore` print a `landed (merged)` line for every earlier landed branch on every run, until you `abandon` that branch.
+- Ledger: a `.json` file put by hand under `.agents/ledger/changes/` makes every ledger write refused, even with change files off, and the refusal's advice to copy the ledger from the clone that lands does not help; move that file out of the folder.
+- Data guard: a push to a URL, from a clone where no local branch holds an adopted `SOURCES.yml`, can remove that file or its schema unseen. The commit check still refuses the removal; push to a named remote.
+- Host operations: a job that the 7-day over-budget rule holds waits until it can start alone, but another rig's job may still join beside it once it runs.
+- Upgrade: when a file in `.git/hooks` is a symlink, the installer writes the kit's hook into the file the link points to; the old bytes are in the backup.
+- Lore: on the remote review page, an offered node's `supersedes` or `relates to` row can show the bare id of a node left off with `--exclude`; that node's title, body and effects are not on the page.
+- Lore: the remote review page shows node text as written, so a node whose text names a private item keeps the page refused until it is left off with `--exclude`.
+- A seat's launch line is judged only on OpenRig 0.7.30; on 0.7.32, the newest accepted version, as on any other, it reads `review (unknown-source)` and nothing is added.
+- Data guard: for a file with no `SOURCES.yml` entry, the push check sees one path per file, so a file committed under both a guarded and an unguarded path can be missed; a file with a verdict is matched by its git object id under any path.
+- Data guard: submodules and Git LFS object uploads are not guarded; the guard sees an LFS pointer file only.
+- Data guard: it is an accident guard. A clone without HACF's hooks, `--no-verify`, `-c core.hooksPath`, or a tool that pushes with your credentials is not guarded; in a project that has adopted it, `hyper_data.py validate` reports a clone whose hooks differ from the kit's.
+- Data guard: in a repository that once deleted and re-added `SOURCES.yml`, a push by URL is refused; push to a named remote.
+- Data guard: an invalid `SOURCES.yml` that names the guard's schema on a stale remote-tracking branch blocks pushes until `git fetch --prune` removes it.
+- Data guard: `hash-store --write` and `adopt --from-ts` rewrite `SOURCES.yml` and drop every comment except its leading block.
+- Data guard: no project has adopted it yet, and its push walk was timed on a synthetic repository only.
+- Upgrade: the installer replaces a `pre-push` hook that differs from the kit's, and keeps a backup. In a project that has adopted the data guard this includes a Git LFS hook, so pushes then upload no LFS objects; run `git lfs push <remote> <branch>` after each push.
+- Lore: approving in a batch (`apply-review`) a record that an approved record already supersedes leaves it approved without a back-link; `validate` reports it as a notice, and `supersede` sets it.
+
+### Carried
+- Carried: an override that a seat committed on a branch counts as one that `open` wrote; `check` shows the writer that the file names.
+- Carried: a test that pins each row's commands in the pull-request page's table, not only the table as a whole.
+- Carried: `land` and `lore` printing each earlier landed branch once, not on every run.
+- Carried: `open` refusing a branch that it would push as `hacf/pr/lore` (such as `feature/lore`), whose state file is the lore pull request's, so `lore --decide` refuses while both exist.
+- Carried: a branch name that is not valid UTF-8 ending a ledger write in a traceback when change files are on.
+- Carried: the ledger accepting a node id that ends in a line break.
+- Carried: with change files on, a lore proposal whose `--supersedes` names a record that does not exist is accepted, where direct mode refuses it.
+- Carried: ledger writes counting only valid change files, or naming the stray file, when a file that is not a change file is in `.agents/ledger/changes/`.
+- Carried: the push check seeing the removal of `SOURCES.yml` or its schema in a push by URL.
+- Carried: the installer writing a kit hook through a symlinked hook file.
+- Carried: a test of the Git LFS push notice with several pushed branches.
+- Carried: the spec lint ending in a traceback on an impossible date in a proof header, and fetching a missing commit in a partial clone.
+- Carried: a check that fails when the rendered agent permission rules are out of date.
+- Carried: the README kit's image steps: a transparent icon, and a pick, change and approve loop.
+- Carried, not scheduled: holding back other jobs as soon as a job that must run alone is next in line, and naming that rule on the blocked-head line.
+- Carried, not scheduled: refusing a job beside a running job that must run alone.
+- Carried, not scheduled: team seats on the `agy` harness.
+- Carried: a push by URL after `SOURCES.yml` was deleted and re-added.
+- Carried: the auditor filling a slice proof's residue section at each pass.
+- Carried: many component ledger descriptions are near the size limit, some nodes list no inputs or outputs, and one component is not resolved cleanly in the code graph.
+- Carried: a consolidated node nested in another hiding its own members on the review page.
+- Carried: the remote review page proposing rounds for a batch over 500 characters.
+- Carried: the review pages at a phone's width, and the raw project path as the terminal page's heading.
+- Carried: the tag on a question for the person being fixed text in the shipped guidance.
+- Carried: an idle point that drains the queue and does not quiesce it.
+- Carried: `slice create --order` appending out of order, which the lint does not report.
+- Carried: proof of the restore order after a compaction.
+- Carried: the on-demand walk under a home folder that is a repository.
+- Carried: heavy processes started outside the scheduler, which it cannot see.
+- Carried: the context guard's daily repeat of "cannot attribute" for an attributed idle seat.
+- Carried: the compact record shared by two rig spec copies with one rig name, and the record a failed rename leaves.
+
+### Upgrade note
+- Change files stay off until a person turns them on, from the base branch, with `python3 .agents/scripts/hyper_ledger.py change-files on`. A project that never turns them on sees the same output, files and exit codes as before.
+- Before the first pull request, read "Before you start" in docs/PULL_REQUESTS.md, in HACF's repository: the installer does not copy `docs/` into your project.
+- The upgrade adds `hyper_changes.py`, `hyper_pr.py`, `hyper_pr_check.py` and `hyper_pr_lore.py` to `.agents/scripts/`. Uninstall keeps your change files and `.agents/ledger/lore-applied.txt`.
+
 ## [0.6.16] - 2026-12-14
 
 ### Added

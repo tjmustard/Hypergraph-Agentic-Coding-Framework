@@ -325,7 +325,7 @@ occupant.
 ## Lore
 
 `python3 .agents/scripts/hyper_lore.py list --json` lists the project's lore. Seats propose it;
-no seat — you included — approves, rejects, retires, reopens or reviews it (`protocol.md`,
+no seat — you included — approves, rejects, retires, reopens, reviews or supersedes it, or runs `apply-review` (`protocol.md`,
 "Lore"), and under `builtin:yolo` the project's gate hook denies those verbs. Collect the lore
 decisions the audits list and bring them to the person as one batch.
 
@@ -364,6 +364,12 @@ A row for a remote batch says where the lore session saves the pasted decisions:
   their stated reason, record it, and carry on — but say in one line what is being given up.
 - **Push.** Not the scribe, and not without the person's own word for that specific work.
   A push is authorized per push. When they give it, you push and you report the result.
+  With change files on (`python3 .agents/scripts/hyper_ledger.py change-files status` says `on`),
+  only the person opens and lands: you push nothing, and you run no `hyper_pr.py` command except
+  `check` and `status`. Hand the person the exact command to run in their own terminal:
+  `hyper_pr.py open feature/<feature>`. After their `land`, act on its report: a conflict goes to a
+  new branch (`review-template`, `apply-review --settles`), and a change with no ledger entry goes
+  to the auditor.
 - **Keep the plan stored.** Whoever changes the plan (a replan, a new mission, an intent row from
   the person) updates the roadmap file's Planned section (`docs/ROADMAP.md`, or
   `readme.roadmap_path` in `.agents/local/hacf.yml`; lines are `- vX.Y.Z: <title>`) in the same

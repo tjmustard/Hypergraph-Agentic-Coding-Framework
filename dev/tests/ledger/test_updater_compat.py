@@ -497,7 +497,8 @@ def merger(tmp_path) -> Path:
     """Copy the merger and its imports to tmp_path, where it writes FAILED_WORKFLOWS.md."""
     scripts = tmp_path / "hacf" / ".agents" / "scripts"
     scripts.mkdir(parents=True)
-    for name in ("semantic_graph_merger.py", "hyper_ledger.py", "_runtime.py"):
+    names = ("semantic_graph_merger.py", "hyper_ledger.py", "hyper_changes.py", "_runtime.py")
+    for name in names:
         shutil.copyfile(SCRIPTS_DIR / name, scripts / name)
     return scripts / "semantic_graph_merger.py"
 

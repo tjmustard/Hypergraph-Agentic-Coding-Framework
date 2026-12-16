@@ -3,7 +3,8 @@
 HACF ships the spec of a seven-seat [OpenRig](https://www.openrig.dev) team under `openrig/hacf/`:
 a lead, an architect, a red team, a resolve seat, a builder, an auditor and a scribe. Each stage of
 the HACF pipeline runs in its own seat. `openrig/hacf/README.md` describes the seats and how work
-moves between them. This page covers starting a team for one of your own projects.
+moves between them. This page covers starting a team for one of your own projects. A team that
+lands work on a protected main by pull request follows [PULL_REQUESTS.md](PULL_REQUESTS.md).
 
 ## Start a per-project HACF team
 

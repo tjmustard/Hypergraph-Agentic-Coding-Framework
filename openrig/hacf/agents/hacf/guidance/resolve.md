@@ -22,10 +22,12 @@ and PROPOSED nodes with `origin: user-decision` are **binding constraints** (`bi
 resolution that contradicts one names its id and raises a supersede as a decision for the person;
 it never overrides one silently. REJECTED, SUPERSEDED and RETIRED nodes are the graveyard — cite
 the id if a finding revives one. No verb creates a new `user-decision` node (the existing ones
-stay binding); a person makes a decision binding by approving it to CANON.
+stay binding); a person makes a decision binding by approving it to CANON. `pending_stale` in that
+output names changes that have landed or are on this branch and may have made a record wrong; treat
+it like `stale`.
 
 You **propose** lore and never approve it (the skill's rule 5): `hyper_lore.py propose` is yours;
-approve, reject, retire, reopen and review belong to the person (`protocol.md`, "Lore").
+approve, reject, retire, reopen, review, supersede and apply-review belong to the person (`protocol.md`, "Lore").
 
 ## Every finding gets a decision
 

@@ -14,7 +14,9 @@ Usage:
   writes nothing.
 - lore-check reads the lore graph and selects the live nodes that need a gate decision: PROPOSED
   or stale nodes whose provenance.source is the slice id or the legacy path, plus stale nodes
-  anchored to a --nodes component. It writes nothing.
+  anchored to a --nodes component. It writes nothing. With change files on, it also lists the
+  slice's waiting proposals and the records that a waiting stale mark of this branch or of a
+  --nodes component touches, and gives every row `pending_stale`.
 
 Exit codes: 0 ok, 2 usage; lore-check passes on hyper_lore's code when the graph cannot be read.
 """
@@ -28,6 +30,7 @@ import sys
 from pathlib import Path
 
 import _runtime
+import hyper_changes
 import hyper_lore
 
 AUTONOMOUS_ENV = "HACF_AUTONOMOUS"
@@ -92,22 +95,81 @@ def select_nodes(nodes: list[dict], sources: set[str], radius: set[str]) -> list
     return rows
 
 
+def add_waiting(
+    rows: list[dict],
+    nodes: list[dict],
+    waiting: hyper_changes.LoreWaiting,
+    sources: set[str],
+    radius: set[str],
+    producers: set[str],
+) -> list[dict]:
+    """Give each row pending_stale, and add the rows that only what waits selects."""
+    for row in rows:
+        row["pending_stale"] = waiting.touched.get(str(row["id"]), [])
+    listed = {str(row["id"]) for row in rows}
+    for node in nodes:
+        identifier = str(node.get("id"))
+        marks = waiting.touched.get(identifier)
+        if not marks or identifier in listed:
+            continue
+        anchors = node.get("anchors")
+        components = anchors.get("components") if isinstance(anchors, dict) else None
+        mine = any(m.removeprefix("change:").rpartition("/")[0] in producers for m in marks)
+        if mine or radius.intersection(components or []):
+            listed.add(identifier)
+            rows.append(
+                {
+                    "id": node.get("id"),
+                    "type": node.get("type"),
+                    "status": node.get("status"),
+                    "title": node.get("title"),
+                    "stale": node.get("stale") is True,
+                    "stale_reason": node.get("stale_reason"),
+                    "pending_stale": marks,
+                    "selected_by": ["pending_stale"],
+                }
+            )
+    for entry in waiting.proposals:  # a waiting proposal is no record and binds nobody
+        if entry.slice in sources or entry.args.get("source") in sources:
+            rows.append(
+                {
+                    "id": f"change:{entry.id}",
+                    "type": entry.args["type"],
+                    "status": "PENDING",
+                    "title": hyper_lore._printable(entry.args["title"]),
+                    "stale": False,
+                    "stale_reason": None,
+                    "pending_stale": waiting.proposal_touched.get(entry.id, []),
+                    "selected_by": ["change_file"],
+                }
+            )
+    return rows
+
+
 def cmd_lore_check(ns: argparse.Namespace) -> int:
     """Print the lore nodes this slice's audit must put through the gate."""
     try:
-        _, data = hyper_lore.read_graph(hyper_lore.repo_top())
+        top = hyper_lore.repo_top()
+        _, data = hyper_lore.read_graph(top)
         nodes = hyper_lore.nodes_of(data)
+        waiting = hyper_lore.waiting_lore(top, data)
     except hyper_lore.LoreError as exc:
         print(f"lore-check: {exc}", file=sys.stderr)
         return exc.code
     sources = {ns.slice} | ({ns.source} if ns.source else set())
     radius = {item.strip() for item in (ns.nodes or "").split(",") if item.strip()}
     rows = select_nodes(nodes, sources, radius)
+    if waiting is not None:
+        producers = hyper_changes.branch_producers(top)
+        rows = add_waiting(rows, nodes, waiting, sources, radius, producers)
     if ns.json:
         print(json.dumps(rows, indent=2))
         return 0
     for row in rows:
-        print(f"{row['id']} {row['status']} ({', '.join(row['selected_by'])}): {row['title']}")
+        line = f"{row['id']} {row['status']} ({', '.join(row['selected_by'])}): {row['title']}"
+        if marks := row.get("pending_stale"):
+            line += f" [pending stale: {', '.join(marks)}]"
+        print(line)
     print(f"{len(rows)} node(s) selected")
     return 0
 

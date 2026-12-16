@@ -1,0 +1,994 @@
+{
+ "apply_outbox_copy": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outside>/.copy.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/copy.yml": "69dc83f446617f32",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "69dc83f446617f32",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "applied 000001-mark.json: mark dirty ledger_validate",
+   "apply-outbox (1 entries): no change"
+  ]
+ },
+ "broken_config_diff": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".agents/local/hacf.yml": "b32fecc916cfbfe2",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outside>/.copy.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/copy.yml": "69dc83f446617f32",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "a7f7d01c8169e1d7",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [
+   "code graph: .agents/local/hacf.yml: YAML parse error: while parsing a flow sequence",
+   "code graph error: blast radius from git diff plus files: globs"
+  ],
+  "stdout": [
+   "{",
+   "  \"nodes\": [",
+   "    \"component_ledger\",",
+   "    \"ledger_validate\"",
+   "  ],",
+   "  \"blast_radius\": [",
+   "    \"component_ledger\",",
+   "    \"ledger_validate\"",
+   "  ],",
+   "  \"unmapped\": [",
+   "    \".agents/ledger/README.txt\",",
+   "    \".agents/local/hacf.yml\",",
+   "    \"spec/compiled/architecture.yml\",",
+   "    \"src/nobody.py\"",
+   "  ],",
+   "  \"code_graph\": {",
+   "    \"status\": \"error\",",
+   "    \"components\": []",
+   "  },",
+   "  \"lore_stale_candidates\": []",
+   "}"
+  ]
+ },
+ "broken_config_mark": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".agents/local/hacf.yml": "b32fecc916cfbfe2",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outside>/.copy.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/copy.yml": "69dc83f446617f32",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "a7f7d01c8169e1d7",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "mark needs_review ledger_validate: written"
+  ]
+ },
+ "diff_apply": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "69dc83f446617f32",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [
+   "mark component_ledger, ledger_validate dirty and their blast radius needs_review: written"
+  ],
+  "stdout": [
+   "{",
+   "  \"nodes\": [",
+   "    \"component_ledger\",",
+   "    \"ledger_validate\"",
+   "  ],",
+   "  \"blast_radius\": [",
+   "    \"component_ledger\",",
+   "    \"ledger_validate\"",
+   "  ],",
+   "  \"unmapped\": [",
+   "    \".agents/ledger/README.txt\",",
+   "    \"spec/compiled/architecture.yml\",",
+   "    \"src/nobody.py\"",
+   "  ],",
+   "  \"lore_stale_candidates\": []",
+   "}"
+  ]
+ },
+ "diff_read": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "ff2d4b5e222ec232",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "nodes: [\"component_ledger\", \"ledger_validate\"]",
+   "blast_radius: [\"component_ledger\", \"ledger_validate\"]",
+   "unmapped: [\".agents/ledger/README.txt\", \"spec/compiled/architecture.yml\", \"src/nobody.py\"]",
+   "lore_stale_candidates: []"
+  ]
+ },
+ "edges_after": {
+  "files": {
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "182eebde73ce704d",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "3a1cb7f802c02886"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "set-edges component_ledger: written"
+  ]
+ },
+ "edges_ok": {
+  "files": {
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "3f04745c06d81088",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "3a1cb7f802c02886"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "set-edges component_ledger: written"
+  ]
+ },
+ "edges_refused": {
+  "files": {
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "3f04745c06d81088",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "3a1cb7f802c02886"
+  },
+  "rc": 5,
+  "stderr": [
+   "refused: set-edges component_ledger would add 1 new error(s); the ledger is unchanged",
+   "  error: node component_ledger: edges.depends_on forms a cycle through component_ledger, reporter [cycle]"
+  ],
+  "stdout": []
+ },
+ "ensure_after": {
+  "files": {
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "182eebde73ce704d",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "3a1cb7f802c02886"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "ensure-node reporter: written"
+  ]
+ },
+ "ensure_ok": {
+  "files": {
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "20637633b4056025",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "3a1cb7f802c02886"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "ensure-node reporter (new node): written"
+  ]
+ },
+ "ensure_refused": {
+  "files": {
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "20637633b4056025",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "3a1cb7f802c02886"
+  },
+  "rc": 2,
+  "stderr": [
+   "printer is a new node; --dimension is required"
+  ],
+  "stdout": []
+ },
+ "impact_diff": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "69dc83f446617f32",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "changed: [\".agents/ledger/README.txt\", \"spec/compiled/architecture.yml\", \"src/ledger/validate.py\", \"src/nobody.py\"]",
+   "nodes: [\"component_ledger\", \"ledger_validate\"]",
+   "blast_radius: [\"component_ledger\", \"ledger_validate\"]",
+   "unmapped: [\".agents/ledger/README.txt\", \"spec/compiled/architecture.yml\", \"src/nobody.py\"]"
+  ]
+ },
+ "impact_files": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "69dc83f446617f32",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "nodes: [\"component_ledger\"]",
+   "blast_radius: [\"component_ledger\"]",
+   "unmapped: [\"src/nobody.py\"]"
+  ]
+ },
+ "impact_nodes": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "69dc83f446617f32",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "nodes: [\"component_ledger\"]",
+   "blast_radius: [\"component_ledger\"]"
+  ]
+ },
+ "init_elsewhere": {
+  "files": {
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "630a764647a299b6",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "3a1cb7f802c02886"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "init <tmp>/outside/fresh.yml: written"
+  ]
+ },
+ "init_refused": {
+  "files": {
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "630a764647a299b6",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "3a1cb7f802c02886"
+  },
+  "rc": 5,
+  "stderr": [
+   "refused: a ledger already exists at spec/compiled/architecture.yml"
+  ],
+  "stdout": []
+ },
+ "mark_after": {
+  "files": {
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "cee9bc69e56bdf51",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "3a1cb7f802c02886"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "mark needs_review ledger_validate: written"
+  ]
+ },
+ "mark_ok": {
+  "files": {
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "d3a4c4f993258546",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "3a1cb7f802c02886"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "mark dirty component_ledger, reporter: written"
+  ]
+ },
+ "mark_refused": {
+  "files": {
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "d3a4c4f993258546",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "3a1cb7f802c02886"
+  },
+  "rc": 2,
+  "stderr": [
+   "mark: no such node(s): no_such_node"
+  ],
+  "stdout": []
+ },
+ "mission_create": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/spec.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outside>/.copy.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/copy.yml": "69dc83f446617f32",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "SPEC.md": "16d87f533f7b7fd6",
+   "missions/release-0.6.0/NOTES.md": "8ae9c08ff5426e65",
+   "missions/release-0.6.0/PROGRESS.md": "494b34e5079e2ab1",
+   "missions/release-0.6.0/SPEC.md": "2eb59734593b9a23",
+   "missions/release-0.6.0/mission.yaml": "9dec7349cce4f88e",
+   "project.yaml": "389a663364fd75fb",
+   "spec/compiled/architecture.yml": "a7f7d01c8169e1d7",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b",
+   "workspace.yaml": "dbbb1be121338bf7"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "mission create: wrote missions/release-0.6.0/SPEC.md",
+   "mission create: wrote missions/release-0.6.0/mission.yaml",
+   "mission create: wrote missions/release-0.6.0/PROGRESS.md",
+   "mission create: wrote missions/release-0.6.0/NOTES.md",
+   "mission create: missions/release-0.6.0 is OPR.0.6.0"
+  ]
+ },
+ "outbox_write": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "69dc83f446617f32",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "mark: recorded as outbox entry <tmp>/outbox/000001-mark.json (HACF_OUTBOX is set; ledger not written)"
+  ]
+ },
+ "positional_ok": {
+  "files": {
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "ff2d4b5e222ec232",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "3a1cb7f802c02886"
+  },
+  "rc": 0,
+  "stderr": [
+   "mark component_ledger dirty and their blast radius needs_review: written"
+  ],
+  "stdout": [
+   "==================================================",
+   "HYPERGRAPH UPDATER: SUCCESS",
+   "==================================================",
+   "Target YAML: spec/compiled/architecture.yml",
+   "Nodes dirtied by direct execution: ['component_ledger']",
+   "Total nodes needing review (Blast Radius): ['component_ledger']",
+   "==================================================",
+   "AGENT INSTRUCTION: If you are the Builder Agent, your job is complete.",
+   "If you are the Auditor Agent, you must now semantically rewrite the",
+   "'outputs', 'inputs', and 'description' of these nodes based on the",
+   "new code, and return their state to 'clean'.",
+   "=================================================="
+  ]
+ },
+ "positional_refused": {
+  "files": {
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "ff2d4b5e222ec232",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "3a1cb7f802c02886"
+  },
+  "rc": 1,
+  "stderr": [],
+  "stdout": [
+   "FATAL: Dirty node 'no_such_node' does not exist in hypergraph."
+  ]
+ },
+ "project_init": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/spec.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outside>/.copy.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/copy.yml": "69dc83f446617f32",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "SPEC.md": "0d02d47eebd3519e",
+   "project.yaml": "389a663364fd75fb",
+   "spec/compiled/architecture.yml": "a7f7d01c8169e1d7",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b",
+   "workspace.yaml": "dbbb1be121338bf7"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "SPEC.md: hacf (hacf_type SystemOfRecord)",
+   "project.yaml: hacf (byte-identical to hyper_openrig's render)",
+   "workspace.yaml: hacf (byte-identical to hyper_openrig's render)",
+   "missions/: hacf (empty)",
+   "created: SPEC.md",
+   "created: project.yaml",
+   "created: workspace.yaml",
+   "created: missions/"
+  ]
+ },
+ "remove_after": {
+  "files": {
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "630a764647a299b6",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "3a1cb7f802c02886"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "mark clean component_ledger: written"
+  ]
+ },
+ "remove_ok": {
+  "files": {
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "ff2d4b5e222ec232",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "3a1cb7f802c02886"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "remove-node reporter: written"
+  ]
+ },
+ "remove_refused": {
+  "files": {
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "cc40e914a0d4019a",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "3a1cb7f802c02886"
+  },
+  "rc": 5,
+  "stderr": [
+   "refused: component_ledger still has 2 inbound edge(s); remove them with set-edges first",
+   "  ledger_validate: edges.implements -> component_ledger",
+   "  reporter: edges.depends_on -> component_ledger"
+  ],
+  "stdout": []
+ },
+ "review_after": {
+  "files": {
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "cc40e914a0d4019a",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "3a1cb7f802c02886"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "apply-review ledger_validate: written"
+  ]
+ },
+ "review_ok": {
+  "files": {
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "08b0e2921fd0bbd6",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "3a1cb7f802c02886"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "apply-review ledger_validate: written"
+  ]
+ },
+ "review_refused": {
+  "files": {
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "08b0e2921fd0bbd6",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "3a1cb7f802c02886"
+  },
+  "rc": 2,
+  "stderr": [
+   "no node no_such_node in the ledger"
+  ],
+  "stdout": []
+ },
+ "review_template": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "69dc83f446617f32",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "component_ledger (dirty): src/ledger.py",
+   "ledger_validate (dirty): src/ledger/validate.py",
+   "2 node(s); add --json for the template and patch schema"
+  ]
+ },
+ "review_template_json": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "69dc83f446617f32",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "{",
+   "  \"ledger\": \"spec/compiled/architecture.yml\",",
+   "  \"schema\": \"hacf.ledger/v2\",",
+   "  \"statuses\": [",
+   "    \"needs_review\",",
+   "    \"dirty\"",
+   "  ],",
+   "  \"nodes\": [",
+   "    {",
+   "      \"id\": \"component_ledger\",",
+   "      \"dimension\": \"Module\",",
+   "      \"status\": \"dirty\",",
+   "      \"associated_file\": \"src/ledger.py\",",
+   "      \"files\": [",
+   "        \"src/ledger.py\",",
+   "        \"src/ledger/**\"",
+   "      ],",
+   "      \"description\": \"Validated, locked writer of the component ledger. Reads the ledger file from disk, refuses a write that adds an error, and replaces the file atomically.\",",
+   "      \"inputs\": [",
+   "        {",
+   "          \"data_type\": \"ledger_yaml\",",
+   "          \"external\": \"filesystem\"",
+   "        }",
+   "      ],",
+   "      \"outputs\": [",
+   "        {",
+   "          \"data_type\": \"validation_report\",",
+   "          \"target_id\": \"ledger_validate\"",
+   "        }",
+   "      ],",
+   "      \"edges\": {",
+   "        \"depends_on\": [],",
+   "        \"implements\": [],",
+   "        \"member_of\": [",
+   "          \"orchestration_layer\"",
+   "        ]",
+   "      }",
+   "    },",
+   "    {",
+   "      \"id\": \"ledger_validate\",",
+   "      \"dimension\": \"Atomic\",",
+   "      \"status\": \"dirty\",",
+   "      \"associated_file\": \"src/ledger/validate.py\",",
+   "      \"files\": [",
+   "        \"src/ledger/validate.py\"",
+   "      ],",
+   "      \"description\": \"Reviewed rules.\",",
+   "      \"inputs\": [",
+   "        {",
+   "          \"data_type\": \"ledger_model\",",
+   "          \"source_id\": \"component_ledger\"",
+   "        }",
+   "      ],",
+   "      \"outputs\": [",
+   "        {",
+   "          \"data_type\": \"findings\",",
+   "          \"external\": \"user_interface\"",
+   "        }",
+   "      ],",
+   "      \"edges\": {",
+   "        \"depends_on\": [],",
+   "        \"implements\": [",
+   "          \"component_ledger\"",
+   "        ],",
+   "        \"member_of\": []",
+   "      }",
+   "    }",
+   "  ],",
+   "  \"instructions\": \"Read each listed node's associated_file and files, then answer with only one JSON object in the patch_schema shape: {<node id>: {<keys whose value must change>}}. Each key you give replaces that value (edges: each given edge list). List every node; {} keeps a node as it is. A node-form endpoint (source_id/target_id) must name a node in a v2 ledger; use {external: <label>} for anything else. Never infer edges from prose. apply-review sets each listed node clean and records the review.\",",
+   "  \"patch_schema\": {",
+   "    \"type\": \"object\",",
+   "    \"description\": \"{<node id>: {description?, inputs?, outputs?, files?, edges?}}\",",
+   "    \"additionalProperties\": {",
+   "      \"type\": \"object\",",
+   "      \"properties\": {",
+   "        \"description\": {",
+   "          \"type\": \"string\",",
+   "          \"maxLength\": 2000",
+   "        },",
+   "        \"inputs\": {",
+   "          \"type\": \"array\",",
+   "          \"items\": {",
+   "            \"oneOf\": [",
+   "              {",
+   "                \"type\": \"object\",",
+   "                \"required\": [",
+   "                  \"data_type\",",
+   "                  \"source_id\"",
+   "                ],",
+   "                \"properties\": {",
+   "                  \"data_type\": {",
+   "                    \"type\": \"string\"",
+   "                  },",
+   "                  \"source_id\": {",
+   "                    \"type\": \"string\"",
+   "                  }",
+   "                },",
+   "                \"additionalProperties\": false",
+   "              },",
+   "              {",
+   "                \"type\": \"object\",",
+   "                \"required\": [",
+   "                  \"data_type\",",
+   "                  \"external\"",
+   "                ],",
+   "                \"properties\": {",
+   "                  \"data_type\": {",
+   "                    \"type\": \"string\"",
+   "                  },",
+   "                  \"external\": {",
+   "                    \"type\": \"string\",",
+   "                    \"pattern\": \"^[a-z][a-z0-9_]{0,63}$\"",
+   "                  }",
+   "                },",
+   "                \"additionalProperties\": false",
+   "              }",
+   "            ]",
+   "          }",
+   "        },",
+   "        \"outputs\": {",
+   "          \"type\": \"array\",",
+   "          \"items\": {",
+   "            \"oneOf\": [",
+   "              {",
+   "                \"type\": \"object\",",
+   "                \"required\": [",
+   "                  \"data_type\",",
+   "                  \"target_id\"",
+   "                ],",
+   "                \"properties\": {",
+   "                  \"data_type\": {",
+   "                    \"type\": \"string\"",
+   "                  },",
+   "                  \"target_id\": {",
+   "                    \"type\": \"string\"",
+   "                  }",
+   "                },",
+   "                \"additionalProperties\": false",
+   "              },",
+   "              {",
+   "                \"type\": \"object\",",
+   "                \"required\": [",
+   "                  \"data_type\",",
+   "                  \"external\"",
+   "                ],",
+   "                \"properties\": {",
+   "                  \"data_type\": {",
+   "                    \"type\": \"string\"",
+   "                  },",
+   "                  \"external\": {",
+   "                    \"type\": \"string\",",
+   "                    \"pattern\": \"^[a-z][a-z0-9_]{0,63}$\"",
+   "                  }",
+   "                },",
+   "                \"additionalProperties\": false",
+   "              }",
+   "            ]",
+   "          }",
+   "        },",
+   "        \"files\": {",
+   "          \"type\": \"array\",",
+   "          \"items\": {",
+   "            \"type\": \"string\"",
+   "          }",
+   "        },",
+   "        \"edges\": {",
+   "          \"type\": \"object\",",
+   "          \"properties\": {",
+   "            \"depends_on\": {",
+   "              \"type\": \"array\",",
+   "              \"items\": {",
+   "                \"type\": \"string\"",
+   "              }",
+   "            },",
+   "            \"implements\": {",
+   "              \"type\": \"array\",",
+   "              \"items\": {",
+   "                \"type\": \"string\"",
+   "              }",
+   "            },",
+   "            \"member_of\": {",
+   "              \"type\": \"array\",",
+   "              \"items\": {",
+   "                \"type\": \"string\"",
+   "              }",
+   "            }",
+   "          },",
+   "          \"additionalProperties\": false",
+   "        }",
+   "      },",
+   "      \"additionalProperties\": false",
+   "    }",
+   "  }",
+   "}"
+  ]
+ },
+ "show": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "69dc83f446617f32",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "spec/compiled/architecture.yml: hacf.ledger/v2, 4 node(s), 2 removed",
+   "  sample_system        System    clean         -",
+   "  orchestration_layer  Layer     clean         member_of: sample_system",
+   "  component_ledger     Module    dirty         member_of: orchestration_layer",
+   "  ledger_validate      Atomic    dirty         implements: component_ledger",
+   "  removed: legacy_fixer (slice S09b): retired: replaced by the engine's fix loop",
+   "  removed: reporter (slice S1): not needed"
+  ]
+ },
+ "slice_touches": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/spec.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outside>/.copy.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/copy.yml": "69dc83f446617f32",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "SPEC.md": "16d87f533f7b7fd6",
+   "missions/release-0.6.0/NOTES.md": "8ae9c08ff5426e65",
+   "missions/release-0.6.0/PROGRESS.md": "5308383098046ea2",
+   "missions/release-0.6.0/SPEC.md": "893a2ce60aec4497",
+   "missions/release-0.6.0/mission.yaml": "8654a6ee8e82c1fb",
+   "missions/release-0.6.0/slices/01-alpha/PROGRESS.md": "27e97ba23f119f2d",
+   "missions/release-0.6.0/slices/01-alpha/PROOF.md": "fb37d8af5c9f16b2",
+   "missions/release-0.6.0/slices/01-alpha/SPEC.md": "be706b4dc39ba1be",
+   "missions/release-0.6.0/slices/01-alpha/slice.yaml": "195f974c428a27a7",
+   "project.yaml": "389a663364fd75fb",
+   "spec/compiled/architecture.yml": "a7f7d01c8169e1d7",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b",
+   "workspace.yaml": "dbbb1be121338bf7"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "slice create: wrote missions/release-0.6.0/slices/01-alpha/SPEC.md",
+   "slice create: wrote missions/release-0.6.0/slices/01-alpha/slice.yaml",
+   "slice create: wrote missions/release-0.6.0/slices/01-alpha/PROGRESS.md",
+   "slice create: wrote missions/release-0.6.0/slices/01-alpha/PROOF.md",
+   "slice create: missions/release-0.6.0/slices/01-alpha is OPR.0.6.0.1"
+  ]
+ },
+ "slice_whole_tree": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/spec.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outside>/.copy.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/copy.yml": "69dc83f446617f32",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "SPEC.md": "16d87f533f7b7fd6",
+   "missions/release-0.6.0/NOTES.md": "8ae9c08ff5426e65",
+   "missions/release-0.6.0/PROGRESS.md": "bed14ebe719c3356",
+   "missions/release-0.6.0/SPEC.md": "e73f4753d5171243",
+   "missions/release-0.6.0/mission.yaml": "2d52a1c98339c562",
+   "missions/release-0.6.0/slices/01-alpha/PROGRESS.md": "27e97ba23f119f2d",
+   "missions/release-0.6.0/slices/01-alpha/PROOF.md": "fb37d8af5c9f16b2",
+   "missions/release-0.6.0/slices/01-alpha/SPEC.md": "be706b4dc39ba1be",
+   "missions/release-0.6.0/slices/01-alpha/slice.yaml": "195f974c428a27a7",
+   "missions/release-0.6.0/slices/02-beta/PROGRESS.md": "26f44427cecee6a7",
+   "missions/release-0.6.0/slices/02-beta/PROOF.md": "54b9d6e217553074",
+   "missions/release-0.6.0/slices/02-beta/SPEC.md": "790750fa7968dbc4",
+   "missions/release-0.6.0/slices/02-beta/slice.yaml": "195f974c428a27a7",
+   "project.yaml": "389a663364fd75fb",
+   "spec/compiled/architecture.yml": "a7f7d01c8169e1d7",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b",
+   "workspace.yaml": "dbbb1be121338bf7"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "slice create: wrote missions/release-0.6.0/slices/02-beta/SPEC.md",
+   "slice create: wrote missions/release-0.6.0/slices/02-beta/slice.yaml",
+   "slice create: wrote missions/release-0.6.0/slices/02-beta/PROGRESS.md",
+   "slice create: wrote missions/release-0.6.0/slices/02-beta/PROOF.md",
+   "slice create: missions/release-0.6.0/slices/02-beta is OPR.0.6.0.2"
+  ]
+ },
+ "validate": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "69dc83f446617f32",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "validate: ok"
+  ]
+ },
+ "validate_json": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "69dc83f446617f32",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "{",
+   "  \"ledger\": \"spec/compiled/architecture.yml\",",
+   "  \"schema\": \"hacf.ledger/v2\",",
+   "  \"ok\": true,",
+   "  \"strict\": false,",
+   "  \"against\": null,",
+   "  \"errors\": [],",
+   "  \"warnings\": [],",
+   "  \"leftover_needs_review\": []",
+   "}"
+  ]
+ }
+}

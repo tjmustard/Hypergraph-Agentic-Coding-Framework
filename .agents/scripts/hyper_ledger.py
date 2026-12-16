@@ -23,12 +23,13 @@ Later slices copy these subcommand names and flag spellings verbatim into their 
                 [--allow-shared]
     set-edges --id [--add-depends-on] [--remove-depends-on] [--set-member-of] [--set-implements]
     review-template [--status needs_review,dirty] --json
-    apply-review --patch <json> --slice <id>
+    apply-review --patch <json> --slice <id> [--settles a,b]    (--settles: v0.6.17)
     mark --dirty|--needs-review|--clean --ids a,b
     remove-node <id> --reason R [--slice SID]
     apply-outbox <dir> [--base-file <ledger>]
     migrate-v2 [--dry-run]     (added by S01b)
     repair-text [--dry-run]    (added by S01b)
+    change-files on | off | status | check    (added by v0.6.17; hyper_changes.py)
 
 Exit codes: 0 ok, 1 findings, 2 usage, 3 lock timeout, 4 parse error, 5 refused.
 
@@ -64,6 +65,12 @@ Semantics:
   (`<6-digit sequence>-<subcommand>.json` holding `{"tool": "hyper_ledger", "op", "args"}`)
   instead of writing the ledger, and takes no shared lock (R22.1); only the argument checks run
   then, and apply-outbox runs the ledger checks when it replays the entry.
+- With change files on (`change-files on`, which adds a `changes` key to the ledger), a write
+  subcommand records a file under `.agents/ledger/changes/` instead of writing the ledger,
+  and init, migrate-v2, repair-text (without --dry-run) and apply-outbox are refused (exit 5).
+  HACF_OUTBOX is looked at first, then the mode. show, validate, impact and review-template
+  then read the branch's view (the ledger with this checkout's change files replayed in
+  memory), which only `apply-review --settles <id>` clears of a conflict. See hyper_changes.py.
 - Blast radius (impact) keeps the v0.5.9 BFS: `implements` parents plus reverse `depends_on`;
   `member_of` is not traversed. The radius includes the start nodes and is printed sorted.
 - migrate-v2 converts a v1 or mixed v1/v2 ledger: it adds `schema: hacf.ledger/v2`, moves each
@@ -99,6 +106,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, NamedTuple
 
 import _runtime
+import hyper_changes
 
 try:
     import yaml
@@ -690,17 +698,19 @@ def changed_paths(rev_range: str, top: Path) -> list[str]:
         check = _git(["rev-parse", "--verify", "-q", f"{rev_range}^{{commit}}"], top)
         if check.returncode != 0:
             raise UsageError(f"--from-diff {rev_range}: not a commit")
-    proc = _git(
+    code, out, error = hyper_changes.git_bytes(
         ["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", rev_range, "--"], top
     )
-    if proc.returncode != 0:
-        raise UsageError(f"git diff {rev_range} failed: {proc.stderr.strip()}")
-    paths = {path for path in proc.stdout.split("\0") if path}
+    if code != 0:
+        raise UsageError(f"git diff {rev_range} failed: {error}")
+    paths = set(hyper_changes.git_names(out))
     if single:
-        others = _git(["ls-files", "--others", "--exclude-standard", "-z"], top)
-        if others.returncode != 0:
-            raise UsageError(f"git ls-files failed: {others.stderr.strip()}")
-        paths |= {path for path in others.stdout.split("\0") if path}
+        code, out, error = hyper_changes.git_bytes(
+            ["ls-files", "--others", "--exclude-standard", "-z"], top
+        )
+        if code != 0:
+            raise UsageError(f"git ls-files failed: {error}")
+        paths |= set(hyper_changes.git_names(out))
     return sorted(paths)
 
 
@@ -710,11 +720,22 @@ def impact_from_diff(ledger: Path, rev_range: str) -> dict[str, list[str]]:
     `unmapped` lists the changed paths that no node's `files` globs or `associated_file`
     cover (R21.1); hypergraph_updater.py --from-diff reports the same list.
     """
-    _, data = load_ledger(ledger)
+    _, data = hyper_changes.load_view(sys.modules[__name__], ledger)
     top = repo_toplevel(Path(os.path.abspath(ledger)).parent)
     if top is None:
         raise UsageError(f"{_display(ledger)} is not inside a git work tree")
-    paths = changed_paths(rev_range, top)
+    paths = [
+        path
+        for path in changed_paths(rev_range, top)
+        if not path.startswith(f"{hyper_changes.CHANGES_DIR}/")
+    ]
+    for path in paths:
+        try:
+            path.encode("utf-8")
+        except UnicodeEncodeError:
+            raise UsageError(
+                f"--from-diff: a changed path is not valid UTF-8: {hyper_changes.escape(path)}"
+            ) from None
     nodes, unmapped = map_paths(data, paths)
     return {
         "changed": paths,
@@ -1022,10 +1043,10 @@ def check_non_regression(
     return added, carried, [f for f in found if f.severity == "warning"]
 
 
-def _commit(path: Path, before: dict | None, after: dict, label: str) -> WriteResult:
-    """Validate after against before and replace the file; call with the lock held."""
-    if before is not None and after == before:
-        return WriteResult(False, f"{label}: no change", [], 0)
+def checked_text(
+    before: dict | None, after: dict, label: str
+) -> tuple[str, list[Finding], list[Finding]]:
+    """Return (the text to store, pre-existing errors, warnings) of a write, or refuse it."""
     added, carried, warnings = check_non_regression(before, after)
     if added:
         raise Refused(
@@ -1035,6 +1056,14 @@ def _commit(path: Path, before: dict | None, after: dict, label: str) -> WriteRe
     text = dump_ledger(after)
     if parse_ledger(text, "<dump>") != after:
         raise Refused(f"refused: {label}: the dumped ledger does not load back to the same data")
+    return text, carried, warnings
+
+
+def _commit(path: Path, before: dict | None, after: dict, label: str) -> WriteResult:
+    """Validate after against before and replace the file; call with the lock held."""
+    if before is not None and after == before:
+        return WriteResult(False, f"{label}: no change", [], 0)
+    text, carried, warnings = checked_text(before, after, label)
     _atomic_write(path, text)
     return WriteResult(True, f"{label}: written", carried, len(warnings))
 
@@ -1052,35 +1081,61 @@ def update(
     """
     path = Path(os.path.abspath(path))
     with ledger_lock(path, timeout):
-        _, before = load_ledger(path)
-        after = copy.deepcopy(before)
-        label = mutate(after)
-        return _commit(path, before, after, label)
+        return update_locked(path, mutate)
+
+
+def update_locked(path: Path, mutate: Callable[[dict], str]) -> WriteResult:
+    """Do what update does, for a caller that holds the ledger lock."""
+    _, before = load_ledger(path)
+    after = copy.deepcopy(before)
+    label = mutate(after)
+    return _commit(path, before, after, label)
 
 
 def write_op(path: Path, op: str, args: dict, *, timeout: float | None = None) -> WriteResult:
     """Apply one write subcommand (normalized args) to the ledger at path, locked."""
     args = normalize_args(op, args)
     path = Path(os.path.abspath(path))
+    with ledger_lock(path, timeout):
+        return _write_locked(path, op, args)
+
+
+def _write_locked(path: Path, op: str, args: dict) -> WriteResult:
+    """Apply one write subcommand (normalized args); the caller holds the ledger lock."""
     if op == "init":
-        with ledger_lock(path, timeout):
-            if os.path.lexists(path):
-                raise Refused(f"refused: a ledger already exists at {_display(path)}")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            return _commit(path, None, _empty_ledger(), f"init {_display(path)}")
-    return update(path, lambda data: APPLY[op](data, args, path), timeout=timeout)
+        if os.path.lexists(path):
+            raise Refused(f"refused: a ledger already exists at {_display(path)}")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return _commit(path, None, _empty_ledger(), f"init {_display(path)}")
+    return update_locked(path, lambda data: APPLY[op](data, args, path))
 
 
-def submit_op(path: Path | None, op: str, args: dict) -> tuple[WriteResult | None, Path | None]:
-    """Route a write: to the HACF_OUTBOX directory when it is set, else to write_op.
+def submit_op(
+    path: Path | None, op: str, args: dict, *, settles: tuple = ()
+) -> tuple[WriteResult | None, Path | None]:
+    """Route a write: HACF_OUTBOX first, then the change-files mode, then the ledger.
 
-    Returns (result, None) for a ledger write, or (None, entry path) for an outbox entry.
-    path None means the repository ledger (resolved only for a ledger write).
+    Returns (result, None) for a ledger write, or (None, entry path) for an outbox entry or a
+    change file (the latter relative to the repository top). path None means the repository
+    ledger (resolved only for a ledger write). settles is for apply-review in changes mode.
     """
     outbox = os.environ.get(OUTBOX_ENV)
+    if outbox and settles:
+        raise UsageError(f"--settles cannot be recorded in an outbox; unset {OUTBOX_ENV}")
     if outbox:
         return None, write_outbox_entry(Path(outbox), op, normalize_args(op, args))
-    return write_op(path if path is not None else default_ledger_path(), op, args), None
+    path = Path(os.path.abspath(path if path is not None else default_ledger_path()))
+    this = sys.modules[__name__]
+    args = normalize_args(op, args)
+    with ledger_lock(path):  # the mode read under the lock decides the route
+        if hyper_changes.mode(this, path) != "changes":
+            if settles:
+                raise UsageError("--settles: change files are not on, so no conflict is open")
+            return _write_locked(path, op, args), None
+        if op == "init":
+            hyper_changes.refuse_rewrite(this, path, op)
+        entry = (op, args, args.get("slice"))
+        return None, hyper_changes.record(this, path, lambda view: [entry], settles)[0]
 
 
 # ---------------------------------------------------------------------------
@@ -1294,7 +1349,7 @@ def _apply_remove_node(data: dict, args: dict, path: Path) -> str:
             "id": node_id,
             "reason": args["reason"],
             "slice": args.get("slice") or None,
-            "commit": _head_commit(path),
+            "commit": args["commit"] if "commit" in args else _head_commit(path),
         }
     )
     return f"remove-node {node_id}"
@@ -1320,7 +1375,7 @@ def _apply_review(data: dict, args: dict, path: Path) -> str:
                 patched.append(key)
         node["status"] = "clean"
         node["review"] = {
-            "reviewed_at": _runtime.utc_now_iso(),
+            "reviewed_at": args.get("at") or _runtime.utc_now_iso(),
             "reviewed_by": f"audit:{slice_id}",
             "summary": f"patched {', '.join(patched)}" if patched else "reviewed; nothing patched",
         }
@@ -1623,6 +1678,7 @@ def apply_outbox(
     written and Refused lists every conflicting node (R5). Returns (report lines, result).
     """
     path = Path(os.path.abspath(path))
+    hyper_changes.refuse_rewrite(sys.modules[__name__], path, "apply-outbox")
     report: list[str] = []
     ops: list[tuple[str, str, dict]] = []
     for name, entry in read_outbox(directory):
@@ -1638,6 +1694,7 @@ def apply_outbox(
             raise UsageError(f"outbox entry {name}: {exc}", exc.details) from None
     base = load_ledger(base_file)[1] if base_file is not None else None
     with ledger_lock(path, timeout):
+        hyper_changes.refuse_rewrite(sys.modules[__name__], path, "apply-outbox")
         exists = os.path.lexists(path)
         before = load_ledger(path)[1] if exists else None
         if base is not None:
@@ -1879,8 +1936,12 @@ def migrate_v2(
     nothing, but still refuses (exit 5) a migration that would add an error.
     """
     path = Path(os.path.abspath(path))
+    if not dry_run:
+        hyper_changes.refuse_rewrite(sys.modules[__name__], path, "migrate-v2")
     top = repo_toplevel(path.parent) or path.parent
     with contextlib.nullcontext() if dry_run else ledger_lock(path, timeout):
+        if not dry_run:
+            hyper_changes.refuse_rewrite(sys.modules[__name__], path, "migrate-v2")
         text, before = load_ledger(path)
         after = copy.deepcopy(before)
         result = migrate_data(after, top)
@@ -1993,8 +2054,12 @@ def repair_text(
     (exit 5) when a ledger that parsed before would gain an error. dry_run takes no lock.
     """
     path = Path(os.path.abspath(path))
+    if not dry_run:
+        hyper_changes.refuse_rewrite(sys.modules[__name__], path, "repair-text")
     label = _display(path)
     with contextlib.nullcontext() if dry_run else ledger_lock(path, timeout):
+        if not dry_run:
+            hyper_changes.refuse_rewrite(sys.modules[__name__], path, "repair-text")
         text = read_ledger_text(path)
         new_text, folded = fold_broken_descriptions(text, label)
         try:
@@ -2089,15 +2154,26 @@ REVIEW_INSTRUCTIONS = (
 )
 
 
-def review_template(data: dict, statuses: list[str]) -> dict:
-    """Return the review-template document for the nodes whose status is in statuses."""
+CONFLICT_INSTRUCTIONS = (
+    'A conflict is an edit that could not be applied. Compare "dropped" with the code: put what '
+    "is still true into the patch, then name the conflict with --settles. If the edit needs a "
+    "new node, a removed node or a moved file, the builder repeats it first."
+)
+
+
+def review_template(data: dict, statuses: list[str], conflicted: frozenset = frozenset()) -> dict:
+    """Return the review-template document for the nodes whose status is in statuses.
+
+    A node in conflicted (the printed ids of the nodes with an open conflict) is listed
+    whatever its status says.
+    """
     keys = ("dimension", "status", "associated_file", "files", "description", "inputs", "outputs")
     nodes = [
         {"id": node["id"], **{key: node.get(key) for key in keys}, "edges": node.get("edges")}
         for node in node_list(data)
         if isinstance(node, dict)
         and isinstance(node.get("id"), str)
-        and node.get("status") in statuses
+        and (node.get("status") in statuses or hyper_changes._printable(node["id"]) in conflicted)
     ]
     return {
         "schema": SCHEMA_V2 if is_v2(data) else "v1",
@@ -2128,9 +2204,11 @@ def _print_write(result: WriteResult) -> None:
         )
 
 
-def _submit_cli(op: str, args: dict, path: Path | None = None) -> int:
-    result, entry = submit_op(path, op, args)
-    if entry is not None:
+def _submit_cli(op: str, args: dict, path: Path | None = None, settles: tuple = ()) -> int:
+    result, entry = submit_op(path, op, args, settles=settles)
+    if entry is not None and not os.environ.get(OUTBOX_ENV):
+        print(hyper_changes.recorded_line(op, entry))
+    elif entry is not None:
         print(f"{op}: recorded as outbox entry {entry} ({OUTBOX_ENV} is set; ledger not written)")
     else:
         _print_write(result)
@@ -2146,11 +2224,17 @@ def cmd_init(ns: argparse.Namespace) -> int:
 def cmd_show(ns: argparse.Namespace) -> int:
     """Print a summary of the ledger: one row per node with its edges."""
     path = default_ledger_path()
-    _, data = load_ledger(path)
+    state = hyper_changes.load_state(sys.modules[__name__], path)
+    data = state.data
     nodes = [n for n in node_list(data) if isinstance(n, dict)]
     tombstones = removed_nodes(data)
     version = SCHEMA_V2 if is_v2(data) else "v1 (no schema key)"
     print(f"{_display(path)}: {version}, {len(nodes)} node(s), {len(tombstones)} removed")
+    if state.unapplied is not None:
+        conflicts = sorted(hyper_changes.open_items(data, "conflict").items())
+        print(f"change files: {state.unapplied} not landed, {len(conflicts)} open conflict(s)")
+        for identifier, item in conflicts:
+            print(hyper_changes.conflict_line(identifier, item))
     width = max([len(str(n.get("id"))) for n in nodes] + [2])
     for node in nodes:
         edges = [
@@ -2167,6 +2251,24 @@ def cmd_show(ns: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _conflict_findings(data: dict) -> list[Finding]:
+    """Return one warning for each open conflict of a view."""
+    findings = []
+    for identifier, item in sorted(hyper_changes.open_items(data, "conflict").items()):
+        nodes = ", ".join(str(node) for node in item.get("nodes") or [])
+        message = f"open conflict {identifier} is not settled: {item.get('reason')}"
+        findings.append(
+            Finding(
+                "warning",
+                "open_conflict",
+                hyper_changes._printable(nodes),
+                hyper_changes._printable(identifier),
+                hyper_changes._printable(message),
+            )
+        )
+    return findings
+
+
 def cmd_validate(ns: argparse.Namespace) -> int:
     """Validate the ledger; exit 1 on an error (on any finding with --strict).
 
@@ -2177,7 +2279,8 @@ def cmd_validate(ns: argparse.Namespace) -> int:
     top = _repo()
     path = top / LEDGER_REL
     try:
-        _, data = load_ledger(path)
+        state = hyper_changes.load_state(sys.modules[__name__], path)
+        data = state.data
     except ParseError as exc:
         if ns.json:
             print(json.dumps({"ok": False, "parse_error": str(exc)}, indent=2))
@@ -2186,6 +2289,8 @@ def cmd_validate(ns: argparse.Namespace) -> int:
             print("validate: failed")
         return EXIT_PARSE
     findings = validate_data(data)
+    if state.unapplied is not None:
+        findings += _conflict_findings(data)
     against = ns.against_ref or ns.against_file
     if ns.against_ref:
         reference, notes = reference_from_ref(ns.against_ref, top)
@@ -2238,7 +2343,7 @@ def cmd_impact(ns: argparse.Namespace) -> int:
         print(f"blast_radius: {_list_text(result['blast_radius'])}")
         print(f"unmapped: {_list_text(result['unmapped'])}")
         return EXIT_OK
-    _, data = load_ledger(path)
+    _, data = hyper_changes.load_view(sys.modules[__name__], path)
     if ns.nodes is not None:
         ids = split_list(ns.nodes) or []
         unknown = [node_id for node_id in ids if node_id not in node_index(data)]
@@ -2320,14 +2425,25 @@ def cmd_review_template(ns: argparse.Namespace) -> int:
     if bad or not statuses:
         raise UsageError(f"--status takes a comma-separated subset of {', '.join(STATUSES)}")
     path = default_ledger_path()
-    _, data = load_ledger(path)
-    document = {"ledger": _display(path), **review_template(data, statuses)}
+    state = hyper_changes.load_state(sys.modules[__name__], path)
+    conflicts = hyper_changes.conflict_report(state)
+    conflicted = frozenset(str(node) for item in conflicts for node in item["nodes"])
+    document = {"ledger": _display(path), **review_template(state.data, statuses, conflicted)}
+    if state.unapplied is not None:
+        document["instructions"] += " " + CONFLICT_INSTRUCTIONS
+        document["conflicts"] = conflicts
+        document["unapplied"] = state.unapplied
     if ns.json:
         print(json.dumps(document, indent=2, default=str))
-    else:
-        for node in document["nodes"]:
-            print(f"{node['id']} ({node['status']}): {node['associated_file']}")
-        print(f"{len(document['nodes'])} node(s); add --json for the template and patch schema")
+        return EXIT_OK
+    for node in document["nodes"]:
+        print(f"{node['id']} ({node['status']}): {node['associated_file']}")
+    count = f"{len(document['nodes'])} node(s)"
+    if state.unapplied is not None:
+        for item in conflicts:
+            print(hyper_changes.conflict_line(item["id"], item))
+        count += f", {len(conflicts)} conflict(s)"
+    print(f"{count}; add --json for the template and patch schema")
     return EXIT_OK
 
 
@@ -2339,7 +2455,10 @@ def cmd_apply_review(ns: argparse.Namespace) -> int:
         raise UsageError(f"--patch {ns.patch}: cannot read it ({exc})") from None
     except ValueError as exc:
         raise UsageError(f"--patch {ns.patch}: not JSON ({exc})") from None
-    return _submit_cli("apply-review", {"patch": patch, "slice": ns.slice})
+    settles = tuple(dict.fromkeys(split_list(ns.settles) or []))
+    if ns.settles is not None and not settles:
+        raise UsageError("--settles needs at least one conflict id")
+    return _submit_cli("apply-review", {"patch": patch, "slice": ns.slice}, settles=settles)
 
 
 def cmd_mark(ns: argparse.Namespace) -> int:
@@ -2362,6 +2481,24 @@ def cmd_apply_outbox(ns: argparse.Namespace) -> int:
         print(line)
     _print_write(result)
     return EXIT_OK
+
+
+def cmd_change_files(ns: argparse.Namespace) -> int:
+    """Turn change files on or off, or report on them."""
+    path = default_ledger_path()
+    this = sys.modules[__name__]
+    ok = True
+    if ns.action == "on":
+        lines = hyper_changes.turn_on(this, path)
+    elif ns.action == "off":
+        lines = hyper_changes.turn_off(this, path)
+    elif ns.action == "status":
+        lines = hyper_changes.status(this, path)
+    else:
+        lines, ok = hyper_changes.check(this, path)
+    for line in lines:
+        print(line)
+    return EXIT_OK if ok else EXIT_FINDINGS
 
 
 def _refuse_outbox(command: str) -> None:
@@ -2460,6 +2597,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = command("apply-review", cmd_apply_review, "apply a JSON review patch")
     p.add_argument("--patch", required=True, metavar="<json>", help="patch file")
     p.add_argument("--slice", required=True, metavar="<id>", help="slice id, e.g. S01a")
+    p.add_argument("--settles", metavar="a,b", help="open conflicts this review closes")
 
     p = command("mark", cmd_mark, "set node statuses")
     group = p.add_mutually_exclusive_group(required=True)
@@ -2485,6 +2623,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = command("repair-text", cmd_repair_text, "fold plain description scalars that break YAML")
     p.add_argument("--dry-run", action="store_true", help="print the diff only")
+
+    p = command("change-files", cmd_change_files, "keep a branch's ledger writes in files")
+    p.add_argument("action", choices=("on", "off", "status", "check"))
     return parser
 
 

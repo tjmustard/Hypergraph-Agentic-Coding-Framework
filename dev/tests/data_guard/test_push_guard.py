@@ -856,3 +856,30 @@ def test_the_deny_walk_at_n_2000_takes_at_most_10_seconds(tmp_path: Path) -> Non
     assert done.returncode == 0, out(done)
     assert "debug: deny walk" in out(done)
     assert wall <= 10, f"{wall:.1f}s\n{out(done)}"
+
+
+# ---- v0617 slice 06 (B53): the LFS notice with several pushed tips -----------------------------
+
+LFS_PUSH_LINE = (
+    "⚠️  LFS: this repo uses Git LFS; upload its objects with: git lfs push <remote> <branch>"
+)
+
+
+def test_t9_the_lfs_notice_prints_once_for_several_tips(tmp_path: Path) -> None:
+    """T9: four pushed tips, only one with a `filter=lfs` line: the notice is said once."""
+    repo = world(tmp_path)
+    repo.adopt()
+    repo.git("branch", "plain-a")
+    repo.git("checkout", "-q", "-b", "lfs", "main")
+    repo.write(".gitattributes", "*.bin filter=lfs diff=lfs merge=lfs -text\n")
+    repo.save(".gitattributes", message="lfs")
+    repo.git("checkout", "-q", "-b", "plain-b", "main")
+    repo.write("note.txt", "n\n")
+    repo.save("note.txt", message="note")
+    repo.git("checkout", "-q", "main")
+    refs = ["refs/heads/plain-a", "refs/heads/lfs", "refs/heads/plain-b", "refs/heads/main"]
+    done = repo.direct(*(repo.line(ref) for ref in refs))
+    assert done.returncode == 0, out(done)
+    assert out(done).count(LFS_PUSH_LINE) == 1, out(done)
+    done = repo.push("origin", "plain-a", "lfs", "plain-b", "main")
+    assert done.returncode == 0 and out(done).count(LFS_PUSH_LINE) == 1, out(done)

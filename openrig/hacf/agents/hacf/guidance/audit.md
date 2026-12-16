@@ -99,14 +99,19 @@ restore them byte for byte after. Never pass `--apply`: the builder flags the ra
   `spec/`). If `git ls-files --error-unmatch spec/compiled/architecture.yml` fails, read the file on
   disk; an empty `git show <sha>:spec/compiled/architecture.yml` proves nothing.
 
+With change files on, every node in the second command's `blast_radius` must be in the template. One
+that is missing was never flagged, and is a finding. For each conflict, compare `dropped` with the
+code, put what is still true into the patch, and name the conflict with `--settles`. If a node must
+be created, removed or given files again, that is a FAIL for the builder.
+
 ## Phase 3.5 — the lore gate: select, record, approve nothing
 
 ```sh
 python3 .agents/scripts/hyper_gates.py lore-check --slice <SID> --nodes <radius ids, comma-joined> --json
 ```
 
-(A legacy MiniPRD adds `--source <spec>`.) **Seats never approve, reject, retire, reopen or review
-lore** — those verbs are the person's, through `/hyper-lore-approve` or an interactive
+(A legacy MiniPRD adds `--source <spec>`.) **Seats never approve, reject, retire, reopen, review or supersede
+lore, and never run `apply-review`** — those verbs are the person's, through `/hyper-lore-approve` or an interactive
 `/hyper-audit` they run themselves. Rig seats launch under `builtin:yolo` (bypassPermissions), and
 in that mode the project's gate hook **denies** those verbs; if one is ever denied, report the
 denial to the lead and do not switch modes, rewrite the command or edit the lore files.
@@ -116,6 +121,11 @@ selected node run
 `python3 .agents/scripts/hyper_gates.py record --gate lore_decision_needed --slice <SID> --reason '<ID>'`,
 ask nothing, start no `approval-request`, and list the ids in your report for the person's batch.
 It does not fail the audit.
+
+With change files on, nobody decides on a branch. Report each pending proposal by its `change:` name
+and each record that would go stale, run the `lore_decision_needed` record for each, as the
+Autonomous line says, and go on. The person decides after the landing, in the lore pull request
+(hyper_pr.py lore --decide).
 
 ## Phase 4 — close the slice
 
@@ -151,6 +161,10 @@ Agentic-Framework: HACF v<version> (<mode>)
 the installed manifest if present, else `HACF_VERSION` in `HACF-install.sh`), read at commit time.
 `<mode>` is `OpenRig` for a seat of an OpenRig HACF team, `manual` for HACF skills used by hand. If either is unknown, leave that line off. When the Operating Notes hand you the slice commit
 itself, follow their steps exactly.
+
+With change files on, the review wrote change files too. They go into the commit that closes the
+slice. After that commit run `python3 .agents/scripts/hyper_ledger.py change-files check`. On exit 1
+the audit is not closed: name the files, and do not print `[AUDIT CLOSED]`.
 
 ## The loop record
 

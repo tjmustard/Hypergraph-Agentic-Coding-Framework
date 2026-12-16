@@ -76,6 +76,12 @@ releases:
   - version: "0.6.15"
     source: 209db8da3823b1dc8812ab7a253e2e68402e6ca4
     openrig_accepted: ["0.6.13", "0.7.16", "0.7.21", "0.7.23", "0.7.24", "0.7.26", "0.7.31"]
+  - version: "0.6.16"
+    source: 74eaacb31dd84f26aba171110e00516bc58b6a00
+    openrig_accepted: ["0.6.13", "0.7.16", "0.7.21", "0.7.23", "0.7.24", "0.7.26", "0.7.31", "0.7.32"]
+  - version: "0.6.17"
+    source: 3c2fbfa47585470d90a0bf3ce181d1fa308b48e2
+    openrig_accepted: ["0.6.13", "0.7.16", "0.7.21", "0.7.23", "0.7.24", "0.7.26", "0.7.31", "0.7.32"]
 exclude:
   # HACF's own development records (private).
   - path: lore/
@@ -279,4 +285,14 @@ allowlist:
     pattern: home-dir
     count: 2
     reason: "negative assertion: the templates, installer and watcher hold no home path"
+    versions: all
+  - path: docs/Token-Findings.md
+    pattern: home-dir
+    count: 1
+    reason: "documentation: the page names the scanner's generic home roots as literals; no user or real path"
+    versions: all
+  - path: docs/Token-Findings.md
+    pattern: users-dir
+    count: 1
+    reason: "documentation: the page names the scanner's generic home roots as literals; no user or real path"
     versions: all

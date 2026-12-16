@@ -1,0 +1,926 @@
+{
+ "broken_impact": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outbox>/000002-mark.json": "4c9376b1c5bcd26e",
+   "<outbox>/000003-mark.json": "19f833665ab10412",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "spec/compiled/architecture.yml": "a8f803f00fb99425",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 4,
+  "stderr": [
+   "spec/compiled/architecture.yml:2:1: YAML parse error: expected ',' or ']', but got '<stream end>'"
+  ],
+  "stdout": []
+ },
+ "broken_lore_validate": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outbox>/000002-mark.json": "4c9376b1c5bcd26e",
+   "<outbox>/000003-mark.json": "19f833665ab10412",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "spec/compiled/architecture.yml": "a8f803f00fb99425",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "warning: the ledger spec/compiled/architecture.yml does not load; component anchors unchecked [ledger_unavailable]",
+   "validate: ok"
+  ]
+ },
+ "broken_map": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outbox>/000002-mark.json": "4c9376b1c5bcd26e",
+   "<outbox>/000003-mark.json": "19f833665ab10412",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "spec/compiled/architecture.yml": "a8f803f00fb99425",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "([], [\"ledger not read (spec/compiled/architecture.yml:2:1: YAML parse error: expected ',' or ']', but got '<stream end>'); components not mapped\"])"
+  ]
+ },
+ "broken_show": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outbox>/000002-mark.json": "4c9376b1c5bcd26e",
+   "<outbox>/000003-mark.json": "19f833665ab10412",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "spec/compiled/architecture.yml": "a8f803f00fb99425",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 4,
+  "stderr": [
+   "spec/compiled/architecture.yml:2:1: YAML parse error: expected ',' or ']', but got '<stream end>'"
+  ],
+  "stdout": []
+ },
+ "broken_template": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outbox>/000002-mark.json": "4c9376b1c5bcd26e",
+   "<outbox>/000003-mark.json": "19f833665ab10412",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "spec/compiled/architecture.yml": "a8f803f00fb99425",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 4,
+  "stderr": [
+   "spec/compiled/architecture.yml:2:1: YAML parse error: expected ',' or ']', but got '<stream end>'"
+  ],
+  "stdout": []
+ },
+ "broken_updater": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outbox>/000002-mark.json": "4c9376b1c5bcd26e",
+   "<outbox>/000003-mark.json": "19f833665ab10412",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "spec/compiled/architecture.yml": "a8f803f00fb99425",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 1,
+  "stderr": [
+   "spec/compiled/architecture.yml:2:1: YAML parse error: expected ',' or ']', but got '<stream end>'"
+  ],
+  "stdout": []
+ },
+ "broken_updater_diff": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outbox>/000002-mark.json": "4c9376b1c5bcd26e",
+   "<outbox>/000003-mark.json": "19f833665ab10412",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "spec/compiled/architecture.yml": "a8f803f00fb99425",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 4,
+  "stderr": [
+   "spec/compiled/architecture.yml:2:1: YAML parse error: expected ',' or ']', but got '<stream end>'"
+  ],
+  "stdout": []
+ },
+ "broken_validate": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outbox>/000002-mark.json": "4c9376b1c5bcd26e",
+   "<outbox>/000003-mark.json": "19f833665ab10412",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "spec/compiled/architecture.yml": "a8f803f00fb99425",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 4,
+  "stderr": [],
+  "stdout": [
+   "error: spec/compiled/architecture.yml:2:1: YAML parse error: expected ',' or ']', but got '<stream end>' [parse_error]",
+   "validate: failed"
+  ]
+ },
+ "broken_validate_json": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outbox>/000002-mark.json": "4c9376b1c5bcd26e",
+   "<outbox>/000003-mark.json": "19f833665ab10412",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "spec/compiled/architecture.yml": "a8f803f00fb99425",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 4,
+  "stderr": [],
+  "stdout": [
+   "{",
+   "  \"ok\": false,",
+   "  \"parse_error\": \"spec/compiled/architecture.yml:2:1: YAML parse error: expected ',' or ']', but got '<stream end>'\"",
+   "}"
+  ]
+ },
+ "impact_bad_rev": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "spec/compiled/architecture.yml": "b8e9f0a1f62b80bf",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 2,
+  "stderr": [
+   "--from-diff no-such-rev: not a commit"
+  ],
+  "stdout": []
+ },
+ "impact_unknown": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "spec/compiled/architecture.yml": "b8e9f0a1f62b80bf",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 2,
+  "stderr": [
+   "impact --nodes: no such node(s): no_such_node"
+  ],
+  "stdout": []
+ },
+ "lore_init": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "0ce206a84b3c31c8",
+   "lore_hypergraph.yml": "dee2595f46789359",
+   "spec/compiled/architecture.yml": "d0e5a71f036022d9",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "init: wrote lore_hypergraph.yml, lore/MAP.md, lore/CANON.md"
+  ]
+ },
+ "lore_propose": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "spec/compiled/architecture.yml": "d0e5a71f036022d9",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "propose: ADR-0001 written (lore/ADRs/ADR-0001-keep-one-writer.md)"
+  ]
+ },
+ "lore_validate": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "spec/compiled/architecture.yml": "d0e5a71f036022d9",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "validate: ok"
+  ]
+ },
+ "lore_validate_removed": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "spec/compiled/architecture.yml": "b8e9f0a1f62b80bf",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "{",
+   "  \"ok\": true,",
+   "  \"strict\": false,",
+   "  \"errors\": [],",
+   "  \"warnings\": [",
+   "    {",
+   "      \"rule\": \"anchor_removed\",",
+   "      \"node\": \"ADR-0001\",",
+   "      \"detail\": \"exporter\",",
+   "      \"message\": \"anchor to removed component exporter (tombstoned in the ledger)\"",
+   "    }",
+   "  ],",
+   "  \"stale_review\": []",
+   "}"
+  ]
+ },
+ "map": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "69dc83f446617f32",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "(['component_ledger'], [])"
+  ]
+ },
+ "missing_impact": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outbox>/000002-mark.json": "4c9376b1c5bcd26e",
+   "<outbox>/000003-mark.json": "19f833665ab10412",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 2,
+  "stderr": [
+   "no ledger at spec/compiled/architecture.yml; create one with `python3 .agents/scripts/hyper_ledger.py init` or run /hyper-discover"
+  ],
+  "stdout": []
+ },
+ "missing_lore_validate": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outbox>/000002-mark.json": "4c9376b1c5bcd26e",
+   "<outbox>/000003-mark.json": "19f833665ab10412",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "warning: no ledger at spec/compiled/architecture.yml; component anchors unchecked [ledger_unavailable]",
+   "validate: ok"
+  ]
+ },
+ "missing_map": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outbox>/000002-mark.json": "4c9376b1c5bcd26e",
+   "<outbox>/000003-mark.json": "19f833665ab10412",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "([], ['no ledger at <tmp>/repo/spec/compiled/architecture.yml; components not mapped'])"
+  ]
+ },
+ "missing_show": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outbox>/000002-mark.json": "4c9376b1c5bcd26e",
+   "<outbox>/000003-mark.json": "19f833665ab10412",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 2,
+  "stderr": [
+   "no ledger at spec/compiled/architecture.yml; create one with `python3 .agents/scripts/hyper_ledger.py init` or run /hyper-discover"
+  ],
+  "stdout": []
+ },
+ "missing_template": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outbox>/000002-mark.json": "4c9376b1c5bcd26e",
+   "<outbox>/000003-mark.json": "19f833665ab10412",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 2,
+  "stderr": [
+   "no ledger at spec/compiled/architecture.yml; create one with `python3 .agents/scripts/hyper_ledger.py init` or run /hyper-discover"
+  ],
+  "stdout": []
+ },
+ "missing_updater": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outbox>/000002-mark.json": "4c9376b1c5bcd26e",
+   "<outbox>/000003-mark.json": "19f833665ab10412",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 1,
+  "stderr": [],
+  "stdout": [
+   "CRITICAL ERROR: Hypergraph not found at spec/compiled/architecture.yml",
+   "Create an empty ledger with `python3 .agents/scripts/hyper_ledger.py init`, or run /hyper-discover to build one from the codebase."
+  ]
+ },
+ "missing_updater_diff": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outbox>/000002-mark.json": "4c9376b1c5bcd26e",
+   "<outbox>/000003-mark.json": "19f833665ab10412",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 1,
+  "stderr": [
+   "CRITICAL ERROR: Hypergraph not found at <tmp>/repo/spec/compiled/architecture.yml",
+   "Create an empty ledger with `python3 .agents/scripts/hyper_ledger.py init`, or run /hyper-discover to build one from the codebase."
+  ],
+  "stdout": []
+ },
+ "missing_validate": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outbox>/000002-mark.json": "4c9376b1c5bcd26e",
+   "<outbox>/000003-mark.json": "19f833665ab10412",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 2,
+  "stderr": [
+   "no ledger at spec/compiled/architecture.yml; create one with `python3 .agents/scripts/hyper_ledger.py init` or run /hyper-discover"
+  ],
+  "stdout": []
+ },
+ "missing_validate_json": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outbox>/000002-mark.json": "4c9376b1c5bcd26e",
+   "<outbox>/000003-mark.json": "19f833665ab10412",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 2,
+  "stderr": [
+   "no ledger at spec/compiled/architecture.yml; create one with `python3 .agents/scripts/hyper_ledger.py init` or run /hyper-discover"
+  ],
+  "stdout": []
+ },
+ "new_node": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "spec/compiled/architecture.yml": "d0e5a71f036022d9",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "ensure-node exporter (new node): written"
+  ]
+ },
+ "outbox_diff": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outbox>/000002-mark.json": "4c9376b1c5bcd26e",
+   "<outbox>/000003-mark.json": "19f833665ab10412",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "spec/compiled/architecture.yml": "b8e9f0a1f62b80bf",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [
+   "mark: recorded as outbox entry <tmp>/outbox/000003-mark.json; ledger not written"
+  ],
+  "stdout": [
+   "nodes: [\"component_ledger\", \"ledger_validate\"]",
+   "blast_radius: [\"component_ledger\", \"ledger_validate\"]",
+   "unmapped: [\".agents/ledger/README.txt\", \"lore/ADRs/ADR-0001-keep-one-writer.md\", \"lore/CANON.md\", \"lore/MAP.md\", \"lore_hypergraph.yml\", \"spec/compiled/architecture.yml\", \"src/nobody.py\"]",
+   "lore_stale_candidates: []"
+  ]
+ },
+ "outbox_positional": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outbox>/000002-mark.json": "4c9376b1c5bcd26e",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "spec/compiled/architecture.yml": "b8e9f0a1f62b80bf",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [
+   "mark: recorded as outbox entry <tmp>/outbox/000001-mark.json; ledger not written",
+   "mark: recorded as outbox entry <tmp>/outbox/000002-mark.json; ledger not written"
+  ],
+  "stdout": [
+   "==================================================",
+   "HYPERGRAPH UPDATER: SUCCESS",
+   "==================================================",
+   "Target YAML: spec/compiled/architecture.yml",
+   "Nodes dirtied by direct execution: ['ledger_validate']",
+   "Total nodes needing review (Blast Radius): ['component_ledger', 'ledger_validate']",
+   "==================================================",
+   "AGENT INSTRUCTION: If you are the Builder Agent, your job is complete.",
+   "If you are the Auditor Agent, you must now semantically rewrite the",
+   "'outputs', 'inputs', and 'description' of these nodes based on the",
+   "new code, and return their state to 'clean'.",
+   "=================================================="
+  ]
+ },
+ "remove_anchored": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "spec/compiled/architecture.yml": "b8e9f0a1f62b80bf",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "remove-node exporter: written"
+  ]
+ },
+ "template_bad_status": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "spec/compiled/architecture.yml": "b8e9f0a1f62b80bf",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 2,
+  "stderr": [
+   "--status takes a comma-separated subset of clean, dirty, needs_review"
+  ],
+  "stdout": []
+ },
+ "template_clean": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "spec/compiled/architecture.yml": "b8e9f0a1f62b80bf",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "sample_system (clean): README.md",
+   "orchestration_layer (clean): src/",
+   "2 node(s); add --json for the template and patch schema"
+  ]
+ },
+ "unknown_positional": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outbox>/000001-mark.json": "70a712412650bf12",
+   "<outbox>/000002-mark.json": "4c9376b1c5bcd26e",
+   "<outbox>/000003-mark.json": "19f833665ab10412",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "spec/compiled/architecture.yml": "b8e9f0a1f62b80bf",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 1,
+  "stderr": [],
+  "stdout": [
+   "FATAL: Dirty node 'no_such_node' does not exist in hypergraph."
+  ]
+ },
+ "validate_against_file": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "spec/compiled/architecture.yml": "b8e9f0a1f62b80bf",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "validate: ok"
+  ]
+ },
+ "validate_against_ref": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "spec/compiled/architecture.yml": "b8e9f0a1f62b80bf",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "validate: ok"
+  ]
+ },
+ "validate_strict": {
+  "files": {
+   ".agents/ledger/README.txt": "bb0d657ecd182f37",
+   ".git/config": "unchanged",
+   ".git/hacf/locks/ledger.lock": "e3b0c44298fc1c14",
+   ".git/hacf/locks/lore.lock": "e3b0c44298fc1c14",
+   "<outside>/.fresh.yml.lock": "e3b0c44298fc1c14",
+   "<outside>/fresh.yml": "eddfa3d56670e71f",
+   "README.md": "32d7fec35313e187",
+   "lore/ADRs/ADR-0001-keep-one-writer.md": "8f05374e62ef4482",
+   "lore/CANON.md": "e3b0c44298fc1c14",
+   "lore/MAP.md": "d9ff64514118aa3c",
+   "lore_hypergraph.yml": "0405c1ecd29dcdc1",
+   "spec/compiled/architecture.yml": "b8e9f0a1f62b80bf",
+   "src/ledger.py": "b90f51b84e0fc151",
+   "src/ledger/validate.py": "fd1c2936e06bdc38",
+   "src/nobody.py": "798fa848f038dc3b"
+  },
+  "rc": 0,
+  "stderr": [],
+  "stdout": [
+   "validate --strict: ok"
+  ]
+ }
+}

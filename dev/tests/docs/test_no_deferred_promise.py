@@ -1,6 +1,6 @@
-"""No document promises a version for an item v0.6.6 to v0.6.16 deferred (OPR.0.6.6.1 to .16.1).
+"""No document promises a version for an item v0.6.6 to v0.6.17 deferred (OPR.0.6.6.1 to .17.1).
 
-The README and the CHANGELOG's `[Unreleased]` and `[0.6.16]` to `[0.6.6]` sections may name a
+The README and the CHANGELOG's `[Unreleased]` and `[0.6.17]` to `[0.6.6]` sections may name a
 deferred item but never pair one with a `v0.6.` or `v0.7.` version as a target.
 A "line" here is one bullet (a bullet and its wrapped continuation lines). Released sections
 (`[0.6.5]` and older) are history and are not scanned. `docs/ROADMAP.md` is deliberately not
@@ -156,6 +156,22 @@ DEFERRED = (
     re.compile(r"holding back other jobs as soon as", re.IGNORECASE),
     re.compile(r"refusing a job beside a running job", re.IGNORECASE),
     re.compile(r"team seats on the `agy` harness", re.IGNORECASE),
+    # v0.6.17's deferrals and carried items (OPR.0.6.17.1)
+    re.compile(r"revert of a landed pull request"),  # Known issue
+    re.compile(r"only one clone lands"),
+    re.compile(r"each `hacf/pr/` branch is created on the host"),
+    re.compile(r"typed password or passphrase"),
+    re.compile(r"symbolic link to a missing branch"),
+    re.compile(r"`landed \(merged\)` line"),
+    re.compile(r"put by hand under `\.agents/ledger/changes/`"),
+    re.compile(r"override that a seat committed"),  # Carried
+    re.compile(r"pins each row's commands"),
+    re.compile(r"each earlier landed branch once"),
+    re.compile(r"push as `hacf/pr/lore`"),
+    re.compile(r"not valid UTF-8 ending a ledger write"),
+    re.compile(r"node id that ends in a line break"),
+    re.compile(r"`--supersedes` names a record that does not exist"),
+    re.compile(r"naming the stray file"),
 )
 TARGET = re.compile(r"\bv0\.[67]\.\d+")
 
@@ -179,12 +195,12 @@ def _bullets(text: str) -> list[str]:
 
 
 def _changelog_sections() -> str:
-    """The `[Unreleased]` and `[0.6.16]` to `[0.6.6]` sections of the CHANGELOG."""
+    """The `[Unreleased]` and `[0.6.17]` to `[0.6.6]` sections of the CHANGELOG."""
     text = CHANGELOG.read_text(encoding="utf-8")
     start = text.index("## [Unreleased]")
     end = text.index("## [0.6.5]")
     section = text[start:end]
-    assert all(f"## [0.6.{n}]" in section for n in (16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6))
+    assert all(f"## [0.6.{n}]" in section for n in (17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6))
     return section
 
 

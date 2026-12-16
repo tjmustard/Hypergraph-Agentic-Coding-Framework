@@ -295,6 +295,12 @@ Importers, merges and maintenance (S05b; R10, R22.6, R25.3):
   `merge.hacf-generated.*` and the `merge-drivers` managed block of
   `$(git rev-parse --git-common-dir)/info/attributes`; idempotent; never a .gitattributes.
 - index, init, import, renumber and install-drivers are refused under HACF_OUTBOX (exit 4).
+
+Change files (`hyper_ledger.py change-files on`; hyper_changes.py). With the mode on, `propose`
+and `stale` write a change file instead of the graph (a proposal gets its id when the branch
+lands, and links to another one as `change:<producer>/<file>`), the commands in
+DECISION_COMMANDS run only on the base branch, or on a lore branch when there is a remote
+(exit 5 elsewhere), and `list`, `show` and lore-check name what waits (`pending_stale`).
 """
 
 from __future__ import annotations
@@ -310,6 +316,7 @@ import html
 import io
 import json
 import os
+import posixpath
 import re
 import secrets
 import shlex
@@ -325,6 +332,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, NamedTuple, TextIO
 
 import _runtime
+import hyper_changes
 import hyper_ledger
 import hyper_openrig
 import hyper_scope
@@ -364,6 +372,20 @@ CLOCK_SKEW = timedelta(seconds=5)  # a ticket created this far in the future sti
 OUTBOX_ENV = hyper_ledger.OUTBOX_ENV
 OUTBOX_TOOL = "hyper_lore"
 OUTBOX_OPS = ("propose", "note", "stale")
+# Every command is in one set (change files, MiniPRD 0617-04 MR 3). With the mode on:
+DECISION_COMMANDS = (  # they write the graph, its index or its approval state: one place only
+    "approval-request", "approve", "reject", "retire", "reopen", "review", "supersede",
+    "apply-review", "sync", "index", "resolve-anchors", "import", "init", "renumber",
+    "apply-outbox",
+)  # fmt: skip
+CHANGE_FILE_COMMANDS = ("propose", "stale")  # they record a change file
+DIRECT_COMMANDS = (  # they write, but neither the graph nor a decision: everywhere
+    "note", "approval-cancel", "review-page", "install-drivers", "merge-driver",
+    "merge-generated",
+)  # fmt: skip
+READ_COMMANDS = (
+    "validate", "show", "list", "consolidate", "graph", "preflight", "review-check",
+)  # fmt: skip
 AUTONOMOUS_ENV = "HACF_AUTONOMOUS"
 SLICE_ENV = "HACF_SLICE"
 RUN_ID_ENV = "HACF_RUN_ID"
@@ -993,7 +1015,7 @@ def read_ledger_view(top: Path) -> LedgerView:
     if not path.is_file():
         return LedgerView(None, set(), f"no ledger at {hyper_ledger.LEDGER_REL}")
     try:
-        _, data = hyper_ledger.load_ledger(path)
+        _, data = hyper_changes.load_view(hyper_ledger, path)  # a branch's own nodes count
     except hyper_ledger.LedgerError:
         return LedgerView(None, set(), f"the ledger {hyper_ledger.LEDGER_REL} does not load")
     return LedgerView(set(hyper_ledger.node_index(data)), hyper_ledger.removed_ids(data), None)
@@ -1712,6 +1734,85 @@ def write_graph(
 
 
 # ---------------------------------------------------------------------------
+# Change files (hyper_changes.py)
+# ---------------------------------------------------------------------------
+
+
+@contextlib.contextmanager
+def _ledger_errors() -> Iterator[None]:
+    """Re-raise the ledger's errors (the mode's refusals) as this module's, keeping the code."""
+    try:
+        yield
+    except hyper_ledger.LedgerError as exc:
+        error = Refused(str(exc), list(getattr(exc, "details", ())))
+        error.code = exc.code
+        raise error from None
+
+
+def _changes_on(top: Path) -> bool:
+    """Return True when lore writes are change files here; refuse a mode that is unknown."""
+    with _ledger_errors():
+        return hyper_changes.lore_mode(hyper_ledger, top / hyper_ledger.LEDGER_REL)
+
+
+def _reading_changes(top: Path) -> bool:
+    return hyper_changes.lore_reading(hyper_ledger, top / hyper_ledger.LEDGER_REL)
+
+
+def waiting_lore(top: Path, data: dict | None) -> hyper_changes.LoreWaiting | None:
+    """Return what waits, for a reader of the graph data; None when change files are off."""
+    if not _reading_changes(top):
+        return None
+    with _ledger_errors():
+        return hyper_changes.lore_waiting(hyper_ledger, top, data)
+
+
+def _record_change(top: Path, op: str, args: dict, at: str) -> Path | None:
+    """Write args as a change file when the mode is on, else return None.
+
+    The mode is read without the lock first, so that direct mode takes none, and again under
+    the ledger lock.
+    """
+    ledger = top / hyper_ledger.LEDGER_REL
+    if not _changes_on(top):
+        return None
+    with _ledger_errors(), hyper_ledger.ledger_lock(ledger):
+        if not hyper_changes.lore_mode(hyper_ledger, ledger):
+            return None
+        return hyper_changes.record_lore(
+            hyper_ledger, ledger, op, args, slice_id=os.environ.get(SLICE_ENV) or None, at=at
+        )
+
+
+def _own_change_path(path: str) -> bool:
+    folder = hyper_changes.CHANGES_DIR
+    norm = posixpath.normpath(path)
+    return norm == folder or norm.startswith(f"{folder}/")
+
+
+def _preview_stale(top: Path, args: dict) -> list[str]:
+    """Return the records of this checkout that the mark would make stale; write nothing."""
+    _, data = read_graph(top)
+    return _mark_stale(copy.deepcopy(data), _stale_selector(args))
+
+
+def _wait_until_landed(command: str) -> None:
+    """With change files on, let a decision command run only where its commit can be landed."""
+    if command not in DECISION_COMMANDS:
+        return
+    try:
+        top = repo_top()
+    except UsageError:
+        return  # the command reports it
+    if not _changes_on(top):
+        return
+    with _ledger_errors():
+        why = hyper_changes.lore_refusal(hyper_ledger, top / hyper_ledger.LEDGER_REL)
+    if why:
+        raise Conflict(f"{command}: {why}")
+
+
+# ---------------------------------------------------------------------------
 # Outbox
 # ---------------------------------------------------------------------------
 
@@ -2038,7 +2139,8 @@ def do_note(top: Path, args: dict) -> str:
     target, heading = _note_target(top, args)
     line = note_line(args)
     with lore_lock(top):
-        if not graph_path(top).exists():  # clarifying question 4: note creates the graph too
+        # clarifying question 4: note creates the graph too, except with change files on
+        if not graph_path(top).exists() and not _reading_changes(top):
             _cas_write(graph_path(top), None, dump_graph(empty_graph()))
             _after_write(top, empty_graph())
         if target.is_symlink() or not target.is_file():
@@ -2107,7 +2209,12 @@ def stale_from_impact(node_ids: list[str], changed_paths: list[str]) -> list[str
     try:
         found = hyper_ledger.repo_toplevel(Path.cwd())
         top = found.resolve() if found is not None else None
-        if top is None or not graph_path(top).exists():
+        if top is None:
+            return []
+        outbox = outbox_dir()
+        if outbox is None and _reading_changes(top):
+            return _record_impact(top, node_ids, changed_paths)
+        if not graph_path(top).exists():
             return []
         args = {
             "nodes": [str(item) for item in node_ids if hyper_ledger.ID_RE.match(str(item))],
@@ -2116,7 +2223,6 @@ def stale_from_impact(node_ids: list[str], changed_paths: list[str]) -> list[str
         }
         if not args["nodes"] and not args["files"]:
             return []
-        outbox = outbox_dir()
         if outbox is not None:
             marked = stale_candidates(node_ids, changed_paths)
             if marked:
@@ -2124,6 +2230,40 @@ def stale_from_impact(node_ids: list[str], changed_paths: list[str]) -> list[str
             return marked
         return do_stale(top, args)[0]
     except Exception as exc:  # the updater must never fail because of lore
+        print(f"warning: hyper_lore.stale_from_impact: {exc}", file=sys.stderr)
+        return []
+
+
+def _record_impact(top: Path, node_ids: list[str], changed_paths: list[str]) -> list[str]:
+    """The hook with change files on: always record the mark; return the candidates here."""
+    files = [str(item) for item in changed_paths if str(item).strip()]
+    args = {
+        "nodes": [str(item) for item in node_ids if hyper_ledger.ID_RE.match(str(item))],
+        "files": [item for item in files if not _own_change_path(item)],
+        "reason": "impact",
+    }
+    if not args["nodes"] and not args["files"]:
+        return []
+    try:
+        path = _record_change(top, "stale", args, _runtime.utc_now_iso())
+        if path is None:  # the mode was turned off meanwhile
+            return do_stale(top, args)[0]
+    except Exception as exc:
+        command = ["python3", ".agents/scripts/hyper_lore.py", "stale"]
+        for flag in ("nodes", "files"):
+            if args[flag]:
+                command += [f"--{flag}", ",".join(args[flag])]
+        line = shlex.join([*command, "--reason", "impact"])
+        line = line if line.isprintable() else hyper_changes._printable(line)
+        print(
+            f"warning: hyper_lore.stale_from_impact: {exc}; record the mark with: {line}",
+            file=sys.stderr,
+        )
+        return []
+    print(f"stale: recorded as change file {path.as_posix()}", file=sys.stderr)
+    try:
+        return _preview_stale(top, args)
+    except Exception as exc:  # the mark is recorded; only the names are missing
         print(f"warning: hyper_lore.stale_from_impact: {exc}", file=sys.stderr)
         return []
 
@@ -7047,14 +7187,18 @@ def cmd_validate(ns: argparse.Namespace) -> int:
 
 def cmd_show(ns: argparse.Namespace) -> int:
     """Print one node, with its binding flag."""
-    _, data = read_graph(repo_top())
+    top = repo_top()
+    _, data = read_graph(top)
     if data is None:
         print(NO_GRAPH)
         return EXIT_OK
     node = node_map(data).get(ns.id)
     if node is None:
         raise UsageError(f"no lore node {ns.id}")
-    print(dump_graph(_with_binding(node)), end="")
+    row = _with_binding(node)
+    if (waiting := waiting_lore(top, data)) is not None:
+        row["pending_stale"] = waiting.touched.get(str(node.get("id")), [])
+    print(dump_graph(row), end="")
     if LORE_CONSOLIDATE and node.get("context") == "consolidation":
         index = node_map(data)
         listed = [
@@ -7071,18 +7215,25 @@ def cmd_list(ns: argparse.Namespace) -> int:
         raise UsageError(CONSOLIDATE_OFF)
     top = repo_top()
     _, data = read_graph(top)
+    waiting = waiting_lore(top, data)
+    touched = {} if waiting is None else waiting.touched
+    proposals = None
+    if waiting is not None:
+        proposals = f"{len(waiting.proposals)} proposal(s) get their ids when they land"
     if data is None:
         if ns.json:
             print("[]")
             print(NO_GRAPH, file=sys.stderr)
         else:
             print(NO_GRAPH)
+        if proposals:
+            print(proposals, file=sys.stderr if ns.json else sys.stdout)
         return EXIT_OK
     nodes = [
         node
         for node in nodes_of(data)
         if (ns.status is None or node.get("status") == ns.status)
-        and (not ns.stale or node.get("stale") is True)
+        and (not ns.stale or node.get("stale") is True or str(node.get("id")) in touched)
         and (ns.superseded_by is None or node.get("superseded_by") == ns.superseded_by)
     ]
     commits: dict[str, str] = {}
@@ -7097,8 +7248,12 @@ def cmd_list(ns: argparse.Namespace) -> int:
                 row["apply_review_batch"] = batch
             if ns.with_commit:
                 row["canon_commit"] = commits.get(str(node.get("id")))
+            if waiting is not None:
+                row["pending_stale"] = touched.get(str(node.get("id")), [])
             rows.append(row)
         print(json.dumps(rows, indent=2))
+        if proposals:
+            print(proposals, file=sys.stderr)
         return EXIT_OK
     for node in nodes:
         nid = str(node.get("id"))
@@ -7112,6 +7267,12 @@ def cmd_list(ns: argparse.Namespace) -> int:
         if ns.with_commit:
             columns.append(commits.get(nid, "-") if node.get("status") == "CANON" else "-")
         print(" ".join(columns + [str(node.get("title"))]))
+    for node in nodes:
+        if marks := touched.get(str(node.get("id"))):
+            nid = hyper_changes._printable(str(node.get("id")))
+            print(f"pending stale: {nid} ({', '.join(marks)})")
+    if proposals:
+        print(proposals)
     return EXIT_OK
 
 
@@ -7174,6 +7335,10 @@ def cmd_propose(ns: argparse.Namespace) -> int:
         body = _read_text(Path(ns.body_file))
     except OSError as exc:
         raise UsageError(f"--body-file {ns.body_file} is not readable ({exc})") from None
+    links = {"relates_to": _split(ns.relates_to), "supersedes": _split(ns.supersedes)}
+    changes = []  # change:<producer>/<name>: a link to a proposal, only with change files on
+    if outbox_dir() is None and _has_change_links(links):
+        changes = [i for items in links.values() for i in items if i.startswith("change:")]
     args = normalize_propose(
         {
             "type": ns.type,
@@ -7184,8 +7349,8 @@ def cmd_propose(ns: argparse.Namespace) -> int:
             "anchors_symbols": _split(ns.anchors_symbols),
             "planned_components": _split(ns.planned_components),
             "planned_files": _split(ns.planned_files),
-            "relates_to": _split(ns.relates_to),
-            "supersedes": _split(ns.supersedes),
+            "relates_to": [i for i in links["relates_to"] if i not in changes],
+            "supersedes": [i for i in links["supersedes"] if i not in changes],
             "source": ns.source,
             "context": ns.context,
             "created_at": _runtime.utc_now_iso(),
@@ -7196,8 +7361,36 @@ def cmd_propose(ns: argparse.Namespace) -> int:
     if outbox is not None:
         _recorded("propose", write_outbox_entry(outbox, "propose", args))
         return EXIT_OK
-    print(do_propose(repo_top(), args).label)
+    top = repo_top()
+    if changes:
+        for key, items in links.items():
+            for item in items:
+                if item in changes and not hyper_changes.is_proposal(top, item):
+                    raise UsageError(f"{key}: {item!r} is not a proposal in this checkout")
+            args[key] = items
+    path = _record_change(top, "propose", args, args["created_at"])
+    if path is not None:
+        name = path.relative_to(hyper_changes.CHANGES_DIR).with_suffix("").as_posix()
+        print(
+            f"propose: recorded as change file {path.as_posix()}; it gets its id when the "
+            f"branch lands. Until then name it change:{name}"
+        )
+        return EXIT_OK
+    if changes:  # turned off since the links were read
+        raise Conflict("propose: change files were turned off meanwhile; run it again")
+    print(do_propose(top, args).label)
     return EXIT_OK
+
+
+def _has_change_links(links: dict[str, list[str]]) -> bool:
+    """Return True when a link names a proposal and change files are on here."""
+    if not any(item.startswith("change:") for items in links.values() for item in items):
+        return False
+    try:
+        top = repo_top()
+    except UsageError:
+        return False  # the normalizer refuses the link, as it always did
+    return _changes_on(top)
 
 
 def cmd_note(ns: argparse.Namespace) -> int:
@@ -7241,7 +7434,25 @@ def cmd_stale(ns: argparse.Namespace) -> int:
     if outbox is not None:
         _recorded("stale", write_outbox_entry(outbox, "stale", args))
         return EXIT_OK
-    _, result = do_stale(repo_top(), args)
+    top = repo_top()
+    if _changes_on(top):
+        kept = [item for item in args["files"] if not _own_change_path(item)]
+        if not args["nodes"] and not kept:
+            print("stale: nothing to record (the files named are change files)")
+            return EXIT_OK
+        mark = {**args, "files": kept}
+        path = _record_change(top, "stale", mark, _runtime.utc_now_iso())
+        if path is not None:
+            line = f"stale: recorded as change file {path.as_posix()}"
+            try:
+                if marked := _preview_stale(top, mark):
+                    names = ", ".join(map(hyper_changes._printable, marked))
+                    line += f" (would mark stale: {names})"
+            except Exception as exc:  # the mark is recorded; only the names are missing
+                print(f"warning: stale: no record is named: {exc}", file=sys.stderr)
+            print(line)
+            return EXIT_OK
+    _, result = do_stale(top, args)
     _print_result(result, "stale")
     return EXIT_OK
 
@@ -7809,6 +8020,7 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as exc:  # argparse: --help (0) or a usage error (2)
         return exc.code if isinstance(exc.code, int) else EXIT_USAGE
     try:
+        _wait_until_landed(ns.command)
         return ns.handler(ns)
     except LoreError as exc:
         _report(exc)

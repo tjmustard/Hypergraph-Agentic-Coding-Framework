@@ -154,6 +154,10 @@ git ls-files --error-unmatch spec/compiled/architecture.yml >/dev/null 2>&1 \
   the auditor reads carries the blast radius.
 - **Untracked** — do not add it and never `git add -f`; say in your handoff that the ledger change
   is working-tree only.
+- **Change files** (`python3 .agents/scripts/hyper_ledger.py change-files status` says `on`): the same
+  commands write files under `.agents/ledger/changes/` and leave the ledger alone. Stage the new ones
+  by name with the slice. Never edit, rename or delete one that is committed: run the command again
+  to correct it.
 
 ## Verify by effect, then commit
 

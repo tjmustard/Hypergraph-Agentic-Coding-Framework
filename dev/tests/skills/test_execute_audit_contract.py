@@ -335,3 +335,111 @@ def test_gates_lore_check_selection(tmp_git_repo: GitRepo) -> None:
     proc = run_gates(["lore-check", "--slice", "S99", "--json"], tmp_git_repo.path)
     assert proc.returncode == 0, proc.stderr
     assert json.loads(proc.stdout) == []
+
+
+# -- change files (v0617 slice 05, T2) ------------------------------------------------------------
+
+EXECUTE_GUIDANCE = REPO_ROOT / "openrig/hacf/agents/hacf/guidance/execute.md"
+AUDIT_GUIDANCE = REPO_ROOT / "openrig/hacf/agents/hacf/guidance/audit.md"
+PROTOCOL = REPO_ROOT / "openrig/hacf/startup/protocol.md"
+STATUS_COMMAND = "python3 .agents/scripts/hyper_ledger.py change-files status"
+CHECK_COMMAND = "python3 .agents/scripts/hyper_ledger.py change-files check"
+LEDGER_SCRIPT = SCRIPTS_DIR / "hyper_ledger.py"
+
+
+def flat_of(path: Path) -> str:
+    """Return a file's text with every run of whitespace as one space."""
+    return re.sub(r"\s+", " ", text_of(path))
+
+
+def block_after(text: str, marker: str) -> str:
+    """Return the text from `marker` to the end of its paragraph or bullet, whitespace flattened."""
+    start = text.index(marker)
+    end = re.search(r"\n\s*\n|\n\s*(?:[-*] |\d+\. |#)", text[start + len(marker) :])
+    stop = start + len(marker) + end.start() if end else len(text)
+    return re.sub(r"\s+", " ", text[start:stop])
+
+
+def test_execute_skill_stages_change_files_with_the_slice() -> None:
+    """Step 7 ends with one bullet: stage change files by name, never edit a committed one."""
+    step = [s for s in steps_of(text_of(EXECUTE)) if s.startswith("7. ")]
+    assert len(step) == 1
+    bullets = [
+        b for b in re.split(r"\n(?=   - )", step[0]) if b.startswith("   - **Change files**")
+    ]
+    assert len(bullets) == 1
+    assert step[0].rstrip().endswith(bullets[0].rstrip()), "the bullet is the last of step 7"
+    bullet = re.sub(r"\s+", " ", bullets[0])
+    assert f"`{STATUS_COMMAND}` says `on`" in bullet
+    assert "under `.agents/ledger/changes/` and leave the ledger alone" in bullet
+    assert "Stage the new ones by name with the slice" in bullet
+    assert "Never edit, rename or delete one that is committed: run the command again" in bullet
+
+
+def test_execute_guidance_has_the_same_third_bullet() -> None:
+    """execute.md: a third bullet under 'Stage the ledger, or leave it'."""
+    text = text_of(EXECUTE_GUIDANCE)
+    section = text.split("## Stage the ledger, or leave it", 1)[1].split("\n## ", 1)[0]
+    bullets = re.findall(r"^- \*\*.*?(?=^- \*\*|\Z)", section, flags=re.M | re.S)
+    assert len(bullets) == 3
+    third = re.sub(r"\s+", " ", bullets[2])
+    assert third.startswith("- **Change files**")
+    assert f"`{STATUS_COMMAND}` says `on`" in third
+    assert "Stage the new ones by name with the slice" in third
+    assert "Never edit, rename or delete one that is committed" in third
+
+
+@pytest.mark.parametrize("path", [AUDIT, AUDIT_GUIDANCE], ids=["skill", "guidance"])
+def test_audit_text_covers_change_files_in_three_phases(path: Path) -> None:
+    """Phase 3, 3.5 and 4 each hold one block that begins 'With change files on'."""
+    text = text_of(path)
+    assert text.count("With change files on") == 3
+    three = block_after(text, "With change files on, every node")
+    assert "second command's `blast_radius`" in three
+    assert "must be in the template" in three
+    assert "was never flagged, and is a finding" in three
+    assert "compare `dropped` with the code" in three
+    assert "name the conflict with `--settles`" in three
+    assert "created, removed or given files again, that is a FAIL for the builder" in three
+    gate = block_after(text, "With change files on, nobody decides on a branch")
+    assert "by its `change:` name" in gate
+    assert "`lore_decision_needed` record for each" in gate
+    sentence = "The person decides after the landing, in the lore pull request "
+    sentence += "(hyper_pr.py lore --decide)."
+    assert sentence in " ".join(gate.split())
+    assert "The person decides on the base branch" not in text
+    close = block_after(text, "With change files on, the review wrote change files too")
+    assert "commit that closes the slice" in close
+    assert f"`{CHECK_COMMAND}`" in close
+    assert "On exit 1 the audit is not closed: name the files" in close
+    assert "do not print `[AUDIT CLOSED]`" in close
+
+
+def test_the_change_files_commands_of_the_text_exist() -> None:
+    """The two commands the new text gives are subcommands of the shipped script."""
+    help_text = subprocess.run(
+        [sys.executable, str(LEDGER_SCRIPT), "change-files", "--help"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    for command in (STATUS_COMMAND, CHECK_COMMAND):
+        assert command.rsplit(" ", 1)[1] in help_text
+
+
+def test_legacy_fences_do_not_mention_change_files() -> None:
+    """The legacy walkthrough is unchanged: the new text sits outside its fences."""
+    for path in (EXECUTE, AUDIT):
+        assert not [c for c in legacy_commands(path) if "change-files" in c], path.name
+
+
+def test_protocol_names_a_proposal_by_its_change_path() -> None:
+    """protocol.md, 'Lore': the one sentence."""
+    sentence = (
+        "With change files on, a proposal has no id until its branch lands; "
+        "name it by its change: path."
+    )
+    text = flat_of(PROTOCOL)
+    assert text.count(sentence) == 1
+    lore = text.split("## Lore", 1)[1].split(" ## ", 1)[0]
+    assert sentence in lore

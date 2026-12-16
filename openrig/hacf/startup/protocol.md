@@ -242,11 +242,12 @@ first dispatch as `Base`, which is the same commit the builder records as `Start
 ## Lore
 
 Lore is the project's decision record (`lore/MAP.md`, `lore_hypergraph.yml`). Seats **propose**
-lore (`hyper_lore.py propose`, `note`, `stale`) and **never** approve, reject, retire, reopen or
-review it: that is the person's, through `/hyper-lore-approve` or `/hyper-audit` Phase 3.5.
+lore (`hyper_lore.py propose`, `note`, `stale`) and **never** approve, reject, retire, reopen, review or
+supersede it, and never run `apply-review`: that is the person's, through `/hyper-lore-approve` or `/hyper-audit` Phase 3.5.
 Under `builtin:yolo` (bypassPermissions) the project's gate hook denies those verbs. When it
 denies one, report the denial to the lead; never switch modes, rewrite the command or edit the
 lore files to get around it.
+With change files on, a proposal has no id until its branch lands; name it by its change: path.
 
 ## Defaults learned the hard way
 
@@ -308,3 +309,5 @@ boundary.
 - Never run `hypergraph_updater.py` except where your role file says you may; it writes.
 - Never answer another seat's prompt, and never push or publish without the person's own
   word for that specific work.
+- With change files on, never run a `hyper_pr.py` command other than `check` and `status`:
+  opening, landing and lore decisions are the person's, in their own terminal.

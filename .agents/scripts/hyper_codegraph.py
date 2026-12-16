@@ -93,6 +93,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 import _runtime
+import hyper_changes
 import hyper_ledger
 
 try:
@@ -1085,7 +1086,7 @@ def map_components(
     if not ledger.is_file():
         return [], [f"no ledger at {ledger}; components not mapped"]
     try:
-        _, data = hyper_ledger.load_ledger(ledger)
+        _, data = hyper_changes.load_view(hyper_ledger, ledger)
     except hyper_ledger.LedgerError as exc:
         return [], [f"ledger not read ({exc}); components not mapped"]
     ids, _ = hyper_ledger.map_paths(data, paths)

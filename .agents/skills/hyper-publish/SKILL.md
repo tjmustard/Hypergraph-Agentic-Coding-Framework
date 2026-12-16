@@ -36,6 +36,12 @@ If settings.json is already configured, this step skips silently.
 
 ---
 
+### Step 0b — Change files (run this before Step 1)
+
+Run `python3 .agents/scripts/hyper_ledger.py change-files status`. When it says `on`, stop, push nothing, and say: `This project lands by pull request: commit on your branch, then run hyper_pr.py open in your own terminal.`
+
+---
+
 ### Step 1 — Parse Arguments
 
 Read the `$ARGUMENTS` string.
