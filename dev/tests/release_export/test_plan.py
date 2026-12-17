@@ -24,6 +24,7 @@ from test_gate import (
     build_both,
     make_gate_world,
     run_gate,
+    uv_shim,  # noqa: F401 - autouse: step 14's `uv` shim applies to these gate runs too
     write_digests,
 )
 
@@ -140,8 +141,9 @@ def test_plan_verify_push_line_runs_as_printed(gated) -> None:
         f"{shlex.quote(sys.executable)} {shlex.quote(str(TOOL))} --repo {shlex.quote(str(gw.src))}"
     )
     tool += f" --profile {shlex.quote(str(profile))} "
-    proc = subprocess.run(line.replace(prefix, tool, 1), shell=True, cwd=gw.src,
-                          capture_output=True, text=True, check=False)  # fmt: skip
+    proc = subprocess.run(  # noqa: S602  the test runs the printed line through a shell, as printed
+        line.replace(prefix, tool, 1), shell=True, cwd=gw.src, capture_output=True, text=True
+    )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert all(ln.startswith("ok   ") for ln in proc.stdout.splitlines()), proc.stdout
 

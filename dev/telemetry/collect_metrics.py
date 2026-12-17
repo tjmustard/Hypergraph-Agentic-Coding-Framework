@@ -361,8 +361,8 @@ def read_db(
         # without a lane column every row is a context row
         lane_column = "lane" if has_lane else "'context'"
         query = (
-            f"SELECT seat_session, captured_at, {native}, {lane_column} FROM usage_samples "
-            "WHERE seat_session LIKE ? ESCAPE '\\'"
+            f"SELECT seat_session, captured_at, {native}, {lane_column} "  # noqa: S608  fixed names
+            "FROM usage_samples WHERE seat_session LIKE ? ESCAPE '\\'"
         )
         missing_ids: dict[str, int] = {}
         for seat, captured, native_id, lane in conn.execute(query, (pattern,)):
@@ -396,7 +396,10 @@ def read_db(
     if "session_name" in ctx:
         view.seat_source = True
         cols = [c for c in ("session_name", "session_id", "transcript_path") if c in ctx]
-        query = f"SELECT {', '.join(cols)} FROM context_usage WHERE session_name LIKE ? ESCAPE '\\'"
+        query = (
+            f"SELECT {', '.join(cols)} FROM context_usage "  # noqa: S608  fixed names
+            "WHERE session_name LIKE ? ESCAPE '\\'"
+        )
         for row in conn.execute(query, (pattern,)):
             record = dict(zip(cols, row))
             seat = record["session_name"]
@@ -416,7 +419,7 @@ def read_db(
         if not gaps:
             view.seat_source = True
             query = (
-                f"SELECT {', '.join(SESSION_COLUMNS)} FROM sessions "
+                f"SELECT {', '.join(SESSION_COLUMNS)} FROM sessions "  # noqa: S608  fixed names
                 "WHERE session_name LIKE ? ESCAPE '\\'"
             )
             for seat, kind, token, created, last_seen in conn.execute(query, (pattern,)):

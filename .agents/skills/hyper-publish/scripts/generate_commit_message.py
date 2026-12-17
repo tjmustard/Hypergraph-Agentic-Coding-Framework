@@ -21,9 +21,9 @@ from pathlib import Path
 
 
 def run_cmd(cmd, cwd="."):
-    """Run shell command and return output, or None on error."""
+    """Run an argument list, with no shell, and return its output, or None on error."""
     try:
-        result = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True, timeout=5)
+        result = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=5)
         return result.stdout.strip() if result.returncode == 0 else None
     except (subprocess.TimeoutExpired, FileNotFoundError):
         return None
@@ -97,7 +97,7 @@ def parse_changelog_best_block(changelog_path):
 
 def infer_style_from_recent_commits():
     """Analyze recent commits to infer style (Release, feat:, imperative, etc)."""
-    logs = run_cmd("git log --oneline -10")
+    logs = run_cmd(["git", "log", "--oneline", "-10"])
     if not logs:
         return "imperative"  # Default fallback
 
@@ -123,7 +123,7 @@ def infer_style_from_recent_commits():
 
 def extract_changed_paths():
     """Get list of changed files for scope hints."""
-    paths = run_cmd("git diff --name-only HEAD")
+    paths = run_cmd(["git", "diff", "--name-only", "HEAD"])
     if not paths:
         return []
     return paths.split("\n")
@@ -208,7 +208,7 @@ def main():
     """Main entry point."""
     try:
         # Verify git repo
-        if not run_cmd("git rev-parse --git-dir"):
+        if not run_cmd(["git", "rev-parse", "--git-dir"]):
             print(json.dumps({"error": "not a git repository"}), file=sys.stderr)
             sys.exit(1)
 

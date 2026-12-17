@@ -61,6 +61,7 @@ import _runtime
 import hyper_changes
 import hyper_executors as hx
 import hyper_ledger
+import hyper_scans
 import hyper_spec
 from hyper_failures import FailureType, RetryPolicy, classify
 
@@ -99,13 +100,9 @@ BASE_FILES = (
     hx.GATE_HOOK_REL,  # stdlib only, so it needs no imports copied beside it
 )
 HOOKS = ("pre-commit", "commit-msg")
-# R20.4: shapes the scan looks for on the added lines of a slice diff (never printed).
-CREDENTIAL_SHAPES = (
-    ("an AWS access key id", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
-    ("a PEM private-key header", re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----")),
-    ("an Anthropic key", re.compile(r"sk-ant-[A-Za-z0-9_-]{8,}")),
-    ("a GitHub token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,})")),
-)
+# R20.4: the shapes the scan looks for on the added lines of a slice diff (never printed) live in
+# hyper_scans.py with the walker over added lines; these names stay for callers and tests.
+CREDENTIAL_SHAPES = hyper_scans.CORE_SHAPES
 DURATION_RE = re.compile(r"^(\d+)([dhm])$")
 DEFAULT_FLAGS: dict[str, Any] = {
     "executor": "claude-cli",
@@ -1444,7 +1441,7 @@ def oracle_env(environ: dict, autonomy: dict, kind: str, *, sandboxed: bool) -> 
     )
     env["HOME"] = environ.get("HOME") or os.path.expanduser("~")
     if sandboxed:
-        env["TMPDIR"] = "/tmp"
+        env["TMPDIR"] = "/tmp"  # noqa: S108  the sandbox's own private /tmp (bwrap --tmpfs)
     env["UV_NO_CACHE"] = "1"
     return env
 
@@ -1480,7 +1477,7 @@ def bwrap_argv(
     home = _venv_home(worktree)
     if home:
         readonly.append(str(Path(home).parent))
-    out = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--tmpfs", "/tmp"]
+    out = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--tmpfs", "/tmp"]  # noqa: S108  the sandbox's own private /tmp (bwrap --tmpfs)
     out += ["--tmpfs", env["HOME"]]
     for path in readonly:
         out += ["--ro-bind", path, path]
@@ -1595,45 +1592,14 @@ def scope_check(paths: list[str], item: Slice, plan: list[Slice], config: dict) 
 def credential_hits(diff: str) -> list[str]:
     """Return '<file>:<line>: <shape>' per credential shape on an added line of a -U0 diff.
 
-    The report never holds the matched value (R20.4).
-    Every added line is scanned: a `+++` name git quotes (a non-ASCII byte, a quote, a
-    backslash or a control character) is decoded, and a name that cannot be read is
-    reported as `(unreadable path)`.
+    The report never holds the matched value (R20.4). The walker is `hyper_scans.added_lines`:
+    every added line is scanned, split at a newline only (B64), and a `+++` name git quotes is
+    decoded; a name that cannot be read is reported as `(unreadable path)`.
     """
-    hits, path, number = [], "(unreadable path)", 0
-    for line in diff.splitlines():
-        if line.startswith("+++ "):
-            path = _diff_path(line[4:]) or "(unreadable path)"
-        elif line.startswith("@@"):
-            match = re.match(r"@@ -\S+ \+(\d+)", line)
-            number = int(match.group(1)) if match else 0
-        elif line.startswith("+"):
-            hits += [
-                f"{path}:{number}: {label}" for label, rx in CREDENTIAL_SHAPES if rx.search(line)
-            ]
-            number += 1
-    return hits
+    return hyper_scans.credential_hits(diff, CREDENTIAL_SHAPES)
 
 
-_C_ESCAPES = {b"a": 7, b"b": 8, b"t": 9, b"n": 10, b"v": 11, b"f": 12, b"r": 13}
-
-
-def _diff_path(spec: str) -> str | None:
-    """Return the path of a diff `+++` header (b/ stripped, C-quoting decoded), or None."""
-    spec = spec.rstrip("\t")  # git ends a name holding a space with a tab
-    if len(spec) >= 2 and spec[0] == spec[-1] == '"':
-
-        def unescape(match: re.Match) -> bytes:
-            code = match.group(1)
-            if len(code) == 3:
-                return bytes([int(code, 8) & 0xFF])
-            return bytes([_C_ESCAPES[code]]) if code in _C_ESCAPES else code
-
-        raw = re.sub(rb"\\([0-7]{3}|.)", unescape, spec[1:-1].encode("utf-8"))
-        spec = raw.decode("utf-8", errors="replace")
-    if spec.startswith("b/"):
-        return spec[2:]
-    return None if spec == "/dev/null" else spec
+_diff_path = hyper_scans.diff_path
 
 
 # ---------------------------------------------------------------------------

@@ -669,7 +669,7 @@ def remove(
     if left is not None:
         return left
     result = render_remove(doc, style, block_id)
-    assert result is not None
+    assert result is not None  # noqa: S101  render_remove finds the block found just above (type narrowing)
     cas_write(path, data, result.to_bytes())
     return Outcome("removed", path, f"block {block_id}")
 

@@ -89,7 +89,7 @@ def sweep_roots() -> list[Path]:
             except OSError:
                 children = []
             found = [c for c in children if not c.is_symlink()]
-        found += [Path("/dev/shm"), Path("/tmp")]
+        found += [Path("/dev/shm"), Path("/tmp")]  # noqa: S108  names the shared temp roots to sweep; writes none
     return list(dict.fromkeys(Path(os.path.realpath(p)) for p in found if p.is_dir()))
 
 

@@ -95,6 +95,7 @@ Your objective is to verify newly written code against its strict requirements a
   ```
 
   `<slice dir>` is the directory holding the slice's `SPEC.md`, not a dot-id.
+* For each lease run the proof body claims, cite `job=<name> rc=<n>` (add `at=<UTC time>` when the name has run more than once; `python3 .agents/scripts/hyper_spec.py jobs --name <name>` prints the line), and `run=manual rc=<n>` for a run outside the lease. A project that sets `HACF_PROOF_JOBS=check` (or `proofs.job_log: check` in `.agents/local/hacf.yml`) has each citation compared with the job log, and the artifact ends with a `## Job check` section; the check finds a mismatch, it does not prove a run happened. A warning never changes the proof's exit code: read it, and say in the proof what it means.
 * **Autonomous (engine):** write the verdict with the Write tool to `$HACF_OUTBOX/audit.json`, and write nothing else in this phase: `{"slice": "<SID>", "verdict": "PASS", "punch_list": [], "notes": [...], "money_evidence": "<one line>"}`. `verdict` is `PASS` or `FAIL`, and a FAIL carries its `punch_list`. Never write PROOF, PROGRESS or candidate refs; the engine writes them after this phase.
 * **Legacy:** there is no slice directory, so the first two commands only print skip notices. The third moves the MiniPRD to `spec/archive/MiniPRD_<Name>_AUDITED.md`, which removes it from future `/hyper-execute` runs:
 

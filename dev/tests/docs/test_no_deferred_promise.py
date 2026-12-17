@@ -1,6 +1,6 @@
-"""No document promises a version for an item v0.6.6 to v0.6.17 deferred (OPR.0.6.6.1 to .17.1).
+"""No document promises a version for an item v0.6.6 to v0.6.18 deferred (OPR.0.6.6.1 to .18.1).
 
-The README and the CHANGELOG's `[Unreleased]` and `[0.6.17]` to `[0.6.6]` sections may name a
+The README and the CHANGELOG's `[Unreleased]` and `[0.6.18]` to `[0.6.6]` sections may name a
 deferred item but never pair one with a `v0.6.` or `v0.7.` version as a target.
 A "line" here is one bullet (a bullet and its wrapped continuation lines). Released sections
 (`[0.6.5]` and older) are history and are not scanned. `docs/ROADMAP.md` is deliberately not
@@ -172,6 +172,23 @@ DEFERRED = (
     re.compile(r"node id that ends in a line break"),
     re.compile(r"`--supersedes` names a record that does not exist"),
     re.compile(r"naming the stray file"),
+    # v0.6.18's deferrals and carried items (OPR.0.6.18.1)
+    re.compile(r"looks up known vulnerabilities"),  # Known issue
+    re.compile(r"not a general secret scanner"),
+    re.compile(r"ships no CI template"),
+    re.compile(r"does not see file names, commit messages"),
+    re.compile(r"keeps its own copy of the home-folder roots"),
+    re.compile(r"PyYAML that the installer installs"),
+    re.compile(r"does not prove that a run happened"),
+    re.compile(r"can still make one count"),
+    re.compile(r"tracked path that holds a line break other than a newline"),
+    re.compile(r"`## Covers` line of only a comma"),
+    re.compile(r"reading the home-folder roots from"),  # Carried
+    re.compile(r"host-lanes test that sometimes fails"),
+    re.compile(r"different id on each run"),
+    re.compile(r"every way the code can build a path"),
+    re.compile(r"names the lore script, even as a plain argument"),  # Known issue
+    re.compile(r"matching only a command that runs the lore script"),  # Carried
 )
 TARGET = re.compile(r"\bv0\.[67]\.\d+")
 
@@ -195,12 +212,12 @@ def _bullets(text: str) -> list[str]:
 
 
 def _changelog_sections() -> str:
-    """The `[Unreleased]` and `[0.6.17]` to `[0.6.6]` sections of the CHANGELOG."""
+    """The `[Unreleased]` and `[0.6.18]` to `[0.6.6]` sections of the CHANGELOG."""
     text = CHANGELOG.read_text(encoding="utf-8")
     start = text.index("## [Unreleased]")
     end = text.index("## [0.6.5]")
     section = text[start:end]
-    assert all(f"## [0.6.{n}]" in section for n in (17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6))
+    assert all(f"## [0.6.{n}]" in section for n in (18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6))
     return section
 
 

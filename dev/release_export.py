@@ -44,6 +44,9 @@ from typing import Any, Callable
 
 # The host heavy-job lock and the heavy-process helpers live in dev/scripts/host_gate.py.
 sys.path.insert(0, str(Path(__file__).resolve().parent / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+# The home roots have one source: the kit's scanner (`.agents/scripts/hyper_scans.py`).
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".agents" / "scripts"))
 import host_gate  # noqa: E402
 from host_gate import (  # noqa: E402,F401 - re-exported: the gate's helpers moved to host_gate
     INTERPRETER_RE,
@@ -52,6 +55,8 @@ from host_gate import (  # noqa: E402,F401 - re-exported: the gate's helpers mov
     ancestor_pids,
     is_heavy_process,
 )
+from hyper_scans import HOME_ROOTS  # noqa: E402
+from release_sbom import SbomError, write_sbom  # noqa: E402
 from summarize_pytest import summarize_output  # noqa: E402
 
 try:
@@ -83,9 +88,10 @@ REMOTE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 RAW_DATE_RE = re.compile(r"[0-9]{1,12} [+-][0-9]{4}\Z")
 
 # The tool's built-in strict literals: the generic Linux and macOS home roots (mission R9, F8).
-# Built from fragments so this file holds neither; the profile must hold both as `literal` rows
-# (written there with the first / escaped). Private literals live only in the digest file (F1).
-TOOL_LITERALS = {"home-dir": "/" + "home/", "users-dir": "/" + "Users/"}
+# They come from `HOME_ROOTS` in hyper_scans.py, so this file holds neither as one string; the
+# profile must hold both as `literal` rows (written there with the first / escaped). Private
+# literals live only in the digest file (F1).
+TOOL_LITERALS = dict(zip(("home-dir", "users-dir"), HOME_ROOTS, strict=True))
 # The profile's own path: the only file a `raw-key` allowlist row may name.
 PROFILE_REL = "dev/release_export.yml"
 RAW_KEY = "raw-key"
@@ -332,6 +338,7 @@ class Profile:
     scan: ScanConfig = field(default_factory=ScanConfig)
     allowlist: list[AllowRow] = field(default_factory=list)
     required_digest_labels: tuple[str, ...] = ()
+    licence_records: list[dict[str, str]] = field(default_factory=list)
 
     def release(self, version: str) -> tuple[int, Release]:
         """The index and row of `version`; a version not in the profile refuses."""
@@ -542,7 +549,7 @@ def load_profile(path: Path) -> Profile:
 
     top = {"schema", "base", "identity", "releases", "exclude", "expected_skips", "top_level"}
     top |= {"required_digest_labels"}
-    _keys("profile", doc, top | {"scan", "allowlist"})
+    _keys("profile", doc, top | {"scan", "allowlist"}, frozenset({"licence_records"}))
     if doc["schema"] != SCHEMA:
         raise Refusal(f"profile: schema must be {SCHEMA}")
     # P18 (lead ruling): a binary allowlist row's blob_sha256 hashes a blob of the public tree,
@@ -617,6 +624,7 @@ def load_profile(path: Path) -> Profile:
     if clash:
         raise Refusal(f"scan: {sorted(clash)[0]!r} is a digest-file label")
     allowlist = _allowlist(doc.get("allowlist", []), scan, required)
+    records = _licence_records(doc.get("licence_records", []))
     return Profile(
         _sha("base", doc["base"]),
         _str("identity.name", identity["name"]),
@@ -627,7 +635,26 @@ def load_profile(path: Path) -> Profile:
         scan,
         allowlist,
         required,
+        records,
     )
+
+
+def _licence_records(value: Any) -> list[dict[str, str]]:
+    """The profile's `licence_records:` rows, each `{name, version, licence, how_read}` (v0.6.18).
+
+    A record stands in for a locked package whose metadata names no licence (or that is not
+    installed here). Its licence is judged when the gate runs, not here: an unsafe one fails the
+    `licences` step.
+    """
+    rows: list[dict[str, str]] = []
+    for i, row in enumerate(_list("licence_records", value)):
+        where = f"licence_records[{i}]"
+        _keys(where, row, {"name", "version", "licence", "how_read"})
+        rows.append({k: _str(f"{where}.{k}", row[k]) for k in sorted(row)})
+    named = [(r["name"].lower(), r["version"]) for r in rows]
+    if len(set(named)) != len(named):
+        raise Refusal("licence_records: a package and version is recorded twice")
+    return rows
 
 
 def _openrig_accepted(where: str, version: str, row: dict) -> tuple[str, ...] | None:
@@ -2300,7 +2327,7 @@ def step_install_codegraph(run: GateRun, out: StepOutcome) -> None:
     )
 
 
-CBM_RUNTIME_BASE = "/tmp"  # lead ruling P11: short, because of the AF_UNIX path limit
+CBM_RUNTIME_BASE = "/tmp"  # noqa: S108  lead ruling P11: short, the AF_UNIX path limit  # noqa: S108  a fixed short path in a dev tool (P11)
 CBM_SOCKET_MAX = 100  # bytes; sun_path holds 108 with the NUL, P11 keeps a margin
 
 
@@ -2502,6 +2529,112 @@ def step_openrig_contract(run: GateRun, out: StepOutcome) -> None:
     out.verdict, out.note = "PASS", f"accepted = declared: {have}"
 
 
+SECRET_SCAN = Path(__file__).resolve().parent.parent / ".agents" / "scripts" / "hyper_scans.py"
+
+
+def step_secrets(run: GateRun, out: StepOutcome) -> None:
+    """Step 12: every file of the export for a credential shape, the wide set (v0.6.18).
+
+    It reads the public-only clone of step 5, whose HEAD is the export, with the gate's own copy of
+    `hyper_scans.py` (the export's script is never run). Exit 1 is a hit and 3 is "cannot tell";
+    both fail. The log holds files, lines and labels, never a matched value.
+    """
+    if run.clone is None:
+        out.verdict, out.note = "FAIL", "no public-only clone to scan (step 5 did not make one)"
+        return
+    argv = [sys.executable, str(SECRET_SCAN), "secrets", "--tree", "head"]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    proc = subprocess.run(
+        argv,
+        cwd=run.clone,
+        env=env,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=False,
+    )
+    out.log.append(
+        f"$ (cd {run.clone} && hyper_scans.py secrets --tree head)\nexit {proc.returncode}"
+    )
+    out.log.append(proc.stdout + proc.stderr)
+    out.exit_code = str(proc.returncode)
+    summary = (proc.stderr.strip().splitlines() or ["no summary"])[-1]
+    out.verdict = "PASS" if proc.returncode == 0 else "FAIL"
+    out.note = f"exit {proc.returncode}; {summary}"
+
+
+def step_licences(run: GateRun, out: StepOutcome) -> None:
+    """Step 13: each locked package's declared licence against the one safe list (v0.6.18).
+
+    It reads the public-only clone's `uv.lock` and the METADATA in its `.venv` (made by the earlier
+    steps) with the gate's own copy of `hyper_scans.py`; nothing is installed, synced or fetched.
+    A package that is not safe, or whose licence cannot be told, fails the step unless the
+    profile's `licence_records:` names it at its locked version with a licence that is safe. The log
+    holds each package's id, verdict and source, never licence text and never a record's `how_read`.
+    """
+    if run.clone is None:
+        out.verdict, out.note = "FAIL", "no public-only clone to read (step 5 did not make one)"
+        return
+    records = run.work / "licence-records.yml"
+    records.write_text(json.dumps({"licence_records": run.profile.licence_records}), "utf-8")
+    argv = [
+        sys.executable,
+        str(SECRET_SCAN),
+        "licences",
+        "--lock",
+        str(run.clone / "uv.lock"),
+        "--venv",
+        str(run.clone / ".venv"),
+        "--records",
+        str(records),
+    ]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    proc = subprocess.run(
+        argv,
+        cwd=run.clone,
+        env=env,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=False,
+    )
+    out.log.append(
+        f"$ (cd {run.clone} && hyper_scans.py licences --records <the profile's licence_records>)"
+        f"\nexit {proc.returncode}"
+    )
+    out.log.append(proc.stdout + proc.stderr)
+    out.exit_code = str(proc.returncode)
+    summary = (proc.stderr.strip().splitlines() or ["no summary"])[-1]
+    out.verdict = "PASS" if proc.returncode == 0 else "FAIL"
+    out.note = f"exit {proc.returncode}; {summary}"
+
+
+def step_sbom(run: GateRun, out: StepOutcome) -> None:
+    """Step 14: a CycloneDX bill of materials of HACF's locked dev toolchain, offline (v0.6.18).
+
+    The bill lists HACF's locked dev toolchain, from `uv.lock` in the public-only clone of step 5.
+    The kit's runtime needs PyYAML, which the installer installs without a pinned version, so it is
+    not in this file. It holds no licences (uv writes none); the `licences` step's report beside it
+    does. It records the sha256 of the file as written and a second sha256 that two runs agree on.
+    """
+    if run.clone is None:
+        out.verdict, out.note = "FAIL", "no public-only clone to read (step 5 did not make one)"
+        return
+    try:
+        result = write_sbom(run.clone, run.report_dir, run.release.version)
+    except SbomError as exc:
+        out.log.append(f"$ (cd {run.clone} && UV_OFFLINE=1 uv export --frozen ...)\n{exc}")
+        out.verdict, out.note = "FAIL", str(exc)
+        return
+    line = (
+        f"sbom: {result.path.name} sha256 {result.sha256} "
+        f"normalised {result.normalised_sha256} components {result.components}"
+    )
+    out.log.append(f"$ (cd {run.clone} && UV_OFFLINE=1 uv export --frozen ...)\n{line}")
+    out.exit_code = "0"
+    out.verdict, out.note = "PASS", line
+
+
 STEPS: list[tuple[str, Callable[[GateRun, StepOutcome], None]]] = [
     ("scan", step_scan),
     ("shape", step_shape),
@@ -2514,6 +2647,9 @@ STEPS: list[tuple[str, Callable[[GateRun, StepOutcome], None]]] = [
     ("install-codegraph", step_install_codegraph),
     ("codegraph-live", step_codegraph_live),
     ("openrig-contract", step_openrig_contract),
+    ("secrets", step_secrets),
+    ("licences", step_licences),
+    ("sbom", step_sbom),
 ]
 
 

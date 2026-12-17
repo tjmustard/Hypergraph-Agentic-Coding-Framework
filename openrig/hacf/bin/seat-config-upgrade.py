@@ -288,7 +288,7 @@ def git(root: Path, *args: str) -> str | None:
 
 def blob_id(data: bytes) -> str:
     """The git hash-object id of these bytes."""
-    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+    return hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
 
 
 def known_blobs(root: Path) -> tuple[dict[str, set[str]], str]:
@@ -1607,7 +1607,7 @@ class Detect:
                 continue
             for token in IMPORT_RE.findall(re.sub(r"`[^`]*`", " ", line)):
                 token = token.rstrip(".,;:)]")
-                if token == "~" or token.startswith("~/"):
+                if token == "~" or token.startswith("~/"):  # noqa: S105  compares a path token with ~
                     target = self.home / token[2:]
                 else:
                     target = path.parent / token

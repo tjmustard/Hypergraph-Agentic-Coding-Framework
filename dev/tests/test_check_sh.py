@@ -307,6 +307,17 @@ elif tool == "python3" and args and args[0].endswith("release_export.py"):
     print("scan worktree: 3 files, latest row 0.1.0")
     print("stub scan table")
     sys.exit(0 if mode == "pass" else 1)
+elif tool == "python3" and args and args[0].endswith("hyper_scans.py"):
+    mode = os.environ.get("STUB_SECRETS", "pass")
+    print(f"stub secret scan: {' '.join(args[1:])}")
+    if mode == "fail":
+        print("src/a.txt:1: an AWS access key id")
+        print("secrets (wide, tree worktree): 1 hit(s)", file=sys.stderr)
+    elif mode == "unknown":
+        print("hyper_scans: cannot tell: git ls-files failed", file=sys.stderr)
+    else:
+        print("secrets (wide, tree worktree): 0 hit(s)", file=sys.stderr)
+    sys.exit({"pass": 0, "fail": 1, "unknown": 3}[mode])
 elif tool == "python3":
     os.execv(sys.executable, [sys.executable, *args])
 elif tool == "py310" and args[:2] == ["-m", "pytest"]:
@@ -416,6 +427,49 @@ def test_check_sh_privacy_scan_failure_fails_the_run(tmp_path):
     assert "        stub scan table" in proc.stdout
     assert "❌  check.sh failed: [5/5] privacy scan" in proc.stderr
     assert "✅" not in proc.stdout
+
+
+def test_check_sh_leg_5_runs_the_secret_scan_after_the_privacy_scan(tmp_path):
+    """v0.6.18: the same leg scans the tree for credential shapes; the final line is unchanged."""
+    proc = _run(["bash", str(CHECK_SH)], **_stub_env(tmp_path))
+    out = proc.stdout
+    assert proc.returncode == 0, out + proc.stderr
+    assert out.index("==> [5/5] privacy scan of the work tree") < out.index(
+        "==> [5/5] secret scan of the work tree (hyper_scans.py secrets --tree worktree)"
+    )
+    assert "    [5/5] secret scan: PASS (exit 0) secrets (wide, tree worktree): 0 hit(s)" in out
+    log = (_run_dir(tmp_path) / "5-secret-scan.log").read_text()
+    assert "stub secret scan: secrets --tree worktree" in log
+    assert "==> [6/" not in out and "/6]" not in out
+    assert out.rstrip().endswith("legs, ruff, privacy scan).")
+
+
+def test_check_sh_a_secret_scan_hit_fails_the_run(tmp_path):
+    """A hit (exit 1) fails leg 5 with its file, line and label in the log; nothing else fails."""
+    proc = _run(["bash", str(CHECK_SH)], **_stub_env(tmp_path, STUB_SECRETS="fail"))
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "    [5/5] secret scan: FAIL (exit 1) " in proc.stdout
+    assert "[5/5] privacy scan: PASS" in proc.stdout
+    assert "❌  check.sh failed: [5/5] secret scan" in proc.stderr
+    assert "✅" not in proc.stdout
+
+
+def test_check_sh_a_secret_scan_that_cannot_tell_fails_the_run(tmp_path):
+    """Exit 3 is not a pass: the scan could not be made, so the leg fails."""
+    proc = _run(["bash", str(CHECK_SH)], **_stub_env(tmp_path, STUB_SECRETS="unknown"))
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "    [5/5] secret scan: FAIL (exit 3)" in proc.stdout
+    assert "❌  check.sh failed: [5/5] secret scan" in proc.stderr
+
+
+def test_check_sh_the_secret_scan_runs_in_pre_ship_mode_on_the_tree_it_has(tmp_path):
+    """F18: with HACF_PRESHIP_SCAN set, the privacy scan is the host's, the secret scan is run."""
+    env = _stub_env(tmp_path, HACF_PRESHIP_SCAN="clean", STUB_SECRETS="fail")
+    proc = _run(["bash", str(CHECK_SH)], **env)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert REMOTE_LINE.format("clean") in proc.stdout.splitlines()
+    assert "    [5/5] secret scan: FAIL (exit 1) " in proc.stdout
+    assert "❌  check.sh failed: [5/5] secret scan" in proc.stderr
 
 
 def test_check_sh_privacy_scan_unknown(tmp_path):
@@ -629,10 +683,16 @@ def test_check_sh_ruff_leg_force_excludes_and_never_vacuous():
 
 
 def test_per_file_ignores_cover_only_legacy_scripts():
-    """The per-file-ignores table names exactly the 12 legacy scripts (R13)."""
+    """The rows that excuse non-security codes name exactly the 12 legacy scripts (R13).
+
+    The rows that excuse only security (S) codes are pinned by test_ruff_security.py.
+    """
     text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
     section = text.split("[tool.ruff.lint.per-file-ignores]", 1)[1].split("\n[", 1)[0]
-    paths = re.findall(r'^"([^"]+)"\s*=', section, flags=re.MULTILINE)
+    rows = re.findall(r'^"([^"]+)"\s*=\s*\[([^\]]*)\]', section, flags=re.MULTILINE)
+    paths = [
+        p for p, codes in rows if not all(c.startswith("S") for c in re.findall(r'"(\w+)"', codes))
+    ]
     assert sorted(paths) == sorted(LEGACY_SCRIPTS)
 
 

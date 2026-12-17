@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 import pytest
 import yaml
 
-from pr.test_land import land, open_and_merge, person_pr
+from pr.test_land import land, open_and_merge
 from pr.test_open import (
     FIXTURE,
     LEDGER,
@@ -1290,14 +1290,14 @@ def test_a_lore_branch_that_fails_validate_is_not_pushed(world: World) -> None:
     assert remote_tip(world, name) is None
 
 
-def test_decide_is_refused_while_a_feature_branch_named_lore_holds_the_state_file(
+def test_decide_is_refused_while_a_branch_state_record_sits_in_the_lore_file(
     world: World,
 ) -> None:
-    """`open feature/lore` keeps lore.json for itself: `--decide` names it and changes nothing."""
+    """A branch's record in lore.json (`open` no longer makes one, v0618) stops `--decide`."""
     lore_project(world)
-    lore_branch(world, "feature/lore", title="Rule L")
-    assert person_pr(world, "open", "feature/lore")[0] == 0
     state = world.top / ".agents" / "state" / "pr" / "lore.json"
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.write_text('{"source": "feature/lore", "pushed": null}\n', encoding="utf-8")
     kept = state.read_bytes()
     lands(world, "feature/x", title="Rule X", file="src/q.py")
     before = (checkout_state(world), world.remote_refs())

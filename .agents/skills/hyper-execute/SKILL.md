@@ -97,6 +97,8 @@ This skill implements a spec precisely, minimally, and in full, adhering to exis
      python3 .agents/scripts/hyper_spec.py progress --slice <spec> --event executed
      ```
 
+   - Name each lease run your hand-back claims: write `job=<name> rc=<n>` for it (add `at=<UTC time>` when the name has run more than once; `python3 .agents/scripts/hyper_spec.py jobs --name <name>` prints the line), and `run=manual rc=<n>` for a run outside the lease. A project that sets `HACF_PROOF_JOBS=check` (or `proofs.job_log: check` in `.agents/local/hacf.yml`) has its proof compared with the job log; the check finds a mismatch, it does not prove a run happened.
+
 9. **Write Field Notes**
    - Write each non-obvious discovery as one line, and never to `spec/process/`.
    - v6: `<mission dir>` is the directory that holds `slices/`:

@@ -193,7 +193,7 @@ def _tmpdir(project: Path) -> Path:
     if not value:
         raise Refused("TMPDIR is not set; point it at an on-disk directory (not /tmp)")
     tmp = Path(value).resolve()
-    if tmp == Path("/tmp").resolve():
+    if tmp == Path("/tmp").resolve():  # noqa: S108  refuses /tmp; names it, uses no temp file
         raise Refused("TMPDIR is /tmp; use an on-disk directory")
     if tmp == project or project in tmp.parents:
         raise Refused(f"TMPDIR {tmp} is inside the project; the copy would hold itself")

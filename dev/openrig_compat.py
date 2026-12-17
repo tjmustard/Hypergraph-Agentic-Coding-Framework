@@ -591,7 +591,7 @@ def watched_items(package: Path) -> dict[str, tuple[str, bytes | str]]:
         if kind != "ok" or template is None:
             out[key] = (kind, data)
         else:
-            assert isinstance(data, bytes)
+            assert isinstance(data, bytes)  # noqa: S101  a dev tool's own assert (type narrowing)
             out[key] = _find_template(data, template)
     return out
 
@@ -1305,7 +1305,7 @@ def help_commands(root: Path) -> list[dict]:
         i = 0
         while i < len(argv):
             token = argv[i]
-            if token == "--workspace":
+            if token == "--workspace":  # noqa: S105  compares a command-line token with an option name
                 flags.setdefault(tuple(words[:1]), set()).add(token)
                 i += 2
                 continue
@@ -1797,7 +1797,7 @@ def write_baseline_candidate(state: Path, package: Path, dest: Path, meta: dict,
     (dest / "watched").mkdir()
     for key, (kind, data) in watched_items(package).items():
         if kind == "ok":
-            assert isinstance(data, bytes)
+            assert isinstance(data, bytes)  # noqa: S101  a dev tool's own assert (type narrowing)
             (dest / "watched" / watched_file_name(key)).write_bytes(data)
         elif kind == "setup":
             problems.append(f"watched: {key}: {data}")

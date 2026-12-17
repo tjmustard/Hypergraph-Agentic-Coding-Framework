@@ -83,6 +83,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, NamedTuple
 
 import _runtime
+import hyper_jobs
 import hyper_ledger
 import hyper_openrig
 
@@ -1712,6 +1713,40 @@ def cmd_progress(ns: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _first_event_time(progress: Path, event: str) -> Any:
+    """Return the time of the first `event` line of a PROGRESS.md's Outcomes, else None."""
+    text = _read_optional(progress)
+    for line in (_section_items(text, OUTCOMES_HEADING) if text is not None else None) or []:
+        match = OUTCOME_RE.match(line.strip())
+        if match and match.group(2) == event:
+            with contextlib.suppress(ValueError):
+                return hyper_jobs.parse_time(match.group(1))
+    return None
+
+
+def _job_log_setting(top: Path) -> object:
+    """Return `proofs.job_log` of `.agents/local/hacf.yml`, or None (absent, unreadable)."""
+    try:
+        data = yaml.safe_load((top / ".agents" / "local" / "hacf.yml").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return None
+    proofs = data.get("proofs") if isinstance(data, dict) else None
+    return proofs.get("job_log") if isinstance(proofs, dict) else None
+
+
+def _job_check(ns: argparse.Namespace, top: Path, slice_dir: Path) -> tuple[list[str], Any]:
+    """Return (stderr lines, (frontmatter value, section) or None) for `proof`'s job check.
+
+    Unset switch: no lines and None, and nothing else is read.
+    """
+    on, notice = hyper_jobs.switch(os.environ, _job_log_setting(top))
+    if not on:
+        return ([notice] if notice else []), None
+    since = _first_event_time(slice_dir / "PROGRESS.md", "executing")
+    warnings, counts = hyper_jobs.check(_read(Path(ns.file)), os.environ, since)
+    return warnings, (hyper_jobs.summary(counts, warnings), hyper_jobs.section(warnings))
+
+
 def cmd_proof(ns: argparse.Namespace) -> int:
     """Write one C1 proof artifact and list it in PROOF.md."""
     if ns.candidate_sha == "auto" and os.environ.get(hyper_ledger.OUTBOX_ENV):
@@ -1746,6 +1781,7 @@ def cmd_proof(ns: argparse.Namespace) -> int:
     target = slice_dir / "proof" / ns.name
     if os.path.lexists(target):
         raise Refused(f"{_rel(target, top)} already exists; pick another --name")
+    notes, job_check = _job_check(ns, top, slice_dir)
     # R7: an in-range rig's probe runs here, never under spec_lock; a held probe lock is native.
     hyper_openrig.prepare_rig(wait=False)
     with spec_lock(top):
@@ -1775,9 +1811,15 @@ def cmd_proof(ns: argparse.Namespace) -> int:
         if not artifact.is_file():
             raise Refused(f"rig proof add wrote no {_rel(artifact, top)}")
         try:
-            if ns.swimlane_sha:
-                text = _read(artifact)
-                spliced = hyper_openrig.splice_frontmatter(text, {"swimlane_sha": ns.swimlane_sha})
+            if ns.swimlane_sha or job_check:
+                text = spliced = _read(artifact)
+                if ns.swimlane_sha:
+                    spliced = hyper_openrig.splice_frontmatter(
+                        spliced, {"swimlane_sha": ns.swimlane_sha}
+                    )
+                if job_check:
+                    spliced = hyper_openrig.splice_frontmatter(spliced, {"job_check": job_check[0]})
+                    spliced = spliced.rstrip("\n") + "\n\n" + job_check[1]
                 cas_write(artifact, text, spliced)
             cas_write(proof_md, old, new_proof)
         except BaseException:
@@ -1785,9 +1827,45 @@ def cmd_proof(ns: argparse.Namespace) -> int:
                 os.unlink(artifact)  # the artifact this call wrote; PROOF.md never listed it
             raise
     print(f"proof: wrote {_rel(artifact, top)} (candidate_sha {candidate})")
+    for note in notes:
+        print(f"proof: job check: {note}", file=sys.stderr)
     keep = not ns.no_keep_ref and not os.environ.get(hyper_ledger.OUTBOX_ENV)
     if keep and candidate != LEGACY_UNRECORDED:
         keep_candidate(top, f"{KEPT_REF}{slice_id}-proof{ns.name[:2]}", candidate)
+    return EXIT_OK
+
+
+def cmd_jobs(ns: argparse.Namespace) -> int:
+    """Print the line to cite for each release line of the job log named `--name` (read only)."""
+    since = None
+    if ns.since:
+        try:
+            since = hyper_jobs.parse_time(ns.since)
+        except ValueError:
+            raise UsageError(
+                f"--since {ns.since!r} is not a UTC time like 2026-12-16T18:00:00Z"
+            ) from None
+    rig = hyper_jobs.this_rig(os.environ)
+    if rig is None:
+        print(
+            f"jobs: no rig named ({hyper_jobs.RIG_VAR} or {hyper_jobs.SESSION_VAR})",
+            file=sys.stderr,
+        )
+    log = hyper_jobs.log_path(os.environ)
+    try:
+        lines = hyper_jobs.release_lines(log, ns.name, rig, since)
+    except OSError as exc:
+        print(
+            f"jobs: the job log cannot be read ({exc.__class__.__name__}): {log.name}",
+            file=sys.stderr,
+        )
+        return EXIT_OK
+    if ns.json:
+        rows = [{"job": x.job, "rc": x.exit, "at": x.stamp, "rig": x.rig} for x in lines]
+        print(json.dumps(rows, indent=2))
+    else:
+        for line in lines:
+            print(hyper_jobs.citation_line(line))
     return EXIT_OK
 
 
@@ -1949,6 +2027,10 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="write no kept ref: for the engine, which holds the commit itself",
     )
+    p = command("jobs", cmd_jobs, "print the line to cite for each lease run of a job (read only)")
+    p.add_argument("--name", required=True, help="the lease job's name")
+    p.add_argument("--since", help="only release lines at or after this UTC time")
+    p.add_argument("--json", action="store_true", help="print JSON")
     p = command("status", cmd_status, "list missions and slices with their statuses")
     p.add_argument("--json", action="store_true", help="print JSON")
     text = (

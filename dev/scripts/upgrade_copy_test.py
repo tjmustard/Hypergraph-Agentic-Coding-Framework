@@ -747,7 +747,7 @@ def bwrap_argv(
 
     The private /tmp comes first, so the work dir and evidence binds stay visible even under /tmp.
     """
-    argv = ["bwrap", "--dev-bind", "/", "/", "--tmpfs", "/tmp"]
+    argv = ["bwrap", "--dev-bind", "/", "/", "--tmpfs", "/tmp"]  # noqa: S108  the sandbox's own private /tmp (bwrap --tmpfs)
     argv += ["--unshare-net", "--die-with-parent"]
     for path in read_only:
         argv += ["--ro-bind", str(path), str(path)]

@@ -30,11 +30,12 @@
 - a data-licence guard a project adopts, and one safe-licence list with BSL-1.0 (Boost) (v0.6.14);
 - OpenRig 0.7.31 accepted, and a remote lore review page that finds the kit's scanner, names no project and takes `--exclude` (v0.6.15);
 - data-guard records for restricted files that are already published, adoption decided by schema, a lore supersede verb, and OpenRig 0.7.32 accepted (v0.6.16);
-- landing work by pull request on a protected main, for one team: ledger and lore writes travel with the branch, and HACF never pushes main (v0.6.17).
+- landing work by pull request on a protected main, for one team: ledger and lore writes travel with the branch, and HACF never pushes main (v0.6.17);
+- checks before landing, each off until you turn it on: credential shapes, this machine's home path in a commit, dependency licences and destructive migrations, with a check that every user story of a mission has a slice (v0.6.18).
 <!-- /hacf:pitch -->
 
 <p align="center">
-    <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/releases/latest"><img src="https://img.shields.io/badge/release-v0.6.17-blue" alt="Latest Release"/></a>
+    <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/releases/latest"><img src="https://img.shields.io/badge/release-v0.6.18-blue" alt="Latest Release"/></a>
     <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/stargazers"><img src="https://img.shields.io/github/stars/tjmustard/Hypergraph-Agentic-Coding-Framework?style=social" alt="GitHub stars"/></a>
     <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/blob/main/LICENSE"><img src="https://img.shields.io/github/license/tjmustard/Hypergraph-Agentic-Coding-Framework" alt="License"/></a>
 </p>
@@ -251,6 +252,15 @@ What each release added or changed, oldest first. [CHANGELOG.md](CHANGELOG.md) h
 - One page tells you how, and what your host needs first: [docs/PULL_REQUESTS.md](docs/PULL_REQUESTS.md).
 - A new icon and diagram banner at the top of this README.
 
+### Checks before landing (v0.6.18)
+
+- `hyper_scans.py` runs four checks, each local and offline: `secrets` (credential shapes, each from its issuer's published format), `home-paths` (this machine's home path), `licences` (each locked package's declared licence against the one safe list; nothing is installed) and `migrations` (destructive SQL without an expand-and-contract marker). It names the file and line, never the matched text.
+- Each check is off in your project until you turn it on: under `scans:` in `.agents/local/hacf.yml` for `hyper_pr.py check`, which reads the setting from the base branch, and with `git config hacf.homePaths refuse` for the commit hook.
+- `hyper_spec.py proof` can check each test run a proof cites against the job log, and `hyper_spec.py jobs --name` prints the line to cite.
+- `hyper_stories.py` lists each user story of a mission and the slices that cover it. Resolve runs it, and the red team can check the slices against the stories on its own.
+- Pull requests: `land` and `lore` name an earlier landed branch once, `open` refuses a branch named like a state file, an override counts only when `open` wrote it, and a push that cannot ask for a passphrase says what works.
+- HACF's own lint includes ruff's security rules, and its release gate scans for credential shapes, checks licences and writes a software bill of materials.
+
 ## ⚡ Get Started
 
 ### Supported Platforms
@@ -444,8 +454,9 @@ Every entry point is a `python3 .agents/scripts/<name>.py` command:
 | Ledger | `hyper_ledger.py` | Single writer of `architecture.yml`: `init`, `validate`, `impact`, `ensure-node`, `review-template`, `apply-review`, `mark`, `remove-node`, `repair-text`, `change-files` |
 | Ledger | `hypergraph_updater.py` | Blast radius: positional node ids, or `--from-diff <rev-range>` |
 | Pull requests | `hyper_pr.py`, `hyper_changes.py` | `hyper_pr.py`: `open`, `status`, `abandon`, `land`, `lore`, `check`, for landing a branch through a pull request (HACF never pushes main); `hyper_changes.py`: the change files behind `hyper_ledger.py change-files`, off until you turn them on |
+| Checks | `hyper_scans.py` | `secrets`, `home-paths`, `licences`, `migrations`: local, offline checks before work lands, each off in a project until it is turned on; they name the file and line, never the matched text |
 | Code graph | `hyper_codegraph.py` | Optional backend adapter: `index`, `status`, `search`, `symbol_impact`, `diff_impact`, `doctor` |
-| Specs | `hyper_spec.py`, `archive_specs.py` | Lint and progress of `SPEC.md` scopes; the only writer of `spec/archive/` |
+| Specs | `hyper_spec.py`, `hyper_jobs.py`, `hyper_stories.py`, `archive_specs.py` | Lint and progress of `SPEC.md` scopes, with the proof job check (`hyper_jobs.py`); the user stories each slice covers (`hyper_stories.py`); the only writer of `spec/archive/` |
 | Scopes | `hyper_scope.py`, `hyper_openrig.py` | Project, mission and slice scopes; OpenRig manifests |
 | Lore | `hyper_lore.py`, `hyper_gates.py` | Lore graph writer (`init`, `propose`, `note`, `index`, …) and the CANON gate |
 | Firewall | `hyper_firewall.py`, `hyper_gate_hook.py` | Render `.agentignore` into tool rules; the PreToolUse gate hook |
@@ -748,8 +759,17 @@ The engine caps spending per phase (`autonomy.max_budget_usd_per_phase`) and per
 - Pull requests: in a project with an accepted-published data record, each `hacf/pr/` branch is created on the host first, by hand, before `open` pushes to it.
 - Pull requests: HACF runs git without a terminal, so a push that needs a typed password or passphrase fails. Git's own message is shown, and HACF says that it is not known whether the push arrived; use an SSH agent or a stored credential.
 - Pull requests: on a server that falls back to git's older protocols, a remote `hacf/pr/` branch that is a symbolic link to a missing branch, or to a branch other than main, is not detected, so a push can create a stray branch or move that other branch.
-- Pull requests: `land` and `lore` print a `landed (merged)` line for every earlier landed branch on every run, until you `abandon` that branch.
 - Ledger: a `.json` file put by hand under `.agents/ledger/changes/` makes every ledger write refused, even with change files off, and the refusal's advice to copy the ledger from the clone that lands does not help; move that file out of the folder.
+- Checks: nothing looks up known vulnerabilities in dependencies; `hyper_scans.py licences` judges licences only.
+- Checks: the secret scan knows HACF's own list of credential shapes, each taken from its issuer's published format. It is not a general secret scanner, and a credential in any other format is not found.
+- Checks: HACF ships no CI template. Each check runs on your machine: in the commit hook, in `hyper_pr.py check`, or in HACF's own `check.sh` and release gate.
+- Checks: the commit check for this machine's home path reads added lines only. It does not see file names, commit messages, or a path written in an encoded form.
+- Checks: the remote runner's pre-ship scan keeps its own copy of the home-folder roots; a test keeps the two copies equal.
+- Checks: the PyYAML that the installer installs (with `pip install --user`, no pinned version) is not judged by the licence check and is not in the bill of materials; both read `uv.lock` only.
+- Proofs: the job check finds a cited run whose exit code differs from the job log; it does not prove that a run happened. A cited run of HACF's release gate always gets a warning, because the gate's lines in the log carry no exit code.
+- Pull requests: an override counts only when `open` recorded it in this clone's pull-request state, but anything that can write that state, a seat included, can still make one count. It guards against accidents, not forgery.
+- Data guard: the push check reads a tracked path that holds a line break other than a newline (a form feed or U+2028, for example) as two pieces, so a path or glob in `SOURCES.yml` can miss that file.
+- Stories: `hyper_stories.py` treats a `## Covers` line of only a comma as covering nothing and does not report it, even with `--require`. When every slice's `## Covers` line is empty, it reports the mission as one made before `## Covers` lines existed, and `--require`'s help names only a missing heading.
 - **Per-seat models** (v0.6.6): build-execute (`claude-sonnet-5-5`, medium) and desk-scribe (`claude-haiku-5-5`) ship as tiered defaults because they held in the H5 experiment; every other seat, including orch-lead, stays on `claude-opus-5-5`. The result is directional, in API list-price dollars, not the bill (`dev/telemetry/h5-v066.md`). The shipped model ids age while HACF is parked: override a retired id in `overrides.yml`. A fresh `rig up` runs each seat on the harness default until the commands seat-config-upgrade prints are run, and restoring to v0.6.5 leaves `overrides.yml`, which v0.6.5 does not read.
 - **Live seats' first-turn context** (about 48.7k-50.4k tokens) is above the headless probe's 36.9k-41.9k; not re-measured in v0.6.6.
 
@@ -791,14 +811,14 @@ The plan is kept in [docs/ROADMAP.md](docs/ROADMAP.md).
 - v0.6.15: OpenRig 0.7.31 accepted, and the remote lore review page finds the kit's scanner, names no project and takes `--exclude`
 - v0.6.16: data-guard records for restricted files that are already published, adoption decided by schema, a Git LFS rule, the lore supersede verb, job status that names the runs-alone rule, kept refs for proof commits, and OpenRig 0.7.32 accepted
 - v0.6.17: landing work by pull request for one team (ledger and lore writes on a branch travel as change files; `hyper_pr.py` opens, lands, carries lore and checks; HACF never pushes main), and new README images
+- v0.6.18: checks before landing, each off in a project until it is turned on (a credential scan, a home-path check on commits, dependency licences, a migration lint, and exit codes in proofs checked against the job log), a check that every user story of a mission has a slice, four pull-request fixes, and, in HACF's own gates, a security lint, a tree scan for credentials and a software bill of materials
 
 ### Planned
 
-- v0.6.18: checks before landing: a security lint, dependency licences, a secret scan, a migration lint, a software bill of materials, a home-path check on every commit, and exit codes in proofs checked against the job log
-- v0.6.19: several teams on one machine, support for commits made without HACF, and signed land commits
+- v0.6.19: a lore librarian, several teams on one machine, support for commits made without HACF, and signed land commits
 - v0.6.20: teams on different machines, and the first part of organization mode (named approvers sign, not one person)
 - v0.6.21: the rest of organization mode: server-side checks, and setup docs for each git host
-- v0.7.0: planning and testing driven by the code graph, with one risk tier. It starts later than planned, because the four versions above now come first: about 33 to 45 slices of work by the last count, which is an estimate, not a date. Legacy flat MiniPRDs are no longer read (no earlier than 2027-01-31)
+- v0.7.0: planning and testing driven by the code graph, with one risk tier. It starts later than planned, because the three versions above now come first: about 34 to 44 slices of work by the last count, which is an estimate, not a date. Legacy flat MiniPRDs are no longer read (no earlier than 2027-01-31)
 - v0.7.1: the rest of the earlier v0.7.0 list, in [docs/ROADMAP.md](docs/ROADMAP.md)
 - Agent compatibility: Aider
 - Agent compatibility: Continue.dev

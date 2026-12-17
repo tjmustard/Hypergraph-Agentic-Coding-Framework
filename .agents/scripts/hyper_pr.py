@@ -53,6 +53,10 @@ OID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 TIMEOUT_S = 600.0
 AT_MAIN = "already points at main's commit"
 NOT_KNOWN = "it is not known that the push arrived; run the same command again"
+PUSH_HINT = (
+    "; a push that needs a typed passphrase or password cannot ask for it here: "
+    "use an SSH agent or a stored credential"
+)
 REFRESH = (
     "refresh with: bash .agents/state/hacf/installer/HACF-install.sh; "
     "--mode=repair keeps existing hooks"
@@ -62,6 +66,9 @@ MAIN = "refs/heads/main"
 PROTOCOL = ("-c", "protocol.version=2")
 EXIT_DONE, EXIT_NEEDS, EXIT_USAGE, EXIT_REFUSED = 0, 1, 2, 5
 STATE_DIR = ".agents/state/pr"
+# Every name under STATE_DIR other than a branch's own `<slug>.*`; `open` refuses a slug in it.
+STATE_NAMES = ("checks", "lore", "lore-tree")
+STATE_CHECKS, STATE_LORE, STATE_TREE = STATE_NAMES
 RESERVED = ("swimlane/", "research/", "hacf/")
 SLUG_MAX = 60
 MIN_GIT = (2, 38)
@@ -90,7 +97,13 @@ class NotKnown(Exception):
 
 
 def _run(
-    top: Path, args: list[str], timeout: float, *, capture: bool, show_err: bool = False
+    top: Path,
+    args: list[str],
+    timeout: float,
+    *,
+    capture: bool,
+    show_err: bool = False,
+    hint: str = "",
 ) -> subprocess.CompletedProcess[str]:
     """Run one git command in its own process group, with a time limit.
 
@@ -111,12 +124,12 @@ def _run(
             start_new_session=True,
         )
     except OSError as exc:
-        raise NotKnown(f"git {args[0]} could not start; {NOT_KNOWN}") from exc
+        raise NotKnown(f"git {args[0]} could not start; {NOT_KNOWN}{hint}") from exc
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         _end(proc)
-        raise NotKnown(f"git {args[0]} ran past {timeout:g} s; {NOT_KNOWN}") from None
+        raise NotKnown(f"git {args[0]} ran past {timeout:g} s; {NOT_KNOWN}{hint}") from None
     except BaseException:
         _end(proc)
         raise
@@ -390,6 +403,7 @@ def push_branch(top: Path, remote: str, branch: str, *, timeout: float = TIMEOUT
         ],
         timeout,
         capture=False,
+        hint=PUSH_HINT,
     )
     after = _remote_refs(top, url, ref, timeout)
     if any(after.get(name) != tip for name, tip in bases.items()):
@@ -398,7 +412,7 @@ def push_branch(top: Path, remote: str, branch: str, *, timeout: float = TIMEOUT
             f"({branch} was sent; nothing here says pushed)"
         )
     if after.get(ref) != local:
-        raise NotKnown(NOT_KNOWN)
+        raise NotKnown(NOT_KNOWN + PUSH_HINT)
     return "pushed"
 
 
@@ -446,9 +460,10 @@ def delete_branch(
         ],
         timeout,
         capture=False,
+        hint=PUSH_HINT,
     )
     if _remote_tip(top, url, ref, timeout) is not None:
-        raise NotKnown(NOT_KNOWN)
+        raise NotKnown(NOT_KNOWN + PUSH_HINT)
     return "deleted"
 
 
@@ -556,6 +571,58 @@ def _read_state(top: Path, slug: str) -> dict | None:
     return state if isinstance(state, dict) and isinstance(state.get("source"), str) else None
 
 
+def _read_record(top: Path, slug: str) -> dict | None:
+    """The state file as it is, whatever keys it holds; None when it is missing or broken."""
+    try:
+        state = json.loads(_state_path(top, slug).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return state if isinstance(state, dict) else None
+
+
+def _overrides_recorded(top: Path, slug: str) -> list[dict]:
+    """The override files `open` wrote for this branch here: `{"path": ..., "blob": ...}` each.
+
+    An entry that is not a record of two strings is not one; no state file means an empty list.
+    """
+    found = (_read_record(top, slug) or {}).get("overrides")
+    if not isinstance(found, list):
+        return []
+    return [
+        {"path": e["path"], "blob": e["blob"]}
+        for e in found
+        if isinstance(e, dict) and isinstance(e.get("path"), str) and isinstance(e.get("blob"), str)
+    ]
+
+
+def _override_written(top: Path, slug: str, path: str, blob: str) -> None:
+    """Add an override file `open` just wrote to the branch's state file; its other keys stay."""
+    state = _read_record(top, slug) or {}
+    kept = [*_overrides_recorded(top, slug), {"path": path, "blob": blob}]
+    _write_file(_state_path(top, slug), json.dumps({**state, "overrides": kept}) + "\n")
+
+
+def _landed_said(top: Path, slug: str, tip: str) -> bool:
+    """True when this branch's state file says its landing at `tip` was already reported."""
+    state = _read_state(top, slug)
+    return state is not None and state.get("landed_said") == tip
+
+
+def _landed_remember(top: Path, slug: str, tip: str) -> None:
+    """Record in the branch's own state file that its landing at `tip` was reported.
+
+    The record is a hint: with no readable state file nothing is written (the line is printed
+    again next time), and a write that fails is not an error.
+    """
+    state = _read_state(top, slug)
+    if state is None:
+        return
+    try:
+        _write_file(_state_path(top, slug), json.dumps({**state, "landed_said": tip}) + "\n")
+    except OSError:
+        return
+
+
 def _write_file(path: Path, text: str) -> None:
     """Write a file whole or not at all."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -588,6 +655,11 @@ def _check_name(top: Path, branch: str, base: str, *, local: bool) -> str:
     if slug.startswith("lore-"):
         raise Refused(
             f"the slug {slug} starts with lore-, a prefix that belongs to lore branches; "
+            "rename the branch"
+        )
+    if slug in STATE_NAMES:
+        raise Refused(
+            f"the slug {slug} is the name of a state file ({STATE_DIR}/{slug}\u2026); "
             "rename the branch"
         )
     state = _read_state(top, slug)
@@ -915,7 +987,10 @@ def _open(top: Path, branch: str) -> int:
                 f"delete {pr_branch} on the host; or use a new slug"
             ) from None
         raise
-    _write_file(_state_path(top, slug), json.dumps({"source": branch, "pushed": tip}) + "\n")
+    state = {"source": branch, "pushed": tip}
+    if overrides := _overrides_recorded(top, slug):
+        state["overrides"] = overrides  # the record of what this machine wrote outlives a push
+    _write_file(_state_path(top, slug), json.dumps(state) + "\n")
     text = _pr_text(top, base_ref, tip, branch)
     _write_file(_state_path(top, slug, "md"), text)
     if result == "pushed":
@@ -987,7 +1062,7 @@ def _abandon(top: Path, name: str) -> int:
     remote, base = plan.remote, plan.base
     if name.startswith(PR_PREFIX):
         slug = name[len(PR_PREFIX) :]
-        if not SLUG.fullmatch(slug) or slug.startswith("lore-"):
+        if not SLUG.fullmatch(slug) or slug.startswith("lore-") or slug in STATE_NAMES:
             raise Refused(f"{_e(name)} is not a pull-request branch this command handles")
         found = _read_state(top, slug)
         source = found["source"] if found else None
@@ -1209,7 +1284,7 @@ def _landed_lines(top: Path, remote: str | None, base: str, base_ref: str, tip: 
         if slug.startswith("lore-"):
             continue
         how = landed(top, branch_tip, base_ref)
-        if how is None:
+        if how is None or _landed_said(top, slug, branch_tip):
             continue
         state = _read_state(top, slug)
         name = state["source"] if state else branch
@@ -1227,6 +1302,7 @@ def _landed_lines(top: Path, remote: str | None, base: str, base_ref: str, tip: 
                     "delete it on the host, abandon leaves it"
                 )
         lines.append(text)
+        _landed_remember(top, slug, branch_tip)
     return lines
 
 

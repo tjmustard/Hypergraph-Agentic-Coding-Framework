@@ -14,6 +14,7 @@ branch on a protected main.
 ## Before you start
 
 - Push over SSH, or with a token that has the `workflow` scope. Over HTTPS, a token without it cannot push a branch that adds or changes a file in `.github/workflows/`.
+- A push cannot ask for a passphrase or a password. If one is needed, the push ends unknown: use an SSH agent or a stored credential.
 - Put the branch rule on `main` only. A rule on every branch also refuses the push of each `hacf/pr/` branch (GitHub calls it GH013).
 - Merge code pull requests with a merge commit, and read "Settings on the host" below.
 
@@ -74,6 +75,10 @@ When unsure, run `land`, then `lore`. Both are safe to repeat.
 | Someone edited lore by hand on main | `hyper_pr.py lore` carries on if git can merge it; after a stop: `hyper_pr.py abandon <lore branch>`, then `hyper_pr.py lore` |
 | Two clones each made a lore branch | `hyper_pr.py abandon <lore branch>` in the second clone, then `hyper_pr.py lore` |
 
+A branch whose slug is `checks` or `lore` cannot be put up: those are names of files in the state folder, so `open` refuses it. Rename the branch.
+
+A `hacf/pr/checks` or `hacf/pr/lore` branch opened before v0.6.18 can no longer be abandoned by either name. Remove it by hand with git: `git branch -D hacf/pr/checks` (or `hacf/pr/lore`) for the local branch. Deleting the remote copy is yours to decide on the host.
+
 `abandon` never deletes a remote branch that points at main's commit. After a fast-forward merge
 it cleans your clone, exits 1, and tells you to delete that branch on the host.
 
@@ -95,3 +100,7 @@ it cleans your clone, exits 1, and tells you to delete that branch on the host.
 - The person-only commands guard against accidents, not against a process that runs with your account: it could unset a variable, fake a terminal, or call `git push` or the host's tools itself.
 - A fetch setting that maps a remote branch onto a local one is refused until you fix it.
 - `check` runs only the commands your main's own config names under `oracle.default`.
+- `check` stops on a credential shape on an added line. `scans.secrets: wide` in `.agents/local/hacf.yml` adds the wider shapes; main's copy of the file is the one read.
+- `check` judges the licence of each package a branch adds to `uv.lock` or whose version it changes, when main's `.agents/local/hacf.yml` says `scans.licences: on` (`on` and `off` are the only values; main's copy of the file is the one read). It reads the licence each package declares in its `METADATA` already in the project's `.venv`, with the one safe-licence list, and never installs, syncs or fetches anything: a package that is not installed there is `not installed here`, one `ask`. A new dependency's licence is read by hand before it is installed, from its licence field or licence file only, and recorded: package, version, licence, and how it was read. With the check on and no `uv.lock` on the branch, `check` asks once (`cannot tell: no uv.lock`). `python3 .agents/scripts/hyper_scans.py licences` judges the whole lock the same way.
+- `check` counts an override (the file `open` writes when you go ahead past a `stop`) only when `open` wrote that file on this machine. `open` records the file's path and content id in the branch's state file (`.agents/state/pr/<slug>.json`, under `overrides`); `check` counts a file that has a record and shows each one that has not as a `stop`, `override <path> was not written by open here`, with `no record` or `its content changed after open wrote it`. An override someone committed by hand, or edited after `open`, therefore excuses nothing. The record survives a rebase and a squash that keep the file's bytes. With no state file for the branch (another machine, or deleted) every override on it is unbound: run `open` again to record the next one. This guards against accidents, not forgery: anything that can write your state file can write a record, and a file already on the branch is bound again only when you override again.
+- `check` stops on destructive SQL in the migration files a project names: `scans.migrations.paths: [<glob>, …]` in main's `.agents/local/hacf.yml` (main's copy of the file is the one read; the globs match as `protected_paths` do, and `*` crosses `/`). A value that is not a list of strings is one `ask`. It reads each named file as the branch has it, with comments, strings and quoted names removed first, and counts a statement only when one of its lines is a line the branch adds. It finds `DROP TABLE`; `ALTER TABLE … DROP [COLUMN]`; `TRUNCATE`; `ALTER TABLE … RENAME` (a table or a column); `ALTER TABLE … ALTER [COLUMN] … [SET DATA] TYPE`; `ALTER TABLE … ALTER [COLUMN] … SET NOT NULL`; and `ALTER TABLE … ADD [COLUMN] … NOT NULL` with no `DEFAULT` in the same action. Each is one `stop` naming the file, the line and the rule, never the SQL. A comment line `-- hacf: expand-contract <why>`, with a reason, anywhere in a file excuses that file's statements. SQL dialects differ: statement forms not listed are not found, and a backslash escape inside an `E'…'` string is not read. A file with a string or comment that is never closed cannot be told: one `ask`. `python3 .agents/scripts/hyper_scans.py migrations (--staged | --range a..b) --paths <glob> …` runs the same scan; with no paths it does nothing.

@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import hyper_openrig
+import hyper_pr
 import pytest
 
 from pr.test_land import land, open_and_merge
@@ -48,8 +49,10 @@ from pr.test_open import (
     ledger,
     pr,
     project,
+    state_of,
     unchanged,
 )
+from pr.test_pr_carried import normal
 
 if TYPE_CHECKING:
     from conftest import World
@@ -1845,6 +1848,10 @@ def test_t6_the_writer_and_the_reason_of_an_override_are_escaped_in_the_text(wor
     }
     planted = f"{CHANGES}/hand-eeeeee/000001-override.json"
     then(world, name, lambda: commit_file(world, planted, json.dumps(document) + "\n"))
+    # Slice 09: only a file `open` wrote is counted, so the test gives this one the record `open`
+    # would have made; what it checks, the escaping of what the file says, is unchanged.
+    record = [{"path": planted, "blob": blob_of(world, name, planted)}]
+    state_of(world, "good").write_text(json.dumps({"source": name, "overrides": record}), "utf-8")
     out = run_check(world, name)
     assert "\x1b" not in out, repr(out)
     assert len(re.findall(r"^verdict: ", out, re.M)) == 1, out  # the planted one is no line
@@ -1871,3 +1878,388 @@ def test_p4_a_tracked_hacf_yml_naming_oracle_default_is_a_config_that_names_it(
     assert "hacf-yml-ran" in done.stdout + done.stderr, shown(done)
     assert f"{PASSED}" in shown(done), shown(done)
     world.git("checkout", "-q", "main")
+
+
+# ---- v0618 slice 09 (OPR.99.0.33.9): `check` counts an override only when `open` wrote it ---
+
+OVERRIDE_GOLDEN = Path(__file__).with_name("golden_override_us1.json")
+OVERRIDE_RECORD = "PR_OVERRIDE_RECORD_GOLDEN"
+
+
+def stand(world: World, text: str) -> str:
+    """`normal`, and the recorded run's own time (`2026-12-16T23:40:27+00:00`) as a stand-in."""
+    return re.sub(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00", "<time>", normal(world, text))
+
+
+def test_t6_a_branch_with_no_override_gets_the_check_and_open_it_got_at_the_start(
+    world: World,
+) -> None:
+    """T6 (US1): `check`, `check --json` and `open` on a branch with no override are unchanged."""
+    checked(world)
+    name = good(world)
+    text, as_json = run_check(world, name), run_check(world, "--json", name)
+    world.git("checkout", "-q", name)
+    code, opened = open_dialog(world, name, None)
+    world.git("checkout", "-q", "main")
+    assert code == 0, opened
+    got = {
+        "check": stand(world, text),
+        "check_json": stand(world, as_json),
+        "open": stand(world, opened),
+    }
+    if os.environ.get(OVERRIDE_RECORD):
+        OVERRIDE_GOLDEN.write_text(json.dumps(got, indent=2, sort_keys=True) + "\n", "utf-8")
+        pytest.skip("recorded")
+    want = json.loads(OVERRIDE_GOLDEN.read_text(encoding="utf-8"))
+    assert {k: v for k, v in got.items() if k != "check_json"} == {
+        k: v for k, v in want.items() if k != "check_json"
+    }
+    # the JSON is the Start's, plus the one key MR 3 adds
+    assert json.loads(got["check_json"]) == {**json.loads(want["check_json"]), "unbound": []}
+
+
+KEY_STOP = "credential shape: src/leak.txt:2: an AWS access key id"
+NO_RECORD = (
+    "no record of the overrides open wrote here; every override on this branch is unbound: "
+    "run open again to re-record"
+)
+HAND = f"{CHANGES}/hand-cccccc/000001-override.json"
+
+
+NO_REC = "no record in .agents/state/pr/good.json"
+
+
+def not_written(path: str, because: str) -> str:
+    """MR 2's row for an override file `open` did not write here."""
+    return f"override {path} was not written by open here ({because})"
+
+
+def record_of(world: World, slug: str = "good") -> dict:
+    """The branch's state file, read as JSON."""
+    return json.loads(state_of(world, slug).read_text(encoding="utf-8"))
+
+
+def blob_of(world: World, ref: str, path: str) -> str:
+    """The object id git holds for `path` at `ref`."""
+    return world.git("rev-parse", f"{ref}:{path}").strip()
+
+
+def opened_with_key(world: World, why: str = "documented dummy") -> str:
+    """A good branch with a key on it, put up with `open`, which wrote the override."""
+    checked(world)
+    name = good(world)
+    with_key(world, name)
+    world.git("checkout", "-q", name)
+    code, out = open_dialog(world, name, why)
+    world.git("checkout", "-q", "main")
+    assert code == 0, out
+    return name
+
+
+def hand_override(world: World, rel: str = HAND, reasons: list[str] | None = None) -> str:
+    """On the checked-out branch: a well-formed override file made by hand, as a seat could."""
+    document = {
+        "schema": "hacf.change/v1",
+        "tool": "hyper_pr",
+        "op": "override",
+        "args": {"reasons": reasons or [KEY_STOP], "why": "by hand", "by": WRITER, "head": "x"},
+        "at": "2026-12-16T12:00:00+00:00",
+        "slice": None,
+        "base": {},
+        "after": {},
+        "saw": [],
+        "settles": [],
+        "commit": None,
+    }
+    return commit_file(world, rel, json.dumps(document) + "\n", "an override by hand")
+
+
+def put_up_clean(world: World, name: str) -> None:
+    """`open` on a branch with no stop: it writes the state file and no override."""
+    world.git("checkout", "-q", name)
+    try:
+        code, out = open_dialog(world, name, None)
+    finally:
+        world.git("checkout", "-q", "main")
+    assert code == 0 and WHY_PROMPT not in out, out
+
+
+def test_t1_open_records_the_override_it_wrote_and_check_counts_it(world: World) -> None:
+    """T1: the state file holds the path and blob id; `check` shows `overridden by`, no unbound."""
+    name = opened_with_key(world)
+    (path,) = override_files(world, name)
+    state = record_of(world)
+    assert state["overrides"] == [{"path": path, "blob": blob_of(world, name, path)}], state
+    assert state["source"] == name and state["pushed"] == world.git("rev-parse", name).strip()
+    out = run_check(world, name)
+    assert f"overridden by {WRITER}: documented dummy ({KEY_STOP})" in out, out
+    assert reasons(out, "stop") == [] and "was not written by open here" not in out, out
+    assert NO_RECORD not in out, out
+    assert json.loads(run_check(world, "--json", name))["unbound"] == []
+
+
+def test_t1_a_second_open_and_a_second_override_keep_every_record(world: World) -> None:
+    """MR 1: the state `open` writes after its push keeps the list; a new override is added."""
+    name = opened_with_key(world)
+    (first,) = override_files(world, name)
+    before = record_of(world)["overrides"]
+    world.git("checkout", "-q", name)
+    code, out = open_dialog(world, name, None)
+    world.git("checkout", "-q", "main")
+    assert code == 0 and WHY_PROMPT not in out, out
+    assert record_of(world)["overrides"] == before
+    assert record_of(world)["pushed"] == world.git("rev-parse", name).strip()
+    with_key(world, name, "src/leak2.txt")
+    world.git("checkout", "-q", name)
+    assert open_dialog(world, name, "second reason")[0] == 0
+    world.git("checkout", "-q", "main")
+    paths = [e["path"] for e in record_of(world)["overrides"]]
+    assert paths[0] == first and len(paths) == 2 and paths[1] in override_files(world, name)
+    out = run_check(world, name)
+    assert reasons(out, "stop") == [] and "was not written by open here" not in out, out
+
+
+def test_t2_the_same_override_committed_by_hand_excuses_nothing(world: World) -> None:
+    """T2 (B76): a well-formed override file with no record: the `stop` stays, and says why."""
+    checked(world)
+    name = good(world)
+    put_up_clean(world, name)
+    with_key(world, name)
+
+    def by_hand() -> None:
+        world.git("checkout", "-q", name)
+        hand_override(world)
+
+    then(world, name, by_hand)
+    out = run_check(world, name)
+    assert verdict_of(out) == "stop", out
+    assert says(out, KEY_STOP, "stop"), out
+    assert says(out, not_written(HAND, NO_REC), "stop"), out
+    assert "overridden by" not in out and NO_RECORD not in out, out
+    assert json.loads(run_check(world, "--json", name))["unbound"] == [HAND]
+
+
+def test_t3_an_override_edited_after_open_wrote_it_is_the_content_changed_row(
+    world: World,
+) -> None:
+    """T3: the recorded path with another blob: the same row, with the changed-content reason."""
+    name = opened_with_key(world)
+    (path,) = override_files(world, name)
+
+    def edit() -> None:
+        world.git("checkout", "-q", name)
+        document = json.loads(world.git("show", f"{name}:{path}"))
+        document["args"]["why"] = "edited afterwards"
+        commit_file(world, path, json.dumps(document) + "\n", "edit the override")
+
+    then(world, name, edit, record=False)
+    out = run_check(world, name)
+    assert says(out, not_written(path, "its content changed after open wrote it"), "stop"), out
+    assert "no record in" not in out and "overridden by" not in out, out
+    assert says(out, KEY_STOP, "stop"), out
+    assert json.loads(run_check(world, "--json", name))["unbound"] == [path]
+
+
+@pytest.mark.parametrize("how", ["rebase", "squash"])
+def test_t4_the_override_is_still_counted_after_a_rebase_and_after_a_squash(
+    world: World, how: str
+) -> None:
+    """T4 (F9): the blob id survives a rebase onto a moved main and a squash that keeps the file."""
+    name = opened_with_key(world)
+    (path,) = override_files(world, name)
+    world.host_commit("docs/moved.txt", "main moved\n", "main moves on")
+    world.git("checkout", "-q", name)
+    world.git("rebase", "-q", "main")
+    if how == "squash":
+        world.git("reset", "-q", "--soft", "main")
+        world.git("commit", "-q", "-m", "the whole branch, squashed")
+    world.git("checkout", "-q", "main")
+    assert override_files(world, name) == [path]
+    out = run_check(world, name)
+    assert f"overridden by {WRITER}: documented dummy ({KEY_STOP})" in out, out
+    assert "was not written by open here" not in out and NO_RECORD not in out, out
+    assert json.loads(run_check(world, "--json", name))["unbound"] == []
+
+
+def test_t5_a_removed_state_file_leaves_every_override_unbound(world: World) -> None:
+    """T5: no state file: MR 4's line, MR 2's row, and the path in the JSON."""
+    name = opened_with_key(world)
+    (path,) = override_files(world, name)
+    state_of(world, "good").unlink()
+    out = run_check(world, name)
+    assert NO_RECORD in reasons(out, "ask"), out
+    assert says(out, not_written(path, NO_REC), "stop"), out
+    assert says(out, KEY_STOP, "stop") and "overridden by" not in out, out
+    assert json.loads(run_check(world, "--json", name))["unbound"] == [path]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "this is not json",
+        '["not", "an", "object"]',
+        json.dumps({"source": "feature/good", "pushed": "x"}),
+        json.dumps({"source": "feature/good", "overrides": "nothing"}),
+        json.dumps({"source": "feature/good", "overrides": None}),
+        json.dumps({"source": "feature/good", "overrides": ["x", {"path": 1}, {"path": "p"}]}),
+    ],
+    ids=["broken", "a list", "no key", "not a list", "null", "entries that are not records"],
+)
+def test_t5_a_state_file_that_holds_no_record_of_the_override_is_no_record(
+    world: World, text: str
+) -> None:
+    """MR 4: a missing, broken or empty record is never an exception; the override is unbound."""
+    name = opened_with_key(world)
+    (path,) = override_files(world, name)
+    state_of(world, "good").write_text(text, encoding="utf-8")
+    done = check(world, name)
+    assert done.returncode == 0 and "Traceback" not in shown(done), shown(done)
+    out = done.stdout
+    assert says(out, not_written(path, NO_REC), "stop"), out
+    assert "overridden by" not in out, out
+    whole = text.startswith("{") and '"source"' in text
+    assert (NO_RECORD in reasons(out, "ask")) is (not whole), out
+
+
+def test_t5_open_again_records_only_the_file_it_writes_then(world: World) -> None:
+    """MR 4: once the record is lost, an old override file is bound again only by a new override."""
+    name = opened_with_key(world)
+    (old,) = override_files(world, name)
+    state_of(world, "good").unlink()
+    world.git("checkout", "-q", name)
+    code, out = open_dialog(world, name, "again")
+    world.git("checkout", "-q", "main")
+    assert code == 0 and WHY_PROMPT in out, out
+    (new,) = [p for p in override_files(world, name) if p != old]
+    assert record_of(world)["overrides"] == [{"path": new, "blob": blob_of(world, name, new)}]
+    assert json.loads(run_check(world, "--json", name))["unbound"] == [old]
+    out = run_check(world, name)
+    assert reasons(out, "stop") == [] and f"overridden by {WRITER}: again" in out, out
+
+
+def test_t5_a_branch_with_no_override_has_nothing_unbound_and_no_line_about_a_record(
+    world: World,
+) -> None:
+    """MR 4: the line is for a branch that has override files; US1 for the rest."""
+    checked(world)
+    name = good(world)
+    out = run_check(world, name)
+    assert NO_RECORD not in out and json.loads(run_check(world, "--json", name))["unbound"] == []
+
+
+def test_the_record_of_a_written_override_keeps_the_other_keys_of_the_state_file(
+    tmp_path: Path,
+) -> None:
+    """MR 1: the state file is written whole, every key it had kept, the new record added last."""
+    state = hyper_pr._state_path(tmp_path, "slug")
+    state.parent.mkdir(parents=True)
+    state.write_text(
+        json.dumps({"source": "feature/x", "pushed": "p", "landed_said": "t"}), "utf-8"
+    )
+    hyper_pr._override_written(tmp_path, "slug", "a/000001-override.json", "b1")
+    hyper_pr._override_written(tmp_path, "slug", "a/000002-override.json", "b2")
+    assert json.loads(state.read_text(encoding="utf-8")) == {
+        "source": "feature/x",
+        "pushed": "p",
+        "landed_said": "t",
+        "overrides": [
+            {"path": "a/000001-override.json", "blob": "b1"},
+            {"path": "a/000002-override.json", "blob": "b2"},
+        ],
+    }
+
+
+def test_an_entry_of_the_record_that_is_not_a_path_and_a_blob_is_not_read(tmp_path: Path) -> None:
+    """MR 4: only an entry of two strings is a record; the rest of the list is ignored."""
+    state = hyper_pr._state_path(tmp_path, "slug")
+    state.parent.mkdir(parents=True)
+    entries = [
+        {"path": "a", "blob": "b", "more": 1},
+        {"path": 1, "blob": "b"},
+        {"path": "a", "blob": 2},
+        {"path": "a"},
+        {"blob": "b"},
+        "a",
+        None,
+    ]
+    state.write_text(json.dumps({"source": "s", "overrides": entries}), encoding="utf-8")
+    assert hyper_pr._overrides_recorded(tmp_path, "slug") == [{"path": "a", "blob": "b"}]
+    assert hyper_pr._overrides_recorded(tmp_path, "other") == []
+
+
+def test_f1_the_bytes_open_wrote_committed_at_a_second_path_are_not_recorded(
+    world: World,
+) -> None:
+    """F1: a blob id `open` recorded does not bind another path; the second path has no record."""
+    name = opened_with_key(world)
+    (first,) = override_files(world, name)
+    text = world.git("show", f"{name}:{first}")
+
+    def by_hand() -> None:
+        world.git("checkout", "-q", name)
+        commit_file(world, HAND, text, "the same bytes at a second path")
+
+    then(world, name, by_hand, record=False)
+    assert blob_of(world, name, HAND) == blob_of(world, name, first)
+    out = run_check(world, name)
+    assert says(out, not_written(HAND, NO_REC), "stop"), out
+    assert f"overridden by {WRITER}: documented dummy ({KEY_STOP})" in out, out
+    assert json.loads(run_check(world, "--json", name))["unbound"] == [HAND]
+
+
+def test_f2_an_override_recorded_for_one_branch_is_unbound_on_another_by_hand(
+    world: World,
+) -> None:
+    """F2: the record is the branch's own file; the same path and blob carried over is not in it.
+
+    The file is carried over as a cherry-pick would: the same path with the same bytes.
+    """
+    first = opened_with_key(world)
+    (path,) = override_files(world, first)
+    carried = world.git("show", f"{first}:{path}")
+    other = good(world, "feature/other")
+    put_up_clean(world, other)
+    with_key(world, other)
+
+    def carry_over() -> None:
+        world.git("checkout", "-q", other)
+        commit_file(world, path, carried, "the override of the other branch, carried over")
+
+    then(world, other, carry_over)
+    assert blob_of(world, other, path) == blob_of(world, first, path)
+    out = run_check(world, other)
+    assert says(out, not_written(path, "no record in .agents/state/pr/other.json"), "stop"), out
+    assert "overridden by" not in out and NO_RECORD not in out, out
+    assert json.loads(run_check(world, "--json", other))["unbound"] == [path]
+    assert reasons(run_check(world, first), "stop") == []
+
+
+def test_f3_the_pr_copy_is_judged_by_the_state_file_of_its_slug_when_the_source_is_gone(
+    world: World,
+) -> None:
+    """F3 (a): `check hacf/pr/<slug>` after the source branch is deleted reads `<slug>.json`."""
+    name = opened_with_key(world)
+    want = run_check(world, "hacf/pr/good")
+    assert f"overridden by {WRITER}: documented dummy ({KEY_STOP})" in want, want
+    world.git("branch", "-q", "-D", name)
+    out = run_check(world, "hacf/pr/good")
+    assert f"overridden by {WRITER}: documented dummy ({KEY_STOP})" in out, out
+    assert reasons(out, "stop") == [] and NO_RECORD not in out, out
+    assert "hacf-pr-good" not in out and "was not written by open here" not in out, out
+    assert json.loads(run_check(world, "--json", "hacf/pr/good"))["unbound"] == []
+
+
+def test_f3_a_state_file_with_only_the_record_is_read_for_the_pr_copy(world: World) -> None:
+    """F3 (b): a push that ended unknown leaves `<slug>.json` holding only `overrides`."""
+    name = opened_with_key(world)
+    state = record_of(world)
+    state_of(world, "good").write_text(
+        json.dumps({"overrides": state["overrides"]}) + "\n", encoding="utf-8"
+    )
+    assert world.git("rev-parse", "--verify", "-q", "refs/heads/hacf/pr/good").strip()
+    out = run_check(world, "hacf/pr/good")
+    assert f"overridden by {WRITER}: documented dummy ({KEY_STOP})" in out, out
+    assert reasons(out, "stop") == [] and NO_RECORD not in out, out
+    assert "hacf-pr-good" not in out, out
+    assert json.loads(run_check(world, "--json", "hacf/pr/good"))["unbound"] == []
+    assert name in world.git("branch", "--list", name)

@@ -11,6 +11,10 @@
 # nor a failure. On a remote runner the host has already scanned what it shipped: with
 # HACF_PRESHIP_SCAN set, leg 5 prints that result (`clean` and `base` pass, any other value is
 # unknown) and does not scan, and the final line says `pre-ship scan` instead of `privacy scan`.
+# The same leg then scans every tracked file for a credential shape with the wide set, `python3
+# .agents/scripts/hyper_scans.py secrets --tree worktree`, in pre-ship mode too; it is not a sixth leg.
+# Then it judges each package of uv.lock by its installed licence (`hyper_scans.py licences`), also
+# in every mode; a package not installed here is judged by dev/release_export.yml's licence_records.
 #
 #   bash dev/scripts/check.sh
 #
@@ -312,6 +316,38 @@ else
             failed+=("[5/5] privacy scan")
         fi
     fi
+fi
+
+# --- Leg 5, second scan (v0.6.18): every tracked file for a credential shape, the wide set. It runs
+# in pre-ship mode too, on the tree this runner has; exit 1 (found) and 3 (cannot tell) both fail. ---
+SECRETS_LOG=$RUN_DIR/5-secret-scan.log
+: >"$SECRETS_LOG"
+echo "==> [5/5] secret scan of the work tree (hyper_scans.py secrets --tree worktree)"
+run_leg "$SECRETS_LOG" python3 "$ROOT/.agents/scripts/hyper_scans.py" secrets --tree worktree
+secrets_note=$(grep -m1 '^secrets (' "$SECRETS_LOG" || true)
+"${SUMMARIZE[@]}" --raw --label "[5/5] secret scan" --exit "$LEG_RC" --note "$secrets_note" \
+    --log "$SECRETS_LOG" || true
+if [[ $LEG_RC -ne 0 ]]; then
+    failed+=("[5/5] secret scan")
+fi
+
+# --- Leg 5, third scan (v0.6.18): each locked package's declared licence against the one safe list,
+# read from uv.lock and the METADATA already in the venv; nothing is installed or fetched. It runs
+# in every mode, pre-ship too (F18), needs PyYAML, and fails on a licence that is not safe or cannot
+# be told. The records HACF's gate keeps (a package not installed here) stand in where they match. ---
+LICENCES_LOG=$RUN_DIR/5-licence-scan.log
+: >"$LICENCES_LOG"
+echo "==> [5/5] licence scan of the lock (hyper_scans.py licences)"
+licence_args=(--lock "$ROOT/uv.lock" --venv "${UV_PROJECT_ENVIRONMENT:-$ROOT/.venv}")
+if [[ -f $ROOT/dev/release_export.yml ]]; then
+    licence_args+=(--records "$ROOT/dev/release_export.yml")
+fi
+run_leg "$LICENCES_LOG" python3 "$ROOT/.agents/scripts/hyper_scans.py" licences "${licence_args[@]}"
+licences_note=$(grep -m1 '^licences (' "$LICENCES_LOG" || true)
+"${SUMMARIZE[@]}" --raw --label "[5/5] licence scan" --exit "$LEG_RC" --note "$licences_note" \
+    --log "$LICENCES_LOG" || true
+if [[ $LEG_RC -ne 0 ]]; then
+    failed+=("[5/5] licence scan")
 fi
 
 # --- The T4 label: a macOS run's final line says what it is (HACF_RUNNER_OS=macos) ---

@@ -1035,7 +1035,7 @@ def read_junit(path: str) -> dict:
     """Return the passing and collected tests of one pytest junit XML file."""
     name = os.path.basename(path)
     try:
-        root = xml.etree.ElementTree.parse(path).getroot()
+        root = xml.etree.ElementTree.parse(path).getroot()  # noqa: S314  parses the junit XML the suite itself wrote
         suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
         if root.tag not in ("testsuite", "testsuites") or not suites:
             raise ValueError("no test suite")
@@ -1126,7 +1126,7 @@ def extract(archive: bytes, target: str) -> None:
         if hasattr(tarfile, "data_filter"):
             bundle.extractall(target, filter="data")
         else:
-            bundle.extractall(target)
+            bundle.extractall(target)  # noqa: S202  every member is checked above (type, path, .., link); data_filter is used where it exists
 
 
 def sandbox_collect(tmp: str, interpreter: str, args: list, tag: str) -> tuple:
@@ -1137,7 +1137,7 @@ def sandbox_collect(tmp: str, interpreter: str, args: list, tag: str) -> tuple:
     argv = [
         "bwrap",
         "--ro-bind", "/", "/",
-        "--tmpfs", "/tmp",
+        "--tmpfs", "/tmp",  # noqa: S108  bwrap --tmpfs /tmp
         "--bind", tmp, tmp,  # after the tmpfs, so a temp dir under /tmp stays visible
         "--dev", "/dev",
         "--proc", "/proc",

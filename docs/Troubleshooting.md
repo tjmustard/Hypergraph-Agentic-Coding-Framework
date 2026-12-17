@@ -139,3 +139,32 @@ Details: [Migration Rules](MIGRATION_RULES.md#updating-hacf-adr-0010).
   and `git config --unset hacf.lint` turns it back on. For a single commit, use
   `git -c hacf.lint=false commit`. The hook prints `lint skipped (git config hacf.lint=false)`. The
   forbidden-path check (`spec/process/`) still runs.
+- **Security findings:** the hook runs the rules your ruff config selects. Add `S` to your ruff
+  `select` to lint for security findings; HACF's own lint does. Nothing is installed or changed for you.
+
+### The pre-commit hook and this machine's home path (opt-in, per clone)
+
+- **Turn it on:** `git config hacf.homePaths refuse` makes the hook refuse a commit whose added lines
+  hold this machine's home path. `warn` prints the same hits and lets the commit go. Unset, the hook
+  prints nothing and starts no process for this check. Any other value prints one line, `hacf.homePaths=<value> is not
+  refuse or warn; the home-path check did not run`, and the commit goes on. `git config --unset
+  hacf.homePaths` turns it off again. The setting belongs to one clone; it is not tracked.
+- **What is checked:** the lines the commit adds, read from the staged diff. A hit is a home root (the
+  Linux one or the macOS one) followed by your login name, or your `$HOME` (or its resolved path) when it is absolute
+  and not `/`. The next character must be the end of the line or one a name cannot hold (anything
+  outside letters, digits, `.`, `_` and `-`), so another user's path and `<your name>x` are not hits.
+  Case is as written. A binary file is read as text, and a file moved with no edit adds no line.
+- **What is not checked:** file names, commit messages, a path in an encoded form (`%2F`), and any
+  line the commit does not add.
+- **The report:** `<file>:<line>: this machine's home path` for each hit, and never the text that
+  matched. A commit that cannot be checked (the script is missing, or it exits with anything but 0 or
+  1) is blocked with one line, as the data guard does.
+- **A fixture that holds the path:** `git config --add hacf.homePathAllow <path-prefix>` excuses every
+  file whose path in the repository starts with the literal prefix (`fixtures/` excuses
+  `fixtures/a.json`, not `fixturesx/a.json`). Add one key for each prefix.
+- **Limits:** `git commit --no-verify` skips the hook, and so does merge, cherry-pick, rebase and am.
+  The check code is the branch's own tree (`.agents/scripts/hyper_scans.py`), and a branch's commits
+  can change it; only your clone's `git config` decides whether it runs. HACF's own release scan reads
+  the finished tree.
+- **Where the hook is:** MAIN has no pre-commit hook installed. A build clone gets the kit's hook
+  through the mission's recipe (`cp .agents/scripts/pre-commit .git/hooks/pre-commit`, mode 755).

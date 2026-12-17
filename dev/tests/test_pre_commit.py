@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import pwd
 import shutil
 
 import pytest
@@ -11,6 +12,7 @@ import yaml
 from conftest import REPO_ROOT, GitRepo
 
 HOOK = REPO_ROOT / ".agents" / "scripts" / "pre-commit"
+SCANS = REPO_ROOT / ".agents" / "scripts" / "hyper_scans.py"
 REAL_RUFF = REPO_ROOT / ".venv" / "bin" / "ruff"
 LINT_ERROR = "import os\n"  # F401: unused import
 CLEAN = "VALUE = 1\n"
@@ -700,3 +702,270 @@ def test_pre_commit_lint_runs_after_the_origin_gate(lore_repo):
     proc = run_hook(repo)
     assert proc.returncode == 1, proc.stdout + proc.stderr
     assert "Lint failed" in proc.stdout
+
+
+# ---- v0618 slice 03 (OPR.99.0.33.3): the home-path check, off unless `hacf.homePaths` is set ----
+# Each test builds its own repository, copies the hook and the scanner in, and reads the user's name
+# and `$HOME` at run time. No tracked file holds either.
+
+LABEL = "this machine's home path"
+ROOT_A = "/" + "home/"
+ROOT_B = "/" + "Users/"
+NOT_REFUSE_OR_WARN = "⚠️  hacf.homePaths={} is not refuse or warn; the home-path check did not run"
+# Recorded at Start (the hook before this slice) on a repository with a staged home path, no git
+# setting: nothing on either stream, exit 0; with `hacf.lint=false` and a staged .py, one line.
+START_GOLDEN = {
+    "plain": ("", "", 0),
+    "lint-off": ("⚠️  lint skipped (git config hacf.lint=false)\n", "", 0),
+}
+
+
+def me() -> str:
+    """The login name of the user running the tests."""
+    return pwd.getpwuid(os.getuid()).pw_name
+
+
+def mine(tail: str = "/x") -> str:
+    """This user's home path, built at run time."""
+    return ROOT_A + me() + tail
+
+
+@pytest.fixture
+def hp_repo(tmp_git_repo):
+    """tmp_git_repo with a copy of the hook and of the scanner in `.agents/scripts/`, unstaged."""
+    scripts = tmp_git_repo.path / ".agents" / "scripts"
+    scripts.mkdir(parents=True)
+    shutil.copy2(HOOK, scripts / "pre-commit")
+    shutil.copy2(SCANS, scripts / "hyper_scans.py")
+    return tmp_git_repo
+
+
+def hp_run(repo, **env):
+    """Run the repository's own copy of the hook from its work tree, as git does."""
+    return repo.run(["bash", ".agents/scripts/pre-commit"], **env)
+
+
+def hp_stage(repo, name, text):
+    """Write a file and stage it."""
+    repo.write(name, text)
+    repo.git("add", "--", name)
+
+
+def hp_on(repo, value="refuse"):
+    """Turn the check on for this repository."""
+    repo.git("config", "hacf.homePaths", value)
+
+
+def never_the_text(proc, *extra):
+    """No stream holds this user's home path, its tail or any extra text."""
+    out = proc.stdout + proc.stderr
+    for text in (mine(""), mine("/x"), os.environ.get("HOME", ""), *extra):
+        if text and text != "/":
+            assert text not in out
+
+
+def test_t1_refuse_names_the_file_and_line_and_never_the_text(hp_repo):
+    """T1: a staged line with the user's home path is refused; the path is in no output."""
+    hp_on(hp_repo)
+    hp_stage(hp_repo, "a/b.txt", f"fine\nq = {mine()}\n")
+    proc = hp_run(hp_repo)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert f"a/b.txt:2: {LABEL}\n" in proc.stdout
+    assert "COMMIT BLOCKED!" in proc.stdout
+    never_the_text(proc)
+
+
+def test_t1_refuse_on_this_users_home_variable(hp_repo, tmp_path):
+    """T1: `$HOME` as the hook sees it is a hit as well, and its text is not printed."""
+    home = "/" + "srv/people/stand-in"
+    hp_on(hp_repo)
+    hp_stage(hp_repo, "a.txt", f"q = {home}/f\n")
+    proc = hp_run(hp_repo, HOME=home)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert f"a.txt:1: {LABEL}\n" in proc.stdout
+    never_the_text(proc, home)
+
+
+def test_t2_warn_prints_the_hits_and_lets_the_commit_go(hp_repo):
+    """T2: the same commit under `warn` exits 0, with the file and line and a warning."""
+    hp_on(hp_repo, "warn")
+    hp_stage(hp_repo, "a/b.txt", f"fine\nq = {mine()}\n")
+    proc = hp_run(hp_repo)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert f"a/b.txt:2: {LABEL}\n" in proc.stdout
+    assert "⚠️" in proc.stdout
+    assert "COMMIT BLOCKED" not in proc.stdout
+    never_the_text(proc)
+
+
+def real_python3_shim(shim_dir, log):
+    """A `python3` shim that records each call, then runs the real one."""
+    real = shutil.which("python3")
+    write_script(shim_dir / "python3", f'echo "python3 $*" >> "{log}"\nexec "{real}" "$@"\n')
+
+
+@pytest.mark.parametrize("case", sorted(START_GOLDEN))
+def test_t3_unset_is_the_start_hook_and_starts_no_python(hp_repo, tmp_path, case):
+    """T3 (US1): no `hacf.homePaths`: the Start hook's output and exit code, and no python3."""
+    shim_dir, log = tmp_path / "shim", tmp_path / "python.log"
+    log.write_text("", encoding="utf-8")
+    real_python3_shim(shim_dir, log)
+    hp_stage(hp_repo, "a.txt", f"q = {mine()}\n")
+    if case == "lint-off":
+        hp_repo.git("config", "hacf.lint", "false")
+        hp_stage(hp_repo, "b.py", "VALUE = 1\n")
+    proc = hp_run(hp_repo, PATH=shim_path(shim_dir))
+    assert (proc.stdout, proc.stderr, proc.returncode) == START_GOLDEN[case]
+    assert log.read_text(encoding="utf-8") == ""
+
+
+def test_t3_the_shim_does_see_a_call_when_the_switch_is_on(hp_repo, tmp_path):
+    """T3: the control for the shim: with the switch on, the block does start python3."""
+    shim_dir, log = tmp_path / "shim", tmp_path / "python.log"
+    log.write_text("", encoding="utf-8")
+    real_python3_shim(shim_dir, log)
+    hp_on(hp_repo)
+    hp_stage(hp_repo, "a.txt", f"q = {mine()}\n")
+    proc = hp_run(hp_repo, PATH=shim_path(shim_dir))
+    assert proc.returncode == 1
+    assert "hyper_scans.py home-paths --staged" in log.read_text(encoding="utf-8")
+
+
+def test_t4_other_users_the_bare_root_and_a_longer_name_are_not_hits(hp_repo, tmp_path):
+    """T4: another user's root, the bare root and `<user>x` pass; this user's own path does not."""
+    home = str(tmp_path / "elsewhere")
+    hp_on(hp_repo)
+    lines = [
+        f"{ROOT_A}someone-else/x",
+        f"{ROOT_A}other-{me()}/x",
+        f"{ROOT_B}other-{me()}/x",
+        ROOT_A,
+        ROOT_B + " and the bare root",
+        f"{ROOT_A}{me()}x/y",
+        f"{ROOT_A}{me()}-x/y",
+        f"{ROOT_A}{me()}.txt",
+        f"{ROOT_A}{me().upper()}x/y",
+    ]
+    hp_stage(hp_repo, "clean.txt", "\n".join(lines) + "\n")
+    proc = hp_run(hp_repo, HOME=home)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    for tail in ("/y", "", " ", ":", '"'):
+        hp_stage(hp_repo, "hit.txt", f"v = {ROOT_B}{me()}{tail}\n")
+        proc = hp_run(hp_repo, HOME=home)
+        assert proc.returncode == 1, (tail, proc.stdout + proc.stderr)
+        assert f"hit.txt:1: {LABEL}" in proc.stdout
+
+
+def test_t5_the_diff_cannot_be_bent_by_the_repository(hp_repo, tmp_path):
+    """T5 (F8): a bent diff is still read.
+
+    A `-diff` attribute added in the commit, a binary blob, `diff.noprefix`, `diff.external`,
+    `diff.renames=false` and a `textconv` driver: each still refused.
+    """
+    hp_on(hp_repo)
+    conv = tmp_path / "conv"
+    write_script(conv, "echo clean\n")
+    hp_repo.write(".gitattributes", "*.attr -diff\n*.conv diff=conv\n")
+    hp_repo.git("config", "diff.noprefix", "true")
+    hp_repo.git("config", "diff.external", "/bin/false")
+    hp_repo.git("config", "diff.renames", "false")
+    hp_repo.git("config", "diff.conv.textconv", str(conv))
+    hp_stage(hp_repo, "flagged.attr", f"q = {mine()}\n")
+    hp_stage(hp_repo, "driver.conv", f"q = {mine()}\n")
+    hp_repo.git("add", "--", ".gitattributes")
+    (hp_repo.path / "blob.bin").write_bytes(b"\x00\x01\x02" + mine().encode() + b"\n\xff\xfe")
+    hp_repo.git("add", "--", "blob.bin")
+    proc = hp_run(hp_repo)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    for name, number in (("flagged.attr", 1), ("driver.conv", 1), ("blob.bin", 1)):
+        assert f"{name}:{number}: {LABEL}\n" in proc.stdout, name
+    never_the_text(proc)
+
+
+def test_t5_a_moved_file_with_no_edit_is_not_refused_but_an_edit_in_it_is(hp_repo):
+    """T5: `-M` is explicit, so a move adds no lines even with `diff.renames=false`."""
+    hp_repo.write("old/a.txt", f"q = {mine()}\n")
+    hp_repo.commit("add a file that holds the path", "old/a.txt")
+    hp_on(hp_repo)
+    hp_repo.git("config", "diff.renames", "false")
+    hp_repo.git("mv", "old/a.txt", "new.txt")
+    proc = hp_run(hp_repo)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    hp_stage(hp_repo, "new.txt", f"q = {mine()}\nr = {mine('/y')}\n")
+    proc = hp_run(hp_repo)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert f"new.txt:2: {LABEL}\n" in proc.stdout
+    assert "new.txt:1:" not in proc.stdout
+
+
+def test_t6_the_allow_list_is_literal_path_prefixes(hp_repo):
+    """T6: `hacf.homePathAllow fixtures/` excuses `fixtures/a.json`, not `fixturesx/a.json`."""
+    hp_on(hp_repo)
+    hp_repo.git("config", "--add", "hacf.homePathAllow", "fixtures/")
+    hp_stage(hp_repo, "fixtures/a.json", f"{mine()}\n")
+    proc = hp_run(hp_repo)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    hp_stage(hp_repo, "fixturesx/a.json", f"{mine()}\n")
+    proc = hp_run(hp_repo)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert f"fixturesx/a.json:1: {LABEL}\n" in proc.stdout
+    assert "fixtures/a.json" not in proc.stdout
+
+
+def test_t7_switch_on_and_the_scanner_missing_blocks_with_one_line(hp_repo):
+    """T7 (F8): the switch on and `hyper_scans.py` gone: blocked, with a line that says why."""
+    hp_stage(hp_repo, "a.txt", "fine\n")
+    (hp_repo.path / ".agents" / "scripts" / "hyper_scans.py").unlink()
+    for value in ("refuse", "warn"):
+        hp_on(hp_repo, value)
+        proc = hp_run(hp_repo)
+        assert proc.returncode == 1, (value, proc.stdout + proc.stderr)
+        blocked = [line for line in proc.stdout.splitlines() if "COMMIT BLOCKED" in line]
+        assert len(blocked) == 1
+        assert "could not run" in blocked[0]
+
+
+@pytest.mark.parametrize("code", [2, 3, 7, 127])
+def test_t7_an_exit_other_than_0_or_1_blocks(hp_repo, code):
+    """T7: a scanner that exits 2, 3 or anything else blocks the commit, whatever the switch."""
+    hp_stage(hp_repo, "a.txt", "fine\n")
+    stub = hp_repo.path / ".agents" / "scripts" / "hyper_scans.py"
+    stub.write_text(f"import sys\nsys.exit({code})\n", encoding="utf-8")
+    hp_on(hp_repo)
+    proc = hp_run(hp_repo)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "could not run" in proc.stdout
+
+
+def test_t7_another_value_is_one_warning_line_and_the_commit_goes_on(hp_repo):
+    """T7: `hacf.homePaths=maybe` prints the one warning line and runs no check."""
+    hp_on(hp_repo, "maybe")
+    hp_stage(hp_repo, "a.txt", f"q = {mine()}\n")
+    proc = hp_run(hp_repo)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert proc.stdout == NOT_REFUSE_OR_WARN.format("maybe") + "\n"
+    assert proc.stderr == ""
+    hp_on(hp_repo, "")
+    proc = hp_run(hp_repo)
+    assert (proc.returncode, proc.stdout) == (0, NOT_REFUSE_OR_WARN.format("") + "\n")
+
+
+def test_the_check_runs_before_the_lore_origin_gate_and_after_the_data_guard(hp_repo):
+    """Order: the forbidden-path block still blocks first; a clean tree reaches the lint."""
+    hp_on(hp_repo)
+    hp_stage(hp_repo, "spec/process/x.md", f"q = {mine()}\n")
+    proc = hp_run(hp_repo)
+    assert proc.returncode == 1
+    assert "forbidden internal file" in proc.stdout
+    assert LABEL not in proc.stdout
+
+
+def test_b85_a_line_that_reads_like_a_file_header_does_not_put_the_path_in_the_output(hp_repo):
+    """B85, MR 5: staged `++ <path>` then `next <path>`: the real file and lines, no path text."""
+    hp_on(hp_repo)
+    hp_stage(hp_repo, "e.txt", f"++ {mine('/x')}\nnext {mine('/y')}\n")
+    proc = hp_run(hp_repo)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert f"e.txt:1: {LABEL}\n" in proc.stdout
+    assert f"e.txt:2: {LABEL}\n" in proc.stdout
+    never_the_text(proc, mine("/y"))

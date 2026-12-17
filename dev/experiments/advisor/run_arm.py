@@ -1440,7 +1440,7 @@ def tmp_root() -> Path:
         Stop: Exit 2 otherwise.
     """
     value = os.environ.get("TMPDIR")
-    if not value or Path(value).resolve() == Path("/tmp").resolve():
+    if not value or Path(value).resolve() == Path("/tmp").resolve():  # noqa: S108  refuses /tmp; names it, uses no temp file
         raise Stop(EXIT_USAGE, "TMPDIR must point at an on-disk directory, not /tmp")
     path = Path(value).resolve()
     path.mkdir(parents=True, exist_ok=True)

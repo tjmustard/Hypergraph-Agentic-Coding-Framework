@@ -47,8 +47,9 @@ K = hyper_lore
 BRANCH = C.LORE_BRANCH_RE  # use fullmatch
 GRAPH = K.GRAPH_REL
 APPLIED = C.LORE_APPLIED
-TREE = f"{P.STATE_DIR}/lore-tree"
-STATE = f"{P.STATE_DIR}/lore.json"
+TREE = f"{P.STATE_DIR}/{P.STATE_TREE}"
+STATE = f"{P.STATE_DIR}/{P.STATE_LORE}.json"
+SAID_MAX = 50
 KEPT = "refs/hacf/kept"
 TIMEOUT = P.TIMEOUT_S
 EXIT_DONE, EXIT_NEEDS = P.EXIT_DONE, P.EXIT_NEEDS
@@ -341,6 +342,34 @@ def _read_state(top: Path) -> dict | None:
     return state if isinstance(state, dict) else None
 
 
+def _landed_said(state: dict | None) -> list[dict[str, str]]:
+    """The landings already reported, from the state record; empty if it is missing or odd."""
+    said = state.get("landed_said") if state else None
+    if not isinstance(said, list):
+        return []
+    return [
+        e
+        for e in said
+        if isinstance(e, dict)
+        and isinstance(e.get("branch"), str)
+        and isinstance(e.get("tip"), str)
+    ]
+
+
+def _remember_landed(top: Path, branch: str, tip: str) -> None:
+    """Record that the landing of `branch` at `tip` was reported; never an error."""
+    state = _read_state(top)
+    kept = [e for e in _landed_said(state) if e["branch"] != branch]
+    kept.append({"branch": branch, "tip": tip})
+    try:
+        P._write_file(
+            top / STATE,
+            json.dumps({**(state or {}), "landed_said": kept[-SAID_MAX:]}) + "\n",
+        )
+    except OSError:
+        return
+
+
 def _commit_decisions(top: Path, name: str) -> list[str]:
     """Commit what the person changed under `lore/` and in the graph, by path; return its lines.
 
@@ -398,7 +427,11 @@ def _leave_the_branch(top: Path) -> list[str]:
     else:
         _read(top, ["switch", "--detach", "--quiet", tip], "switching back")
         shown = f"the commit {tip[:10]}"
-    (top / STATE).unlink(missing_ok=True)
+    said = _landed_said(state)
+    if said:
+        P._write_file(top / STATE, json.dumps({"landed_said": said}) + "\n")
+    else:
+        (top / STATE).unlink(missing_ok=True)
     return [*lines, f"switched back to {shown}"]
 
 
@@ -585,12 +618,16 @@ def _mine(top: Path, base_ref: str, branches: list[Branch], remote: str | None) 
     for found in branches:
         if found.state != "landed":
             continue
+        tip_said = found.local or found.remote or ""
+        heard = {(e["branch"], e["tip"]) for e in _landed_said(_read_state(top))}
+        again = (found.name, tip_said) not in heard
         said = "" if found.how == "merged" else f" ({found.how})"
         text = f"landed{said}: {found.name}"
         ref = f"refs/heads/{found.name}"
         if found.local and _worktree_of(top, ref) is None:
             P._update_ref(top, ref, None, found.local)
             text += "; the local branch is gone"
+            again = True
         if found.remote:
             if found.remote == tip:
                 text += (
@@ -599,7 +636,10 @@ def _mine(top: Path, base_ref: str, branches: list[Branch], remote: str | None) 
                 )
             else:
                 text += f"; clean up the remote copy with: hyper_pr.py abandon {found.name}"
-        lines.append(text)
+        if again:
+            lines.append(text)
+            if tip_said:
+                _remember_landed(top, found.name, tip_said)
     return lines
 
 
@@ -691,7 +731,7 @@ def _fold_in_folder(
     """Steps 3 to 7: returns (the branch's tip, whether the fold committed), None for nothing."""
     ref = f"refs/heads/{name}"
     start = (current.local or current.remote) if current else base_tip
-    assert start is not None
+    assert start is not None  # noqa: S101  a Branch has a local or a remote tip (type narrowing)
     remedy = ABANDON_THEN.format(name=name)
     held = (
         [
@@ -745,7 +785,9 @@ def _decide(top: Path, name: str, needs: bool) -> int:
     P.person_only("lore --decide", name)
     left = _head_branch(top)
     tip = _read(top, ["rev-parse", "--verify", "HEAD"], "reading HEAD").decode().strip()
-    P._write_file(top / STATE, json.dumps({"left": left, "tip": tip}) + "\n")
+    kept = _landed_said(state)
+    record = {"left": left, "tip": tip, **({"landed_said": kept} if kept else {})}
+    P._write_file(top / STATE, json.dumps(record) + "\n")
     try:
         _read(top, ["switch", "--no-guess", "--quiet", name], f"switching to {name}")
     except P.Refused:

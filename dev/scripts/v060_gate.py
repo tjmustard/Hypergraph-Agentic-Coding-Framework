@@ -1290,7 +1290,7 @@ def _seed_entry(text: str) -> str | None:
             break
         token = cleaned
     token = _strip_dot_slash(token)
-    return None if not token or token == "(none)" else token
+    return None if not token or token == "(none)" else token  # noqa: S105  compares a token with an option name
 
 
 def _parse_seed(sid: str, region: list[str]) -> _Seed:

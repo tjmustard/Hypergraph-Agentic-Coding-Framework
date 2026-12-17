@@ -99,7 +99,15 @@ class GateWorld:
                     "reason_contains": "8e9464e",
                 }
             ],
-            "top_level": ["CHANGELOG.md", "HACF-install.sh", "README.md", "app.py", "dev", "docs"],
+            "top_level": [
+                "CHANGELOG.md",
+                "HACF-install.sh",
+                "README.md",
+                "app.py",
+                "dev",
+                "docs",
+                "uv.lock",
+            ],
             "scan": SCAN,
             "allowlist": [],
         }
@@ -118,6 +126,18 @@ class GateWorld:
         return created(proc)
 
 
+@pytest.fixture(autouse=True)
+def uv_shim(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Step 14 runs `uv export`; a shim on PATH prints a fixed CycloneDX document (no real uv)."""
+    directory = tmp_path / "uv-shim"
+    directory.mkdir()
+    doc = {"bomFormat": "CycloneDX", "specVersion": "1.5", "metadata": {}, "components": []}
+    script = directory / "uv"
+    script.write_text(f"#!/bin/sh\ncat <<'EOF'\n{json.dumps(doc)}\nEOF\n")
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{directory}:{os.environ['PATH']}")
+
+
 @pytest.fixture
 def gw(tmp_path: Path) -> GateWorld:
     """The gate world."""
@@ -131,6 +151,8 @@ def make_gate_world(tmp_path: Path) -> GateWorld:
     write(src, "README.md", "base\n")
     write(src, "CHANGELOG.md", changelog([]))
     write(src, "app.py", "print('base')\n")
+    # The licence step reads a lock: the project alone, so there is no dependency to judge.
+    write(src, "uv.lock", 'version = 1\n\n[[package]]\nname = "app"\nsource = { virtual = "." }\n')
     write(src, "old.txt", "dropped by 0.1.0\n")
     base = commit_all(src, "base", DATES["base"], who="Owner")
     sources, released = {}, []
@@ -290,7 +312,7 @@ def build_both(gw: GateWorld, profile: Path) -> None:
 
 
 def test_gate_passes_and_writes_the_report(gw: GateWorld, digests: Path, tmp_path: Path) -> None:
-    """A clean export passes all eleven steps; REPORT.md layout; the throwaway dirs are removed."""
+    """A clean export passes every step; REPORT.md layout; the throwaway dirs are removed."""
     profile = gw.profile()
     build_both(gw, profile)
     runner = FakeRunner()
@@ -306,7 +328,13 @@ def test_gate_passes_and_writes_the_report(gw: GateWorld, digests: Path, tmp_pat
     assert f"- source: {gw.sources['0.2.0']}" in lines
     steps = [ln.split(" | ")[1:3] for ln in lines if ln.startswith("| ") and ln[2].isdigit()]
     assert steps == [[name, "PASS"] for name, _ in rx.STEPS]
-    assert [name for name, _ in rx.STEPS][9:] == ["codegraph-live", "openrig-contract"]
+    assert [name for name, _ in rx.STEPS][9:] == [
+        "codegraph-live",
+        "openrig-contract",
+        "secrets",
+        "licences",
+        "sbom",
+    ]
     assert "not checked (no openrig_accepted on this row)" in report
     for heading in ("Exclusions applied", "Advisory hits (never failing)", "Public deletions",
                     "Skips (check.sh, -rs)", "Messages in full"):  # fmt: skip

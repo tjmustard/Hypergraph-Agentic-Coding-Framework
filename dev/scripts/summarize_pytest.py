@@ -64,7 +64,7 @@ def _test_id(classname: str, name: str, root: Path) -> str:
 def parse_junit(path: Path, root: Path | None = None) -> Junit:
     """Count the testcases of a junit XML; raises OSError or ParseError when it cannot."""
     root = root or Path.cwd()
-    tree = ET.parse(path).getroot()
+    tree = ET.parse(path).getroot()  # noqa: S314  parses XML the suite wrote
     suites = [tree] if tree.tag == "testsuite" else list(tree.iter("testsuite"))
     out = Junit()
     for suite in suites:

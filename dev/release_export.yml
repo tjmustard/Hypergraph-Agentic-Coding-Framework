@@ -81,6 +81,10 @@ releases:
     openrig_accepted: ["0.6.13", "0.7.16", "0.7.21", "0.7.23", "0.7.24", "0.7.26", "0.7.31", "0.7.32"]
   - version: "0.6.17"
     source: 3c2fbfa47585470d90a0bf3ce181d1fa308b48e2
+    overlay:
+      commit: 732bb1966c6ab0a7b30af26cba10add42e4c35b3 # the allowlist rows for docs/Token-Findings.md (P406, P407)
+      paths:
+        - dev/release_export.yml
     openrig_accepted: ["0.6.13", "0.7.16", "0.7.21", "0.7.23", "0.7.24", "0.7.26", "0.7.31", "0.7.32"]
 exclude:
   # HACF's own development records (private).
@@ -167,6 +171,9 @@ exclude:
     reason: "tests that read HACF's private development records"
     versions: all
 expected_skips:
+  - versions: ">=0.6.18"
+    nodeid: dev/tests/test_ruff_security.py::test_the_excused_files_hide_exactly_the_pinned_findings
+    reason_contains: "does not exist; run"
   - versions: all
     nodeid: dev/tests/migration/test_migrate_specs.py::test_golden_plan_hacf_snapshot
     reason_contains: "8e9464e"
@@ -296,3 +303,10 @@ allowlist:
     count: 1
     reason: "documentation: the page names the scanner's generic home roots as literals; no user or real path"
     versions: all
+
+# Licences HACF's release gate cannot read from metadata on this machine (v0.6.18). A row stands in
+# for a locked package that is not installed here or whose metadata names no licence, at exactly
+# that version; its licence is judged by the one safe list (an unsafe one fails the gate's
+# `licences` step), and a version bump needs a new row, read by hand before it is installed.
+licence_records:
+  - {name: colorama, version: 0.4.6, licence: BSD-3-Clause, how_read: "2026-12-16, spec-resolve@hacf: PyPI metadata names no licence (classifier BSD License only); read colorama-0.4.6.dist-info/licenses/LICENSE.txt from the PyPI wheel colorama-0.4.6-py2.py3-none-any.whl, licence file only; three-clause BSD text"}

@@ -4,6 +4,10 @@
 # `git config hacf.lint false` skips the lint step; the forbidden-path block and the lore origin
 # gate still run. `git config --add hacf.forbiddenPath <prefix>` forbids one more path prefix.
 # An accident guard, not a security boundary: `git commit --no-verify` skips this hook.
+# `git config hacf.homePaths refuse` (or `warn`) checks the lines a commit adds for this machine's home
+# path (a home root, the Linux or macOS one, followed by your login name, or $HOME) and never prints it; unset, the check
+# prints nothing and starts no process. `git config --add hacf.homePathAllow <path-prefix>` excuses
+# the files under a literal path prefix. The check code is the branch's own tree.
 # The data guard (adopted repos only) is early feedback; the pre-push guard is the boundary, and merge, cherry-pick, rebase and am do not run this hook.
 set -euo pipefail
 
@@ -140,6 +144,35 @@ if [[ $adopted == true ]]; then
             fi
             exit 1
         fi
+    fi
+fi
+
+# --- Home-path check: only a clone that sets hacf.homePaths (unset: no output, no process) ---
+# refuse blocks the commit on a hit, warn prints the hits and goes on. Switch on, and a scanner
+# that is missing or exits with anything but 0 or 1 blocks the commit, as the data guard does.
+rc=0
+home_paths=$(git config --get hacf.homePaths </dev/null) || rc=$?
+if [[ $rc -gt 1 ]]; then  # 1: the key is unset
+    echo "❌ COMMIT BLOCKED! git could not read hacf.homePaths (exit $rc)."
+    exit 1
+elif [[ $rc -eq 0 ]]; then
+    if [[ $home_paths == refuse || $home_paths == warn ]]; then
+        rc=0
+        report=$(python3 -B .agents/scripts/hyper_scans.py home-paths --staged </dev/null 2>&1) || rc=$?
+        if [[ $rc -gt 1 ]]; then
+            echo "❌ COMMIT BLOCKED! The home-path check could not run (exit $rc); fix it, or: git config --unset hacf.homePaths"
+            exit 1
+        fi
+        if [[ $rc -eq 1 ]]; then
+            printf '%s\n' "$report"
+            if [[ $home_paths == refuse ]]; then
+                echo "❌ COMMIT BLOCKED! An added line holds this machine's home path (above). Remove it, or excuse a fixture: git config --add hacf.homePathAllow <path-prefix>"
+                exit 1
+            fi
+            echo "⚠️  an added line holds this machine's home path (above); hacf.homePaths=warn lets the commit go"
+        fi
+    else
+        echo "⚠️  hacf.homePaths=$home_paths is not refuse or warn; the home-path check did not run"
     fi
 fi
 

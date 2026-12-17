@@ -222,7 +222,7 @@ def probe_root() -> Path:
     if not raw:
         raise UsageError("TMPDIR is unset; set it to an on-disk dir outside /tmp")
     root = Path(raw).resolve()
-    if root == Path("/tmp") or Path("/tmp") in root.parents:
+    if root == Path("/tmp") or Path("/tmp") in root.parents:  # noqa: S108  refuses /tmp; names it, uses no temp file
         raise UsageError("TMPDIR is under /tmp; use an on-disk dir")
     if not root.is_dir():
         raise UsageError("TMPDIR is not a directory")

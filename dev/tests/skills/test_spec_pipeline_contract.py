@@ -101,3 +101,48 @@ def test_architect_redteam_binding_text(path: Path) -> None:
         "binding constraints",
     ):
         assert phrase in rule[0], phrase
+
+
+CREDIT = "Zbigniew Sobiecki (https://github.com/zbigniewsobiecki)"
+
+
+def test_resolve_writes_covers_and_runs_the_story_check() -> None:
+    """Resolve writes a `## Covers` heading in each slice and runs `hyper_stories.py --require`."""
+    text = text_of(RESOLVE)
+    step = [line for line in text.splitlines() if line.startswith("* **Step 3b, covers")]
+    assert len(step) == 1
+    for phrase in (
+        CREDIT,
+        "`## Covers` heading after `## Intent`",
+        "`none: <why>`",
+        "python3 .agents/scripts/hyper_stories.py --mission missions/<mission> --require",
+        "put its output in the hand-back",
+        "fix the bodies and run it again before the hand-back",
+    ):
+        assert phrase in step[0], phrase
+    assert text.index("Step 3, the slices") < text.index("Step 3b, covers")
+    assert text.index("Step 3b, covers") < text.index("Step 4, validation")
+
+
+def test_redteam_coverage_pass_writes_the_map_before_the_script_is_read() -> None:
+    """The coverage pass is on request, reads only the specs, and puts the reader's map first."""
+    text = text_of(REDTEAM)
+    body = section(text, "Coverage pass")
+    for phrase in (
+        CREDIT,
+        "only when the lead asks",
+        "in a fresh context",
+        "**Read only** the mission's `SPEC.md` and its compiled slice SPECs",
+        "a story a slice names but does not deliver",
+        "a story a slice delivers but does not name",
+        "a story nobody delivers",
+    ):
+        assert phrase in body, phrase
+    command = "python3 .agents/scripts/hyper_stories.py --mission"
+    assert body.count(command) == 1
+    own_map = body.index("**First, write your own map,**")
+    assert own_map < body.index(command)
+    assert body.index("before you run or read `hyper_stories.py`") < body.index(command)
+    assert body.index(command) < body.index("Report each difference")
+    # the script is named nowhere before the pass, and the pass is the last section
+    assert "hyper_stories.py" not in text[: text.index("## Coverage pass")]

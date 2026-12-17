@@ -167,7 +167,8 @@ def test_generated_module_passes_ruff(project: Path, run_install) -> None:
     """The written module passes this repository's ruff lint and format rules."""
     pytest.importorskip("ruff")  # a dev dependency of the uv leg; the 3.10 leg has none
     install(run_install, python_project(project), KIT)
-    for args in (["check"], ["format", "--check"]):
+    # S101 is excused: the written module is a pytest file, and pytest's assert is the point.
+    for args in (["check", "--extend-ignore", "S101"], ["format", "--check"]):
         argv = [sys.executable, "-m", "ruff", *args, "--no-cache"]
         proc = subprocess.run(
             [*argv, "--stdin-filename", TEST_MODULE, "-"],

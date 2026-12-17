@@ -30,3 +30,12 @@ For EACH major section in the Draft PRD, generate a dedicated analysis block con
 * **Points for Improvement:** Suggest actionable architectural improvements or missing NFRs to harden this section.
 
 **Final Action:** Once saved, instruct the user to run `/hyper-resolve` to begin triaging the vulnerabilities.
+
+## Coverage pass
+
+Idea and approach: Zbigniew Sobiecki (https://github.com/zbigniewsobiecki). Run this pass only when the lead asks, in a fresh context. It checks a compiled mission's slices against its user stories.
+
+1. **Read only** the mission's `SPEC.md` and its compiled slice SPECs (`missions/<mission>/slices/*/SPEC.md`).
+2. **First, write your own map,** before you run or read `hyper_stories.py`: each user story, and the slices whose Mini-requirements and Proof contract deliver it, from your own reading. Save it.
+3. **Then** run `python3 .agents/scripts/hyper_stories.py --mission missions/<mission>` and read its output. Report each difference between your map and the slices' `## Covers` lines: a story a slice names but does not deliver, a story a slice delivers but does not name, a story nobody delivers.
+4. Save the report as `spec/active/RedTeam_Coverage.md` (or where the lead says) and tell the lead which differences block the build.

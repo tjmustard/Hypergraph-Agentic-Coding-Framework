@@ -39,12 +39,17 @@ import hyper_changes
 import hyper_ledger
 import hyper_openrig
 import hyper_pr as P
+import hyper_scans
 
 L = hyper_ledger
 C = hyper_changes
 
 TIMEOUT = P.TIMEOUT_S
-CHECKS = f"{P.STATE_DIR}/checks.json"
+CHECKS = f"{P.STATE_DIR}/{P.STATE_CHECKS}.json"
+NO_RECORD = (
+    "no record of the overrides open wrote here; every override on this branch is unbound: "
+    "run open again to re-record"
+)
 OVERRIDE_RE = re.compile(re.escape(C.CHANGES_DIR) + r"/([^/]+)/([0-9]{6})-override\.json")
 PROOF_RE = re.compile(r"missions/[^/]+/slices/[^/]+/proof/[^/]+\.md")
 BOOKKEEPING = ("missions/", f"{C.CHANGES_DIR}/")  # a commit that touches only these is not code
@@ -84,6 +89,7 @@ class Result(NamedTuple):
     base: str
     kind: str  # `branch` or `lore`
     name: str
+    unbound: tuple = ()  # override files `open` did not write here, by path
 
 
 def _engine():
@@ -152,12 +158,12 @@ def _tracked(top: Path, rev: str, path: str) -> bool:
     return bool(out)
 
 
-def _credentials(top: Path, mb: str, head: str) -> list[str]:
+def _credentials(top: Path, mb: str, head: str, secrets: str = "core") -> list[str]:
     """`<file>:<line>: <shape>` for each credential shape on an added line; never the value.
 
     The options are the engine's own for scanning (`_stage_and_scope`), with both prefixes named;
     `--text` is added so that a `-diff` attribute cannot turn a file's lines into "Binary files
-    differ".
+    differ". `secrets` is the base's `scans.secrets`: `wide` adds the wider shapes (slice 02).
     """
     args = [
         "-c",
@@ -176,7 +182,7 @@ def _credentials(top: Path, mb: str, head: str) -> list[str]:
         "--",
     ]
     text = _read(top, args, "scanning the branch for credentials").decode("utf-8", "replace")
-    return _engine().credential_hits(text)
+    return hyper_scans.credential_hits(text, hyper_scans.SETS[secrets])
 
 
 class Commit(NamedTuple):
@@ -400,6 +406,9 @@ class Config(NamedTuple):
     protected: list
     commands: list  # [[argv]]; empty when the base has no config or names none
     allowed: list
+    secrets: object = "core"  # `scans.secrets` in the base's hacf.yml; a value to ask about if odd
+    licences: object = "off"  # `scans.licences` likewise: `on` or `off`, else a value to ask about
+    migrations: object = None  # `scans.migrations` as written; None when the base names none
 
 
 def _config(top: Path, mb: str) -> Config:
@@ -409,6 +418,9 @@ def _config(top: Path, mb: str) -> Config:
     """
     engine = _engine()
     named = False
+    secrets: object = "core"
+    licences: object = "off"
+    migrations: object = None
     with tempfile.TemporaryDirectory(prefix="hacf-check-") as folder:
         for rel in (engine.CONFIG_REL, engine.LOCAL_REL):
             if not _tracked(top, mb, rel):
@@ -422,6 +434,9 @@ def _config(top: Path, mb: str) -> Config:
             except engine.EngineError:
                 continue  # resolve_config below says what is wrong with it
             if rel == engine.LOCAL_REL:
+                secrets = _secrets_setting(mapping)
+                licences = _licences_setting(target)
+                migrations = _migrations_setting(mapping)
                 mapping = mapping.get("orchestration")
             section = mapping.get("oracle") if isinstance(mapping, dict) else None
             if isinstance(section, dict) and "default" in section:
@@ -439,7 +454,111 @@ def _config(top: Path, mb: str) -> Config:
         [p for p in config.get("protected_paths", []) if isinstance(p, str)],
         commands,
         allowed if isinstance(allowed, list) else [],
+        secrets,
+        licences,
+        migrations,
     )
+
+
+def _secrets_setting(mapping: object) -> object:
+    """`scans.secrets` of a hacf.yml mapping: `core` when it is not there, else the value as is.
+
+    A missing file, key or `scans: {}` is `core`. Anything that is not `core` or `wide` comes back
+    as it is, for `_branch_rows` to ask about (F13); it is never read as off.
+    """
+    scans = mapping.get("scans") if isinstance(mapping, dict) else None
+    if scans is None or scans == {}:
+        return "core"
+    if not isinstance(scans, dict):
+        return "(scans is not a mapping)"
+    return scans.get("secrets", "core")
+
+
+def _licences_setting(path: Path) -> object:
+    """`scans.licences` of a hacf.yml: `off` when it is not there, else the value as written.
+
+    PyYAML reads an unquoted `on`, `off` and `yes` as booleans, so `yes` would be `on`. This read
+    keeps those words as text: only `on` and `off` are values, and any other is one `ask` (F13).
+    """
+    yaml = _engine().yaml
+
+    class _Plain(yaml.SafeLoader):
+        """A SafeLoader that reads yes, no, on, off, true and false as text."""
+
+    _Plain.yaml_implicit_resolvers = {
+        first: [(tag, rx) for tag, rx in rules if tag != "tag:yaml.org,2002:bool"]
+        for first, rules in yaml.SafeLoader.yaml_implicit_resolvers.items()
+    }
+    try:
+        loader = _Plain(path.read_text(encoding="utf-8"))
+        try:
+            data = loader.get_single_data()
+        finally:
+            loader.dispose()
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return "off"  # `_config` has already read the file; resolve_config names what is wrong
+    scans = data.get("scans") if isinstance(data, dict) else None
+    if not isinstance(scans, dict):
+        return "off"  # a scans that is not a mapping is asked about once, under scans.secrets
+    return scans.get("licences", "off")
+
+
+def _migrations_setting(mapping: object) -> object:
+    """`scans.migrations` of a hacf.yml mapping as written, or None when the base names none.
+
+    A missing file, key or `scans: {}`, and `migrations:` or `migrations: {}`, are None (off). A
+    `scans` that is not a mapping is asked about once, under `scans.secrets`.
+    """
+    scans = mapping.get("scans") if isinstance(mapping, dict) else None
+    if not isinstance(scans, dict) or "migrations" not in scans:
+        return None
+    value = scans["migrations"]
+    return None if value is None or value == {} else value
+
+
+def _migration_globs(value: object) -> tuple[list[str], list[Row]]:
+    """(the globs to scan, the `ask` rows) for the base's `scans.migrations` (F13).
+
+    Only a mapping with a `paths` list of strings turns the check on. Anything else is one `ask`
+    naming it, and never on or off: a value that is not a mapping, a key other than `paths`, or a
+    `paths` that is not a list of strings.
+    """
+    if value is None:
+        return [], []
+    if not isinstance(value, dict):
+        shown = P._text(str(value))[:80]
+        return [], [Row("ask", f"scans.migrations is {shown}: use a mapping with paths")]
+    rows = [
+        Row("ask", f"scans.migrations.{P._text(str(key))[:80]} is not a key: use paths")
+        for key in value
+        if key != "paths"
+    ]
+    if "paths" not in value:
+        return [], rows
+    paths = value["paths"]
+    if isinstance(paths, list) and all(isinstance(p, str) for p in paths):
+        return paths, rows
+    shown = P._text(str(paths))[:80]
+    return [], rows + [Row("ask", f"scans.migrations.paths is {shown}: use a list of strings")]
+
+
+def _migration_rows(top: Path, mb: str, head: str, globs: list[str]) -> list[Row]:
+    """A `stop` for each destructive statement the branch adds in a named file, unless excused.
+
+    `ask` for each file that cannot be told. The rows hold a file, a line and a rule's label,
+    never the SQL.
+    """
+    hits, untold = hyper_scans.scan_migrations(top, [mb, head], globs, head)
+    rows = [
+        Row("stop", P._text(f"destructive migration: {h.file}:{h.line}: {h.label}"))
+        for h in hits
+        if h.excused is None
+    ]
+    rows += [
+        Row("ask", P._text(f"migrations: cannot tell: {u.file}:{u.line}: {u.reason}"))
+        for u in untold
+    ]
+    return rows
 
 
 def _skip_override(path: str) -> bool:
@@ -524,22 +643,42 @@ def _parse_override(raw: bytes) -> tuple[list[str], str, str] | None:
     return (reasons, why, by) if ok else None
 
 
-def _overrides_of(top: Path, mb: str, head: str) -> tuple[dict[str, tuple[str, str]], list[Row]]:
-    """{stop line: (why, by)} from the override files the branch added; rows for unreadable ones."""
+def _overrides_of(
+    top: Path, mb: str, head: str, source: str
+) -> tuple[dict[str, tuple[str, str]], list[Row], list[str]]:
+    """{stop line: (why, by)} from the override files the branch added that `open` wrote here.
+
+    An added file counts only when its path and object id are in the branch's state file; one that
+    is not is a `stop` row and a path in the third item. Rows for unreadable files, too.
+    """
     old = set(_override_files(top, mb))
     found = {p: o for p, o in _override_files(top, head).items() if p not in old}
+    # the slug of a `hacf/pr/<slug>` name is the part after the prefix; `_resolve` leaves that
+    # name when the state file has no source or the source branch is gone
+    slug = source.removeprefix(P.PR_PREFIX) if source.startswith(P.PR_PREFIX) else P.slug_of(source)
+    written = P._overrides_recorded(top, slug)
+    where = P._state_path(top, slug).relative_to(top).as_posix()
     blobs = P._blobs(top, list(found.values()))
     lines: dict[str, tuple[str, str]] = {}
     rows: list[Row] = []
+    unbound: list[str] = []
     for path in sorted(found):
         parsed = _parse_override(blobs[found[path]])
         if parsed is None:
             rows.append(Row("ask", f"override file {P._e(path)} cannot be read"))
             continue
+        if {"path": path, "blob": found[path]} not in written:
+            changed = any(e["path"] == path for e in written)
+            why = "its content changed after open wrote it" if changed else f"no record in {where}"
+            rows.append(Row("stop", f"override {P._e(path)} was not written by open here ({why})"))
+            unbound.append(P._e(path))
+            continue
         reasons, why, by = parsed
         for reason in reasons:
             lines.setdefault(reason, (why, by))
-    return lines, rows
+    if unbound and P._read_record(top, slug) is None:
+        rows.insert(0, Row("ask", NO_RECORD))
+    return lines, rows, unbound
 
 
 # ---------------------------------------------------------------------------
@@ -551,9 +690,39 @@ def _try(rows: list[Row], what: str, call, default=None):
     """Run one fact-finding call; a fact that cannot be read becomes an `ask`, never a pass."""
     try:
         return call()
-    except (P.Refused, P.NotKnown, L.LedgerError, OSError) as exc:
+    except (P.Refused, P.NotKnown, L.LedgerError, hyper_scans.CannotTell, OSError) as exc:
         rows.append(Row("ask", f"could not read {what}: {P._text(str(exc))}"))
         return default
+
+
+LOCK_REL = "uv.lock"
+
+
+def _licence_rows(top: Path, mb: str, head: str) -> list[Row]:
+    """One `ask` per package the branch adds to `uv.lock` or whose version it changes, not safe.
+
+    The licence is read from the METADATA already in the project's `.venv`, as `hyper_scans.py
+    licences` does: nothing is installed to judge it, so a package that is not installed here is
+    `not installed here` until its licence is read by hand. No `uv.lock` on the branch is one ask.
+    """
+    if not _tracked(top, head, LOCK_REL):
+        return [Row("ask", "licences: cannot tell: no uv.lock")]
+    new = _read(top, ["cat-file", "blob", f"{head}:{LOCK_REL}"], f"reading {LOCK_REL}")
+    old = None
+    if _tracked(top, mb, LOCK_REL):
+        old = _read(top, ["cat-file", "blob", f"{mb}:{LOCK_REL}"], f"reading {LOCK_REL}")
+    if old == new:
+        return []
+    added = hyper_scans.new_packages(
+        old.decode("utf-8", "replace") if old is not None else None,
+        new.decode("utf-8", "replace"),
+    )
+    judged = hyper_scans.judge_packages(added, top / ".venv")
+    return [
+        Row("ask", f"licence of {P._text(r.name)} {P._text(str(r.version))}: {r.verdict}")
+        for r in judged
+        if r.verdict != hyper_scans.VERDICT_SAFE
+    ]
 
 
 def _branch_rows(top: Path, plan: P.Plan, base_ref: str, mb: str, head: str, name: str) -> tuple:
@@ -580,9 +749,27 @@ def _branch_rows(top: Path, plan: P.Plan, base_ref: str, mb: str, head: str, nam
     tracked = _try(rows, "the ledger", lambda: _tracked(top, head, L.LEDGER_REL), False)
     if tracked:
         rows.append(Row("stop", f"{L.LEDGER_REL} is tracked on this branch", fixed=True))
-    hits = _try(rows, "the diff for credentials", lambda: _credentials(top, mb, head), [])
+    # The base's config is read first (its setting names the shapes); its failure row stays last.
+    config_rows: list[Row] = []
+    config = _try(config_rows, "the base's config", lambda: _config(top, mb))
+    secrets = config.secrets if config is not None else "core"
+    if not (isinstance(secrets, str) and secrets in hyper_scans.SETS):
+        rows.append(Row("ask", f"scans.secrets is {P._text(str(secrets))[:80]}: use core or wide"))
+        secrets = "core"
+    hits = _try(
+        rows, "the diff for credentials", lambda: _credentials(top, mb, head, str(secrets)), []
+    )
     for hit in hits:
         rows.append(Row("stop", f"credential shape: {P._text(hit)}"))
+    licences = config.licences if config is not None else "off"
+    if not (isinstance(licences, str) and licences in ("on", "off")):
+        rows.append(Row("ask", f"scans.licences is {P._text(str(licences))[:80]}: use on or off"))
+    elif licences == "on":
+        rows += _try(rows, "the licences", lambda: _licence_rows(top, mb, head), [])
+    globs, odd = _migration_globs(config.migrations if config is not None else None)
+    rows += odd
+    if globs:
+        rows += _try(rows, "the migrations", lambda: _migration_rows(top, mb, head, globs), [])
     conflicts = _try(rows, "the conflicts", lambda: P._unsettled(top, plan, base_ref, head), [])
     for line in conflicts:
         rows.append(Row("stop", f"unsettled {P._text(line)}", fixed=True))
@@ -603,7 +790,7 @@ def _branch_rows(top: Path, plan: P.Plan, base_ref: str, mb: str, head: str, nam
     if own is not None:
         rows += _node_rows(top, own, paths)
         rows += _try(rows, "the change files", lambda: _unreadable(top, own, held), [])
-    config = _try(rows, "the base's config", lambda: _config(top, mb))
+    rows += config_rows
     if config is not None:
         for path in paths:
             if _engine()._matches(path, config.protected):
@@ -671,9 +858,10 @@ def evaluate(top: Path, name: str | None) -> Result:
     checks = ""
     if kind != "lore":
         checks = _checks_line(top, rows, head, config)
-    overrides, bad = _try(rows, "the overrides", lambda: _overrides_of(top, mb, head), ({}, []))
+    found = _try(rows, "the overrides", lambda: _overrides_of(top, mb, head, source), ({}, [], []))
+    overrides, bad, unbound = found
     rows += bad
-    return _result(top, rows, overrides, checks, head, base_tip, kind, source)
+    return _result(top, rows, overrides, checks, head, base_tip, kind, source, tuple(unbound))
 
 
 def _checks_line(top: Path, rows: list[Row], head: str, config: Config | None) -> str:
@@ -699,7 +887,7 @@ def _checks_line(top: Path, rows: list[Row], head: str, config: Config | None) -
     return f"checks: passed here, {P._text(at)}"
 
 
-def _result(top, rows, overrides, checks, head, base, kind, name) -> Result:
+def _result(top, rows, overrides, checks, head, base, kind, name, unbound=()) -> Result:
     """Split the rows into those that count and the stops that an override already carries."""
     kept: list[Row] = []
     excused: list[Overridden] = []
@@ -710,7 +898,7 @@ def _result(top, rows, overrides, checks, head, base, kind, name) -> Result:
         else:
             kept.append(row)
     verdict = max((r.level for r in kept), key=LEVELS.get, default="recommend")
-    return Result(verdict, kept, excused, checks, head, base, kind, name)
+    return Result(verdict, kept, excused, checks, head, base, kind, name, unbound)
 
 
 def render(result: Result) -> str:
@@ -737,6 +925,7 @@ def as_json(result: Result) -> str:
             "base": result.base,
             "reasons": [{"level": r.level, "line": r.line} for r in result.rows],
             "overridden": [{"line": o.line, "why": o.why, "by": o.by} for o in result.overridden],
+            "unbound": list(result.unbound),
             "checks": result.checks or None,
             "advice": ADVICE,
         },
@@ -920,6 +1109,9 @@ def keep_why(top: Path, branch: str, result: Result, why: str) -> None:
         C.git_bytes(["rm", "-q", "--cached", "--ignore-unmatch", "--", str(path)], top)
         (top / path).unlink(missing_ok=True)
         raise P.Refused(f"the override could not be committed ({done[2]}); nothing was changed")
+    # What `check` counts: this file, by path and object id, written by `open` on this machine.
+    blob = _override_files(top, "HEAD")[path.as_posix()]
+    P._override_written(top, P.slug_of(branch), path.as_posix(), blob)
     print(f"override recorded in {P._e(str(path))} and committed on {P._e(branch)}")
 
 

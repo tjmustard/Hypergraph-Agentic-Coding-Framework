@@ -1,6 +1,6 @@
 [project]
 name = "hypergraph-coding-agent-framework"
-version = "0.6.17"
+version = "0.6.18"
 description = "A multi-agent AI coding framework using hypergraph state management."
 requires-python = ">=3.11"
 
@@ -17,10 +17,19 @@ extend-exclude = ["PRDs/"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "D"]
-ignore = ["D100", "D104"]
+# v0.6.18: ruff's security rules (S) are on for every tracked Python file; `select` is unchanged.
+extend-select = ["S"]
+# S603 and S607: HACF runs git and its own scripts with argument lists by design; the rules
+# cannot tell a list from a shell string.
+ignore = ["D100", "D104", "S603", "S607"]
 
 # v0.6.0 S00 (R13): the 12 legacy scripts later slices modify were formatted and safely autofixed
-# once; each entry freezes only the codes that file still violates. Never add other paths here.
+# once; each entry freezes only the codes that file still violates. The R13 rows stay frozen.
+# v0.6.18 (slice 01): the rows after them excuse security findings, with one reason each, in files
+# this lint may not edit (live files, the runner's executable and a closed mission's recipe).
+# dev/tests/test_ruff_security.py pins the rows and the count of findings each one hides, so a new
+# finding in an excused file fails. When a live file is next edited, its excuse moves inline
+# (`# noqa: Sxxx  <reason>`) and its row goes. Never add other paths here.
 [tool.ruff.lint.per-file-ignores]
 ".agents/scripts/hyper_update_verification.py" = ["D107", "D205", "D415", "E501", "F841"]
 ".agents/scripts/hyper_orchestrator.py" = ["D101", "D103", "D205", "E402", "E501", "F841"]
@@ -34,6 +43,29 @@ ignore = ["D100", "D104"]
 ".agents/scripts/hypergraph_updater.py" = ["D103", "D205"]
 ".agents/scripts/hyper_update_core.py" = ["D107", "D415", "F841"]
 ".agents/scripts/model_router.py" = ["D107", "D415", "E501"]
+# Tests (v0.6.18), one reason per rule:
+#   S101 pytest's assert; S102 tests that exec a script's text; S105, S106, S107 fixture passwords;
+#   S108 fixed temp paths in fixtures; S311 non-crypto random for fixtures; S314 XML the suite wrote;
+#   S324 hashes used as ids; S606 exec of a test helper; S608 fixture SQL.
+"dev/tests/**" = ["S101", "S102", "S105", "S106", "S107", "S108", "S311", "S314", "S324", "S606", "S608"]
+"dev/experiments/**/tests/**" = ["S101", "S102", "S105", "S106", "S107", "S108", "S311", "S314", "S324", "S606", "S608"]
+# Files this lint may not edit (v0.6.18), one reason each:
+# hyper_changes.py S112: a file that is not a JSON object is reported by `read_entries`.
+".agents/scripts/hyper_changes.py" = ["S112"]
+# hyper_data.py S101: type-narrowing asserts on a pipe opened two lines above.
+".agents/scripts/hyper_data.py" = ["S101"]
+# hyper_gate_hook.py S105: compares a command-line token with an option name, not a password.
+".agents/scripts/hyper_gate_hook.py" = ["S105"]
+# hyper_lore.py S101: type-narrowing asserts after a call that always returns.
+".agents/scripts/hyper_lore.py" = ["S101"]
+# hacf-host.py S105: the name of an environment variable. S606: os.execvp of an argument list, by design.
+"openrig/hacf/bin/hacf-host.py" = ["S105", "S606"]
+# hacf-runner-exec.py S103: an executable the runner writes; the file is out of scope.
+"openrig/hacf/bin/hacf-runner-exec.py" = ["S103"]
+# hacf-state.py S506: yaml BaseLoader builds only str, list and dict.
+"openrig/hacf/bin/hacf-state.py" = ["S506"]
+# A closed mission's record is not edited (S101).
+"missions/**/recipe/*.py" = ["S101"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
