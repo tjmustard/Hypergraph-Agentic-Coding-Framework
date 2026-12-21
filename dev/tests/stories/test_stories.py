@@ -253,7 +253,7 @@ def test_t5_no_covers_anywhere(tmp_path: Path) -> None:
     assert as_json["exit"] == 0
     required = run(mission, "--require")
     assert required.returncode == 1
-    assert "slices with no `## Covers`: 01-a, 02-b" in required.stdout
+    assert "slices with no valid `## Covers` line: 01-a, 02-b" in required.stdout
     assert run(mission, "--require", "--json").returncode == 1
     assert as_json["no_covers"] == ["01-a", "02-b"]
 
@@ -263,11 +263,11 @@ def test_t5_one_slice_without_the_heading_under_require(tmp_path: Path) -> None:
     mission = build(tmp_path, mission_spec(), {"01-a": "US1, US2, US3", "02-b": None})
     plain = run(mission)
     assert plain.returncode == 0, plain.stdout
-    assert "slices with no `## Covers`: 02-b" in plain.stdout
+    assert "slices with no valid `## Covers` line: 02-b" in plain.stdout
     required = run(mission, "--require")
     assert required.returncode == 1
-    assert "slices with no `## Covers`: 02-b" in required.stdout
-    assert "01-a" not in required.stdout.split("slices with no `## Covers`:")[1]
+    assert "slices with no valid `## Covers` line: 02-b" in required.stdout
+    assert "01-a" not in required.stdout.split("slices with no valid `## Covers` line:")[1]
 
 
 def test_t5_require_passes_when_every_slice_has_the_heading(tmp_path: Path) -> None:
@@ -286,20 +286,88 @@ def test_an_empty_covers_line_is_listed_with_the_slices_that_have_none(
     mission = build(tmp_path, mission_spec(), {"01-a": "US1, US2, US3", "02-b": covers})
     plain = run(mission)
     assert plain.returncode == 0, plain.stdout
-    assert "slices with no `## Covers`: 02-b" in plain.stdout
+    assert "slices with no valid `## Covers` line: 02-b" in plain.stdout
     assert "covers nothing" not in plain.stdout
     required = run(mission, "--require")
     assert required.returncode == 1
-    assert "slices with no `## Covers`: 02-b" in required.stdout
+    assert "slices with no valid `## Covers` line: 02-b" in required.stdout
     assert json.loads(run(mission, "--json").stdout)["no_covers"] == ["02-b"]
     # alone, it is a slice naming nothing: its stories are uncovered
     alone = build(tmp_path / "alone", mission_spec(), {"01-a": covers})
     done = run(alone)
-    assert "uncovered stories" not in done.stdout  # no valid Covers line anywhere: pre-v0.6.18
+    assert "made before v0.6.18" not in done.stdout  # the heading is there: not pre-v0.6.18
+    assert "uncovered stories: US1, US2, US3" in done.stdout
+    assert "slices with no valid `## Covers` line: 01-a" in done.stdout
+    assert done.returncode == 1
     assert run(alone, "--require").returncode == 1
     # a reason makes `none:` valid again
     valid = build(tmp_path / "ok", mission_spec(), {"01-a": "US1, US2, US3", "02-b": "none: why"})
     assert run(valid, "--require").returncode == 0
+
+
+@pytest.mark.parametrize("covers", [",", ", ,", " , , "])
+def test_t1_a_covers_line_of_only_commas_is_not_a_valid_line(tmp_path: Path, covers: str) -> None:
+    """T1 (B88, P427 (3)): commas name no story: listed with the slices lacking a line, exit 1."""
+    mission = build(tmp_path, mission_spec(), {"01-a": "US1, US2, US3", "02-b": covers})
+    plain = run(mission)
+    assert "slices with no valid `## Covers` line: 02-b" in plain.stdout
+    assert plain.returncode == 0, plain.stdout
+    required = run(mission, "--require")
+    assert required.returncode == 1
+    assert "slices with no valid `## Covers` line: 02-b" in required.stdout
+    assert json.loads(run(mission, "--json").stdout)["no_covers"] == ["02-b"]
+    valid = build(tmp_path / "ok", mission_spec(), {"01-a": "US1, US2, US3", "02-b": "US1,"})
+    assert run(valid, "--require").returncode == 0
+
+
+def test_t2_every_slice_has_the_heading_but_none_a_valid_line(tmp_path: Path) -> None:
+    """T2: the heading is there, so the mission is not pre-v0.6.18: no "made before" line."""
+    mission = build(tmp_path, mission_spec(), {"01-a": ",", "02-b": ""})
+    for flags in ((), ("--require",)):
+        done = run(mission, *flags)
+        assert "made before v0.6.18" not in done.stdout
+        assert "slices with no valid `## Covers` line: 01-a, 02-b" in done.stdout
+        assert "uncovered stories: US1, US2, US3" in done.stdout
+        assert done.returncode == 1
+    as_json = json.loads(run(mission, "--json").stdout)
+    assert as_json["status"] == "fix the lines above"
+    assert as_json["no_covers"] == ["01-a", "02-b"]
+
+
+def test_t3_no_slice_has_the_heading_is_made_before(tmp_path: Path) -> None:
+    """T3: no slice has the heading at all: the "made before" line, exit 0 without --require."""
+    mission = build(tmp_path, mission_spec(), {"01-a": None, "02-b": None})
+    done = run(mission)
+    assert done.returncode == 0, done.stdout
+    assert "no Covers lines (made before v0.6.18)" in done.stdout
+    assert json.loads(run(mission, "--json").stdout)["slices"][0]["has_heading"] is False
+    assert run(mission, "--require").returncode == 1
+
+
+def test_t4_none_with_no_reason_is_not_a_valid_line(tmp_path: Path) -> None:
+    """T4: `none:` and `none:  ` name no reason: invalid, and the heading still counts."""
+    for covers in ("none:", "none:   "):
+        mission = build(tmp_path / str(len(covers)), mission_spec(), {"01-a": covers})
+        done = run(mission, "--require")
+        assert done.returncode == 1
+        assert "slices with no valid `## Covers` line: 01-a" in done.stdout
+        assert "made before v0.6.18" not in done.stdout
+        info = json.loads(run(mission, "--json").stdout)["slices"][0]
+        assert info["has_heading"] is True
+        assert info["has_covers"] is False
+
+
+def test_t5_the_help_says_no_valid_covers_line() -> None:
+    """T5: `--require` says "no valid `## Covers` line", and the docstring says it too."""
+    done = subprocess.run(
+        [sys.executable, str(SCRIPT), "--help"], capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0
+    assert "no valid `## Covers` line" in " ".join(done.stdout.split())
+    assert "no `## Covers` heading" not in " ".join(done.stdout.split())
+    head = SCRIPT.read_text(encoding="utf-8").split('"""')[1]
+    assert "made before v0.6.18" in head
+    assert "no `## Covers` heading" not in " ".join(head.split())
 
 
 def test_the_first_covers_heading_wins_even_when_it_is_empty(tmp_path: Path) -> None:
@@ -312,7 +380,7 @@ def test_the_first_covers_heading_wins_even_when_it_is_empty(tmp_path: Path) -> 
     )
     done = run(mission, "--require")
     assert done.returncode == 1
-    assert "slices with no `## Covers`: 02-b" in done.stdout
+    assert "slices with no valid `## Covers` line: 02-b" in done.stdout
 
 
 def test_t2_a_story_is_a_top_level_item_that_opens_its_line(tmp_path: Path) -> None:

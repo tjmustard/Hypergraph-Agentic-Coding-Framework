@@ -105,7 +105,7 @@ def test_malformed_contract_falls_back(tmp_path: Path, case: str) -> None:
         path.write_text(CASES[case], encoding="utf-8")
     contract = hyper_openrig.load_contract(path)
     _assert_fallback(contract, path)
-    assert hyper_openrig.contract_rig_version(contract) == "0.7.32"
+    assert hyper_openrig.contract_rig_version(contract) == "0.8.0"
 
 
 def test_missing_contract_falls_back(tmp_path: Path) -> None:
@@ -126,12 +126,13 @@ def test_read_error_falls_back(tmp_path: Path) -> None:
 
 
 def test_fallback_never_widens_and_never_stops() -> None:
-    """A fallback still delegates the person set, keeps 0.7.x native outside it, stops 0.8."""
+    """A fallback still delegates the person set, keeps 0.7.x native outside it, stops 0.9."""
     fallback = hyper_openrig.load_contract(Path("/nonexistent/openrig_contract.yml"))
     assert hyper_openrig.version_decision("0.7.21 (x)", fallback) == ("delegate", None)
     mode, warning = hyper_openrig.version_decision("0.7.40", fallback)
     assert mode == "native" and "probed range" not in warning
-    assert hyper_openrig.version_decision("0.8.0", fallback)[0] == "stop"
+    assert hyper_openrig.version_decision("0.9.0", fallback)[0] == "stop"
+    assert hyper_openrig.version_decision("0.8.0 (x)", fallback) == ("delegate", None)
 
 
 def test_warning_printed_once_per_process(tmp_path: Path) -> None:
@@ -209,7 +210,7 @@ def test_watcher_entry_does_not_move_rig_version(tmp_path: Path) -> None:
 
 
 def test_shipped_contract() -> None:
-    """The shipped file parses as `file`: eight person entries and one range."""
+    """The shipped file parses as `file`: nine person entries and two ranges."""
     contract = hyper_openrig.load_contract(SHIPPED)
     assert contract.source == "file" and contract.warning is None
     people = [e for e in contract.accepted if e.accepted_by == "person"]
@@ -222,9 +223,10 @@ def test_shipped_contract() -> None:
         "0.7.26",
         "0.7.31",
         "0.7.32",
+        "0.8.0",
     ]
     assert all(e.integrity.startswith("sha512-") and e.verdict for e in people)
-    assert contract.range == ((0, 7, 16),)
+    assert contract.range == ((0, 7, 16), (0, 8, 0))
     assert contract.probe_schema == 1
     assert hyper_openrig.load_contract() == contract, "the default path is the shipped file"
 
@@ -287,6 +289,11 @@ def test_the_0_7_32_baseline_holds_the_agy_harness_and_a_review() -> None:
     _assert_reviewed_baseline("0.7.32")
 
 
+def test_the_0_8_0_baseline_holds_the_agy_harness_and_a_review() -> None:
+    """The 0.8.0 baseline is complete and private-path free (R156, OPR.99.0.34.1)."""
+    _assert_reviewed_baseline("0.8.0")
+
+
 def _show(*args: str) -> subprocess.CompletedProcess:
     # No `rig` on PATH: `contract show` resolves rig (slice 2), and tests never run the host's.
     dirs = os.environ.get("PATH", "").split(os.pathsep)
@@ -310,6 +317,7 @@ PERSON_PINNED = [
     "0.7.26",
     "0.7.31",
     "0.7.32",
+    "0.8.0",
 ]
 
 
@@ -377,7 +385,7 @@ def test_check_accepted_cases() -> None:
     assert check_accepted([*PEOPLE, _entry("0.7.22", "watcher")], "0.7.22,0.7.22") is not None
     assert check_accepted([*PEOPLE[:2], _entry("0.7.21", "watcher")], "0.7.21") is not None
     assert check_accepted([*PEOPLE, _entry("0.7.22", "person")], "0.7.22") is not None
-    assert highest_person(PERSON_PINNED) == "0.7.32"
+    assert highest_person(PERSON_PINNED) == "0.8.0"
 
 
 def test_contract_show() -> None:
@@ -393,8 +401,9 @@ def test_contract_show() -> None:
     assert "verdict: openrig-compat-0.7.26-20261129T142951Z" in proc.stdout
     assert "verdict: openrig-compat-0.7.31-20261210T144718Z" in proc.stdout
     assert "verdict: openrig-compat-0.7.32-20261212T142505Z" in proc.stdout
-    assert "range: 0.7.x (x >= 16)" in proc.stdout
-    assert "RIG_VERSION: 0.7.32" in proc.stdout
+    assert "verdict: openrig-compat-0.8.0-20261219T160810Z" in proc.stdout
+    assert "range: 0.7.x (x >= 16), 0.8.x (x >= 0)\n" in proc.stdout
+    assert "RIG_VERSION: 0.8.0" in proc.stdout
 
     proc = _show("--json")
     assert proc.returncode == 0, proc.stderr
@@ -406,7 +415,10 @@ def test_contract_show() -> None:
     assert data["path"] == str(SHIPPED) and data["source"] == "file" and data["warning"] is None
     assert check_accepted(data["accepted"], os.environ.get(MARKER)) is None
     assert [e["version"] for e in data["accepted"] if e["accepted_by"] == "person"] == PERSON_PINNED
-    assert data["range"] == [{"major": 0, "minor": 7, "min_patch": 16}]
+    assert data["range"] == [
+        {"major": 0, "minor": 7, "min_patch": 16},
+        {"major": 0, "minor": 8, "min_patch": 0},
+    ]
     assert data["rig_version"] == highest_person(PERSON_PINNED)
 
 

@@ -115,8 +115,9 @@ if [ "$KIND" = execute ]; then cat <<B
    ledger and progress steps run as written. Run the project's targeted tests while you
    iterate and its full check once at the end. Record Start in your handoff.
    Handoff body: Start, what changed, every command you ran with its exit code, and every
-   deviation for the auditor to rule on. A novel test output (no approved fixture) goes to
-   tests/candidate_outputs/, and you halt and hand the row to the lead.
+   deviation for the auditor to rule on. A novel test output (no approved fixture) is written to
+   tests/candidate_outputs/ by the project's generator, run with that output path, never by you,
+   and you halt and hand the row to the lead.
 B
 else cat <<B
 3. Judge $START..the slice's result (its commit, or the working tree where the notes say the

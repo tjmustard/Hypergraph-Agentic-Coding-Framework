@@ -697,6 +697,7 @@ def test_the_lanes_1_table_decides_as_v0612(here, sched, monkeypatch) -> None:
 VARYING = {
     "pid", "token", "ticket", "since", "started_at", "ticket_pids", "cooperating_pids",
     "enqueued_at", "pgid", "peak_mb", "holder_rss_mb", "holder_peak_mb",
+    "non_cooperating", "foreign_heavy",  # scans of every process on the host
 }  # fmt: skip
 
 

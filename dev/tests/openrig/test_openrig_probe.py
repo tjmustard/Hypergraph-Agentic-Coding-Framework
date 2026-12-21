@@ -351,7 +351,10 @@ def test_version_decision_rule() -> None:
     assert h.version_decision("0.7.21", contract, "fail") == ("delegate", None)
     assert h.version_decision("0.7.15", contract, "pass")[0] == "native"
     assert h.version_decision("0.6.14", contract, "pass")[0] == "native"
-    assert h.version_decision("0.8.0", contract, "pass")[0] == "stop"
+    assert h.version_decision("0.9.0", contract, "pass")[0] == "stop"
+    assert h.version_decision("0.8.0", contract, "fail") == ("delegate", None)
+    assert h.version_decision("0.8.1", contract, "pass") == ("delegate", None)
+    assert h.version_decision("0.8.1", contract)[0] == "native"
 
 
 # --- placement and the lock -----------------------------------------------------------------------

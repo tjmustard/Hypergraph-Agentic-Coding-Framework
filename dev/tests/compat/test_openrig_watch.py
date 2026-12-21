@@ -434,11 +434,11 @@ def test_fail_with_the_gate_closed_before_the_retry_is_fail_pending(w: Watch) ->
 
 def test_not_a_patch_is_a_decision_row(w: Watch) -> None:
     """Not a patch is a decision row."""
-    w.npm("0.8.0")
+    w.npm("0.9.0")
     w.plan({"verdict": "PASS", "accept": "not-a-patch", "rc": 0})
     w.run()
-    assert w.compat_calls()[0]["argv"] == ["0.8.0", "--accept", "--harness", "agy"]
-    assert [_summary(r) for r in w.rows()] == ["OpenRig 0.8.0: not a patch: decision needed"]
+    assert w.compat_calls()[0]["argv"] == ["0.9.0", "--accept", "--harness", "agy"]
+    assert [_summary(r) for r in w.rows()] == ["OpenRig 0.9.0: not a patch: decision needed"]
 
 
 @pytest.mark.parametrize("result", ["review-streak", "tests-failed", "wrong-branch", "dirty-tree",

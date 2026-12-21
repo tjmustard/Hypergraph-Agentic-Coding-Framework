@@ -45,6 +45,7 @@ import errno
 import functools
 import hashlib
 import json
+import locale
 import os
 import re
 import subprocess
@@ -123,11 +124,13 @@ def _git(
     stdin: str | None = None,
     true_objects: bool = False,
     lossy: bool = False,
+    keep_cr: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     """Run one git command; a failure names the verb and the exit code, never git's output.
 
     `true_objects` turns replace refs off: a push sends the real objects. `lossy` replaces bytes
-    that are not UTF-8, for reading a file that may not be ours.
+    that are not UTF-8, for reading a file that may not be ours. `keep_cr` decodes without
+    newline translation, so a carriage return in a path stays in the path.
     """
     verb = args[2] if args[0] == "-c" else args[0]
     env = {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"} if true_objects else None
@@ -136,17 +139,24 @@ def _git(
             ["git", *args],
             cwd=cwd,
             capture_output=True,
-            text=True,
+            text=not keep_cr,
             errors="replace" if lossy else None,
             check=False,
             input=stdin,
             env=env,
         )
+        if keep_cr:
+            done.stdout = done.stdout.decode(locale.getpreferredencoding(False))
     except (OSError, UnicodeDecodeError) as exc:
         raise GitError(f"git {verb}: {_why(exc)}") from exc
     if done.returncode not in ok:
         raise GitError(f"git {verb} failed (exit {done.returncode})")
     return done
+
+
+def _rows(text: str) -> list[str]:
+    """Git output split at newlines only: a path or ref name may hold any other break."""
+    return [row for row in text.split("\n") if row]
 
 
 def _why(exc: BaseException) -> str:
@@ -700,9 +710,24 @@ def published_records(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def decide(
-    data: dict[str, Any], path: str, oid: str | None = None, data_paths: tuple[str, ...] = ()
+    data: dict[str, Any],
+    path: str,
+    oid: str | None = None,
+    data_paths: tuple[str, ...] = (),
+    deny_first: bool = False,
 ) -> tuple[str, str]:
-    """The (effective verdict, how it was decided) for a path (R414's order)."""
+    """The (effective verdict, how it was decided) for a path (R414's order).
+
+    With `deny_first`, an `oid` in the deny set answers before the path entry: a published record
+    first, then any other denying entry.
+    """
+    if deny_first and oid:
+        record = published_records(data).get(oid)
+        if record is not None:
+            return record.get("verdict"), f"published_path entry {record.get('published_path')}"
+        denied = _denying(data).get(oid)
+        if denied is not None:
+            return deny_map(data)[oid], f"deny entry {_key(denied)}"
     eff = effective_verdicts(data)
     entries = _entries(data)
     for entry in entries:
@@ -787,14 +812,19 @@ def mode(top: Path, index: bool = False) -> tuple[str, str, str]:
     return tracked, "on", source
 
 
-def deny_map(data: dict[str, Any]) -> dict[str, str]:
-    """Every git_oid of a research-use, not-covered or store entry, with the verdict that denies."""
-    out: dict[str, str] = {}
+def _denying(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """git_oid -> the first research-use, not-covered or store entry that lists it."""
+    out: dict[str, dict[str, Any]] = {}
     for entry in _entries(data):
         if "store" in entry or entry.get("verdict") in DENYING:
             for oid in _oid_list(entry):
-                out.setdefault(oid, entry.get("verdict") or "research-use")
+                out.setdefault(oid, entry)
     return out
+
+
+def deny_map(data: dict[str, Any]) -> dict[str, str]:
+    """Every git_oid of a research-use, not-covered or store entry, with the verdict that denies."""
+    return {oid: e.get("verdict") or "research-use" for oid, e in _denying(data).items()}
 
 
 def deny_set(data: dict[str, Any]) -> set[str]:
@@ -883,9 +913,9 @@ def index_files(top: Path) -> list[tuple[str, str]]:
 
 def history_blobs(top: Path, *revs: str) -> list[tuple[str, int, str]]:
     """`(path, size, oid)` of blobs reachable from `revs`, by object id and size only."""
-    listed = _git(top, "rev-list", "--objects", *revs).stdout
+    listed = _git(top, "rev-list", "--objects", *revs, keep_cr=True).stdout
     pairs = []
-    for line in listed.splitlines():
+    for line in _rows(listed):
         oid, _, path = line.partition(" ")
         if path:
             pairs.append((oid, path))
@@ -950,7 +980,7 @@ def inventory(top: Path, data: dict[str, Any]) -> dict[str, Any]:
     paths = data_paths(top)
 
     def verdict(path: str, oid: str) -> str:
-        return decide(data, path, oid, paths)[0]
+        return decide(data, path, oid, paths, deny_first=True)[0]
 
     head = [
         (p, s, o, blob_sha256(top, o), verdict(p, o))
@@ -1080,7 +1110,7 @@ def history_oids(top: Path, repo_path: str) -> list[str]:
         f":(literal){repo_path}",
     ).stdout
     found = set()
-    for line in out.splitlines():
+    for line in _rows(out):
         if line.startswith(":"):
             fields = line.split("\t")[0].split()
             if len(fields) >= 5 and set(fields[3]) != {"0"}:
@@ -1277,7 +1307,7 @@ def _cmd_validate(args: argparse.Namespace) -> int:
 def _cmd_verdict(args: argparse.Namespace) -> int:
     top = repo_top()
     data = _load(args, top)
-    verdict, how = decide(data, args.path, args.oid, data_paths(top))
+    verdict, how = decide(data, args.path, args.oid, data_paths(top), deny_first=True)
     record = published_records(data).get(args.oid) if args.oid else None
     accepted = record.get("accepted_published") if record else None
     note = ""
@@ -1522,10 +1552,10 @@ class _Copy:
 def _parse_push_lines(text: str) -> list[tuple[str, str, str, str]]:
     """`(local_ref, local_sha, remote_ref, remote_sha)` for every non-empty stdin line."""
     rows = []
-    for raw in text.splitlines():
+    for raw in _rows(text):
         if not raw.strip():
             continue
-        fields = raw.split()
+        fields = [f for f in raw.split(" ") if f]
         if len(fields) != 4:
             raise ConfigError("scan-push: a ref line needs four fields")
         rows.append((fields[0], fields[1], fields[2], fields[3]))
@@ -1621,13 +1651,15 @@ def _commits(top: Path, names: list[str]) -> dict[str, str]:
     """Map each name that is (or peels to) a commit present here to its commit id."""
     if not names:
         return {}
-    answers = _git(
-        top,
-        "cat-file",
-        "--batch-check",
-        stdin="".join(f"{name}^{{commit}}\n" for name in names),
-        true_objects=True,
-    ).stdout.splitlines()
+    answers = _rows(
+        _git(
+            top,
+            "cat-file",
+            "--batch-check",
+            stdin="".join(f"{name}^{{commit}}\n" for name in names),
+            true_objects=True,
+        ).stdout
+    )
     if len(answers) != len(names):
         raise GitError("git cat-file --batch-check answered a different number of lines")
     out = {}
@@ -1806,7 +1838,7 @@ def _ref_tips(top: Path, remote: str, named: bool) -> list[tuple[str, str]]:
     rows = []
     for pattern in patterns:
         listed = _git(top, "for-each-ref", "--format=%(objectname) %(refname)", pattern).stdout
-        for line in listed.splitlines():
+        for line in _rows(listed):
             oid, _, ref = line.partition(" ")
             if oid and ref:
                 rows.append((oid, ref))
@@ -1911,7 +1943,7 @@ def scan_push(top: Path, remote: str, text: str, url: str = "") -> int:
         lines.extend(line for line in _removals(top, range_args) if line not in lines)
         if deny:
             began = time.monotonic()
-            listed = _git(top, "rev-list", "--objects", sha).stdout.splitlines()
+            listed = _rows(_git(top, "rev-list", "--objects", sha, keep_cr=True).stdout)
             seen: set[str] = set()
             for row in listed:
                 oid, _, path = row.partition(" ")
@@ -1935,7 +1967,7 @@ def scan_push(top: Path, remote: str, text: str, url: str = "") -> int:
             lines.extend(line for line in found if line not in lines)
             _debug(f"introduction check in {time.monotonic() - began:.2f}s")
         began = time.monotonic()
-        listed = _git(top, "rev-list", "--objects", *range_args).stdout.splitlines()
+        listed = _rows(_git(top, "rev-list", "--objects", *range_args, keep_cr=True).stdout)
         wanted = []
         for row in listed:
             oid, _, path = row.partition(" ")

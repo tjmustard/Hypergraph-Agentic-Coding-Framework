@@ -5,7 +5,7 @@ called `accounts`. No SQL parser or linter is read or used. The report never hol
 test id never does either: each parametrised case has an explicit id. The `hyper_pr.py check` cases
 use the fixture the pull-request tests already have (`dev/tests/pr/conftest.py`): slice 06's own
 fixture, which T7 names, is that world with a migration branch, and its golden outputs were
-recorded at Start (5c2522ce), before any code of the slice existed.
+recorded at the slice's Start commit, before any code of the slice existed.
 """
 
 from __future__ import annotations
@@ -774,7 +774,7 @@ def test_t6_a_statement_the_base_already_had_is_not_a_row(world) -> None:  # noq
     assert migrations_of(run_check(world, name)) == []
 
 
-# ---- T7 (US1): golden outputs recorded at Start (5c2522ce), no `scans:` key ------------------
+# ---- T7 (US1): golden outputs recorded at v0618 slice 06's Start commit, no `scans:` key -----
 
 GOLDEN: dict[str, str] = {
     "recommend": (

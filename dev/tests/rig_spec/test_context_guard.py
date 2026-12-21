@@ -110,6 +110,8 @@ if argv[:2] == ["watchdog", "list"]:
     serve("watchdog-list", "[]")
 if argv[:2] == ["watchdog", "register"]:
     serve("watchdog-register", '{"jobId": "wd-new"}')
+if argv[:2] == ["watchdog", "stop"]:
+    serve("watchdog-stop", "{}")
 sys.exit(97)
 """
 
@@ -265,14 +267,28 @@ def world(tmp_path: Path) -> World:
     return World(tmp_path)
 
 
+# OPR.99.0.35.12: the guard stops a watchdog job only to re-arm a role that sets
+# rearm_after_compaction (one call site, rearm_checkpoint). These are the only tests that expect
+# a stop; every other test, and every update call anywhere, still fails the fixture below.
+REARM_STOP_TESTS = frozenset(
+    {
+        "test_rearm_fired_below_half_replaces_the_job",
+        "test_rearm_failed_stop_registers_nothing",
+        "test_rearm_failed_register_after_stop",
+    }
+)
+
+
 @pytest.fixture(autouse=True)
-def never_stops_a_watchdog(tmp_path: Path):
-    """OPR.99.0.8.2: no test run ever calls `rig watchdog stop` (or update)."""
+def never_stops_a_watchdog(tmp_path: Path, request: pytest.FixtureRequest):
+    """No test calls `rig watchdog update`; only a re-arm test calls `rig watchdog stop`."""
     yield
     log = tmp_path / "fake" / "calls.log"
     if log.exists():
         calls = [json.loads(line) for line in log.read_text().splitlines()]
-        assert not [c for c in calls if c[:2] in (["watchdog", "stop"], ["watchdog", "update"])]
+        assert not [c for c in calls if c[:2] == ["watchdog", "update"]]
+        if request.node.name not in REARM_STOP_TESTS:
+            assert not [c for c in calls if c[:2] == ["watchdog", "stop"]]
 
 
 def assert_no_restart(w: World, result, reason: str, session: str | None = SEAT) -> None:
@@ -939,9 +955,11 @@ EXEC_MSG = (
     "ignore this."
 )
 LEAD_MSG = (
-    "context-guard handover: your context passed 350000 tokens (openrig/hacf/caps.yml). At your "
-    "next durable point, plan your handover (openrig-core retiring-and-inheriting-a-seat). "
-    "The guard never restarts you."
+    "context-guard handover: your context passed 350000 tokens (openrig/hacf/caps.yml). "
+    "First check whether you compacted recently (your context fell since the last warning): "
+    "if so, keep your state block current and hand over only if the person or the lead asks. "
+    "At your next durable point, plan your handover (openrig-core "
+    "retiring-and-inheriting-a-seat). The guard never restarts you."
 )
 
 
@@ -1160,10 +1178,14 @@ def test_lead_guidance_prompts_section() -> None:
     assert "retiring-and-inheriting-a-seat" in text and "never restarts you" in text
 
 
-def test_guard_never_names_watchdog_stop() -> None:
-    """The shipped guard has no code path that stops or updates a watchdog."""
+def test_guard_names_watchdog_stop_only_in_rearm() -> None:
+    """The shipped guard never updates a watchdog and stops one at one call site: the re-arm."""
     code = GUARD.read_text()
-    assert '"watchdog", "stop"' not in code and '"watchdog", "update"' not in code
+    assert '"watchdog", "update"' not in code
+    assert code.count('"watchdog", "stop"') == 1
+    start = code.index("    def rearm_checkpoint(")
+    end = code.index("\n    def ", start + 1)
+    assert '"watchdog", "stop"' in code[start:end]
 
 
 # --- OPR.99.0.10.8: the guard per rig (R40) ----------------------------------------------------
@@ -2261,3 +2283,239 @@ def test_no_slice_rows_same_actions_as_today(world: World) -> None:
     assert world.launches() == []
     for session in (LEAD, SEAT, SPEC_SEAT, OTHER):
         assert " action=skip " in world.line_for(session), world.log_lines
+
+
+# --- OPR.99.0.35.12: the lead's warning re-arms after a compaction (B94, P432) ------------------
+
+FIRED_AT = "2026-12-20T10:00:00Z"
+LEAD_REARM_CAP = 300000
+
+
+def rearm_caps(world: World, *, flag: bool | None = True) -> None:
+    """Synthetic caps: lead 300000 with rearm_after_compaction set (or absent when flag is None)."""
+    doc = caps_doc(execute=330000, lead=LEAD_REARM_CAP)
+    if flag is not None:
+        doc["seats"]["lead"]["rearm_after_compaction"] = flag
+    world.caps = write_caps(world.tmp / "rearmcaps", doc)
+
+
+def lead_world(world: World, tokens: int, *, fired: bool = True) -> None:
+    """A lead at this many tokens with one active checkpoint job (fired or not); execute armed."""
+    world.ps([lead(tokens), seat(tokens=100000)])
+    lead_job = job(LEAD, "wd-lead")
+    if fired:
+        lead_job["lastFireAt"] = FIRED_AT
+    world.put("watchdog-list.json", json.dumps([lead_job, job(SEAT, "wd-exec")]))
+
+
+def stops(w: World) -> list[list[str]]:
+    """The watchdog stop calls."""
+    return [c for c in w.calls if c[:2] == ["watchdog", "stop"]]
+
+
+def arm_path_lead_register(world: World) -> list[str]:
+    """The lead's register argv from the arm path (no jobs, same caps, 300000), in its own world."""
+    sub = world.tmp / "armpath"
+    sub.mkdir()
+    arm = World(sub)
+    arm.caps = world.caps
+    arm.ps([lead(100000), seat(tokens=100000)])
+    result = arm.run("--arm-checkpoints", apply=True)
+    assert result.returncode == 0, result.stderr
+    regs = [r for r in registers(arm) if arg(r, "--target-session") == LEAD]
+    assert len(regs) == 1
+    return regs[0]
+
+
+def test_rearm_fired_below_half_replaces_the_job(world: World) -> None:
+    """T2: fired job, tokens under half the cap, --apply: one stop, one register at the cap."""
+    rearm_caps(world)
+    lead_world(world, 100000)
+    result = world.run("--arm-checkpoints", apply=True)
+    assert result.returncode == 0, result.stderr
+    assert [c[2] for c in stops(world)] == ["wd-lead"]
+    regs = registers(world)
+    assert len(regs) == 1
+    assert arg(regs[0], "--target-session") == LEAD
+    assert arg(regs[0], "--threshold-tokens") == "300000"
+    assert arg(regs[0], "--interval-seconds") == "300"
+    assert arg(regs[0], "--registered-by") == LEAD
+    assert arg(regs[0], "--message").startswith(
+        "context-guard handover: your context passed 300000"
+    )
+    assert regs[0] == arm_path_lead_register(world)
+    order = [c[1] for c in world.calls if c[0] == "watchdog" and c[1] in ("stop", "register")]
+    assert order == ["stop", "register"]
+    line = next(ln for ln in world.log_lines if "action=rearm " in ln)
+    assert f"seat={LEAD} tokens=100000 max=300000" in line
+    assert f"reason=fired at {FIRED_AT}; tokens 100000 below 150000" in line
+
+
+@pytest.mark.parametrize(
+    ("tokens", "fired", "why"),
+    [(150000, True, "half"), (200000, True, "above half"), (100000, False, "not fired")],
+)
+def test_rearm_candidate_skipped(world: World, tokens: int, fired: bool, why: str) -> None:
+    """T2: at or above half the cap, or not fired: skip, no stop, no register."""
+    rearm_caps(world)
+    lead_world(world, tokens, fired=fired)
+    result = world.run("--arm-checkpoints", apply=True)
+    assert result.returncode == 0, result.stderr
+    assert stops(world) == [] and registers(world) == []
+    assert any(
+        f"seat={LEAD} " in ln and "action=skip reason=checkpoint armed wd-lead" in ln
+        for ln in world.log_lines
+    ), why
+
+
+def test_rearm_without_apply_only_says_so(world: World) -> None:
+    """T2: no --apply: would-rearm, and nothing stops or registers."""
+    rearm_caps(world)
+    lead_world(world, 100000)
+    result = world.run("--arm-checkpoints")
+    assert result.returncode == 0, result.stderr
+    assert stops(world) == [] and registers(world) == []
+    assert any(
+        f"seat={LEAD} " in ln and "action=would-rearm reason=fired at" in ln
+        for ln in world.log_lines
+    )
+
+
+def test_rearm_failed_stop_registers_nothing(world: World) -> None:
+    """T2: a failing stop logs failed, exits 1 and registers nothing."""
+    rearm_caps(world)
+    lead_world(world, 100000)
+    world.put("watchdog-stop.exit", "1")
+    result = world.run("--arm-checkpoints", apply=True)
+    assert result.returncode == 1
+    assert registers(world) == []
+    assert any(
+        f"seat={LEAD} " in ln and "action=failed reason=watchdog stop exited 1" in ln
+        for ln in world.log_lines
+    )
+    assert not [ln for ln in world.log_lines if "action=rearm " in ln]
+
+
+def test_rearm_failed_register_after_stop(world: World) -> None:
+    """A stop that worked and a register that fails: failed, exit 1, no rearm line."""
+    rearm_caps(world)
+    lead_world(world, 100000)
+    world.put("watchdog-register.exit", "1")
+    result = world.run("--arm-checkpoints", apply=True)
+    assert result.returncode == 1
+    assert any("action=failed reason=watchdog register exited 1" in ln for ln in world.log_lines)
+    assert not [ln for ln in world.log_lines if "action=rearm " in ln]
+
+
+@pytest.mark.parametrize("flag", [None, False])
+def test_no_rearm_without_the_key(world: World, flag: bool | None) -> None:
+    """A role without the key (or set false): a fired job under half the cap is today's skip."""
+    rearm_caps(world, flag=flag)
+    lead_world(world, 100000)
+    result = world.run("--arm-checkpoints", apply=True)
+    assert result.returncode == 0, result.stderr
+    assert stops(world) == [] and registers(world) == []
+    assert not [ln for ln in world.log_lines if "rearm" in ln]
+
+
+def test_rearm_other_roles_unchanged(world: World) -> None:
+    """The flag is per role: execute (no key), fired and under half its cap, is not re-armed."""
+    rearm_caps(world)
+    world.ps([lead(250000), seat(tokens=50000)])
+    fired = job(SEAT, "wd-exec")
+    fired["lastFireAt"] = FIRED_AT
+    world.put("watchdog-list.json", json.dumps([job(LEAD, "wd-lead"), fired]))
+    result = world.run("--arm-checkpoints", apply=True)
+    assert result.returncode == 0, result.stderr
+    assert stops(world) == [] and registers(world) == []
+
+
+@pytest.mark.parametrize("bad", ["yes", "true", "false", 1, 0])
+def test_non_bool_rearm_key_is_a_caps_error(world: World, bad: object) -> None:
+    """The caps reader refuses a rearm_after_compaction that is not a YAML bool (exit 2)."""
+    doc = caps_doc(lead=LEAD_REARM_CAP)
+    doc["seats"]["lead"]["rearm_after_compaction"] = bad
+    world.caps = write_caps(world.tmp / "badcaps", doc)
+    result = world.run("--arm-checkpoints", apply=True)
+    assert result.returncode == 2
+    assert "rearm_after_compaction must be true or false" in result.stderr
+    assert world.calls == []
+
+
+def test_us1_no_key_tick_equals_start(world: World) -> None:
+    """T3 (US1): with no key anywhere, the log lines and rig calls are Start's (goldens)."""
+    world.caps = write_caps(world.tmp / "nokey", caps_doc(execute=300000, lead=350000))
+    world.ps([lead(100000), seat(tokens=100000)])
+    fired = job(LEAD, "wd-2")
+    fired["lastFireAt"] = FIRED_AT
+    world.put("watchdog-list.json", json.dumps([fired]))
+    result = world.run("--arm-checkpoints", apply=True)
+    assert result.returncode == 0, result.stderr
+    assert [ln.split(" ", 1)[1] for ln in world.log_lines] == GOLDEN_LINES
+    assert world.calls == GOLDEN_CALLS
+
+
+GOLDEN_LINES = [
+    "rig=hacf mode=apply seat=orch-lead@hacf tokens=100000 max=350000 action=skip "
+    "reason=checkpoint armed wd-2",
+    "rig=hacf mode=apply seat=build-execute@hacf tokens=100000 max=300000 action=arm "
+    "reason=registered at 300000",
+    "rig=hacf mode=apply seat=orch-lead@hacf tokens=100000 max=350000 action=skip "
+    "reason=orch.lead is exempt",
+    "rig=hacf mode=apply seat=build-execute@hacf tokens=100000 max=300000 action=skip "
+    "reason=under the cap (100000 <= 300000)",
+]
+GOLDEN_CALLS = [
+    ["ps", "--nodes", "--rig", "hacf", "--full", "--json"],
+    ["watchdog", "list", "--json"],
+    [
+        "watchdog",
+        "register",
+        "--policy",
+        "context-usage-threshold",
+        "--target-session",
+        "build-execute@hacf",
+        "--threshold-tokens",
+        "300000",
+        "--interval-seconds",
+        "300",
+        "--registered-by",
+        "orch-lead@hacf",
+        "--message",
+        EXEC_MSG,
+        "--json",
+    ],
+]
+
+
+def test_handover_message_and_lead_guidance_hold_the_compaction_check(world: World) -> None:
+    """T5: MR 5's sentence is in the planned-handover message, MR 6's in lead.md."""
+    check = (
+        "First check whether you compacted recently (your context fell since the last warning): "
+        "if so, keep your state block current and hand over only if the person or the lead asks."
+    )
+    rearm_caps(world)
+    world.ps([lead(100000), seat(tokens=100000)])
+    result = world.run("--arm-checkpoints", apply=True)
+    assert result.returncode == 0, result.stderr
+    by_target = {arg(r, "--target-session"): arg(r, "--message") for r in registers(world)}
+    assert check in by_target[LEAD]
+    assert by_target[SEAT] == EXEC_MSG.replace("passed 300000", "passed 330000")
+    guidance = " ".join(
+        (REPO_ROOT / "openrig/hacf/agents/hacf/guidance/lead.md").read_text().split()
+    )
+    assert check in guidance
+    assert (
+        "An idle compaction (from about 200K by default) can still come before the 300K warning; "
+        "keep your state block current." in guidance
+    )
+
+
+def test_readme_says_where_the_guard_stops_a_watchdog() -> None:
+    """P446: the README says the guard stops a job only to re-arm, and never updates one."""
+    flat = " ".join(README.read_text().split())
+    assert (
+        "The guard never calls `rig watchdog update`, and calls `rig watchdog stop` only to re-arm"
+        in flat
+    )
+    assert "The guard never calls `rig watchdog stop` or `update`" not in flat

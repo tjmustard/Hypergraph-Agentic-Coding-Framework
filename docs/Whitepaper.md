@@ -16,7 +16,7 @@ The framework abandons the "Prompt Zero" approach in favor of a multi-resolution
 4. **Lore:** Decisions, stories and binding canon live in `lore_hypergraph.yml` and `lore/`. Agents propose; only a person approves.
 5. **Missions and Slices:** Specifications are `SPEC.md` scopes: the project's `SPEC.md` (the system of record), one mission per feature (the SuperPRD) and one slice per module (the MiniPRD).
 6. **Aggressive Lifecycle Management:** Finished drafts are archived by `archive_specs.py` into `spec/archive/`, which agents never read.
-7. **The Candidate Artifact Protocol:** Non-deterministic outputs are routed to `tests/candidate_outputs/` for a person to review and promote.
+7. **The Candidate Artifact Protocol:** The project's generator (the command that produces the output, run with its output path) writes a non-deterministic output to `tests/candidate_outputs/`, never a seat, for a person to review and promote.
 
 ## **2\. The Deterministic Tooling**
 
@@ -118,7 +118,7 @@ The workflow is strictly sequential where it shares state, so the ledger is neve
 1. **Initialization:** `git init` your own project and run the installer; it scaffolds `SPEC.md`, the manifests and an empty lore store.
 2. **Specification:** `/hyper-architect`, then `/hyper-redteam`, then `/hyper-resolve`, each in a fresh context; then archive the workbench.
 3. **Execution:** per slice, `/hyper-execute <spec>`, then `/hyper-audit <spec>` in a fresh context; or `hyper_engine.py run` and `land`, which run every mission's slices (every legacy MiniPRD when there are no missions).
-4. **Novel outputs:** a person reviews `tests/candidate_outputs/` and promotes what is correct to `tests/fixtures/`.
+4. **Novel outputs:** the project's generator writes them to `tests/candidate_outputs/` (seats do not write, read or grade there); a person reviews that folder and promotes what is correct to `tests/fixtures/`.
 
 Details: [MasterSOP](MasterSOP.md).
 

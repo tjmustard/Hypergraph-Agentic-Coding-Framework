@@ -15,8 +15,10 @@
 # With --arm-checkpoints, each tick first makes sure every running seat whose role's behaviour is
 # checkpoint_message or planned_handover has exactly one active context-usage-threshold watchdog at
 # its cap_tokens (it fires once per occupant, so one job serves every fresh launch). It registers
-# a missing one (only with --apply), reports duplicates, and never stops, updates or restarts
-# anything on that path.
+# a missing one (only with --apply), reports duplicates, and never updates or restarts anything on
+# that path. Its one stop is a role's re-arm (caps.yml rearm_after_compaction: true): once the
+# job has fired and the seat's context is below half its cap, the job is stopped and a new one
+# registered at the cap.
 #
 # It fails closed: any field it cannot read, any rig call that fails, any root it cannot inspect
 # means no restart this tick. orch-lead is never restarted. Without --apply (the default) it only
@@ -103,9 +105,11 @@ CHECKPOINT_MESSAGES = {
         "are ready for a fresh launch, then end your turn. If you already wrote the note for this "
         "slice, ignore this."),
     "planned_handover": (
-        "context-guard handover: your context passed %d tokens (openrig/hacf/caps.yml). At your "
-        "next durable point, plan your handover (openrig-core retiring-and-inheriting-a-seat). "
-        "The guard never restarts you."),
+        "context-guard handover: your context passed %d tokens (openrig/hacf/caps.yml). "
+        "First check whether you compacted recently (your context fell since the last warning): "
+        "if so, keep your state block current and hand over only if the person or the lead asks. "
+        "At your next durable point, plan your handover (openrig-core "
+        "retiring-and-inheriting-a-seat). The guard never restarts you."),
 }
 UNKNOWN_ALERT_MINUTES = 60
 NO_SAMPLE_REASON = "unknown: no context sample since launch"
@@ -181,6 +185,9 @@ def load_caps(path):
             raise CapsError("seats.%s.behaviour unknown: %r" % (role, entry.get("behaviour")))
         if entry.get("reset_scope") not in RESET_SCOPES:
             raise CapsError("seats.%s.reset_scope unknown: %r" % (role, entry.get("reset_scope")))
+        if "rearm_after_compaction" in entry and not isinstance(entry["rearm_after_compaction"], bool):
+            raise CapsError("seats.%s.rearm_after_compaction must be true or false, got %r"
+                            % (role, entry["rearm_after_compaction"]))
     reeval = data.get("reevaluate")
     if not isinstance(reeval, list) or not all(isinstance(x, str) for x in reeval):
         raise CapsError("reevaluate must be a list of strings")
@@ -840,7 +847,7 @@ class Guard:
     # --- checkpoint watchdogs ---------------------------------------------------------------
     def arm_checkpoints(self, nodes, lead_session):
         """Ensure one active context-usage-threshold job per checkpoint seat; 1 when a register
-        failed, else 0. Never stops, updates or restarts anything."""
+        failed, else 0. Never updates or restarts anything; stops a job only in rearm_checkpoint."""
         seats = []
         for node in nodes:
             profile = node.get("profile")
@@ -865,6 +872,11 @@ class Guard:
                    if j.get("policy") == WATCHDOG_POLICY and j.get("targetSession") == session
                    and j.get("state") == "active"]
             if len(ids) == 1:
+                if entry.get("rearm_after_compaction") is True:
+                    job = next(j for j in jobs if str(j.get("jobId")) == ids[0])
+                    if self.rearm_checkpoint(session, tokens, entry, job, lead_session):
+                        rc = 1
+                    continue
                 self.log(session, tokens, "skip", "checkpoint armed %s" % ids[0], cap)
                 continue
             if len(ids) > 1:
@@ -874,18 +886,52 @@ class Guard:
                 self.log(session, tokens, "would-arm", "no active checkpoint job; would register at %d"
                          % cap, cap)
                 continue
-            code, _ = self.run(["rig", "watchdog", "register", "--policy", WATCHDOG_POLICY,
-                                "--target-session", session, "--threshold-tokens", str(cap),
-                                "--interval-seconds", str(WATCHDOG_INTERVAL),
-                                "--registered-by", lead_session,
-                                "--message", CHECKPOINT_MESSAGES[entry["behaviour"]] % cap,
-                                "--json"])
+            code, _ = self.run(self.register_argv(session, entry, lead_session))
             if code != 0:
                 self.log(session, tokens, "failed", "watchdog register exited %s" % code, cap)
                 rc = 1
             else:
                 self.log(session, tokens, "arm", "registered at %d" % cap, cap)
         return rc
+
+    @staticmethod
+    def register_argv(session, entry, lead_session):
+        """The `rig watchdog register` call that arms a seat's checkpoint at its role's cap."""
+        cap = entry["cap_tokens"]
+        return ["rig", "watchdog", "register", "--policy", WATCHDOG_POLICY,
+                "--target-session", session, "--threshold-tokens", str(cap),
+                "--interval-seconds", str(WATCHDOG_INTERVAL),
+                "--registered-by", lead_session,
+                "--message", CHECKPOINT_MESSAGES[entry["behaviour"]] % cap,
+                "--json"]
+
+    def rearm_checkpoint(self, session, tokens, entry, job, lead_session):
+        """A role with rearm_after_compaction and one active job: once the job has fired and the
+        seat's context has fallen below half its cap (a compaction), replace it with a new job at
+        the cap, because a job fires once per occupant. This is the only place the guard stops a
+        watchdog job. 1 when the stop or register failed, else 0."""
+        cap = entry["cap_tokens"]
+        job_id = str(job.get("jobId"))
+        fired = job.get("lastFireAt")
+        if not fired or tokens is None or tokens * 2 >= cap:
+            self.log(session, tokens, "skip", "checkpoint armed %s" % job_id, cap)
+            return 0
+        half = cap // 2 if cap % 2 == 0 else cap / 2
+        reason = "fired at %s; tokens %d below %s" % (fired, tokens, half)
+        if not self.apply:
+            self.log(session, tokens, "would-rearm", reason, cap)
+            return 0
+        code, _ = self.run(["rig", "watchdog", "stop", job_id, "--reason",
+                            "context-guard re-arm after compaction", "--json"])
+        if code != 0:
+            self.log(session, tokens, "failed", "watchdog stop exited %s" % code, cap)
+            return 1
+        code, _ = self.run(self.register_argv(session, entry, lead_session))
+        if code != 0:
+            self.log(session, tokens, "failed", "watchdog register exited %s" % code, cap)
+            return 1
+        self.log(session, tokens, "rearm", reason, cap)
+        return 0
 
     def send_alert(self, summary, body, marker, label):
         """Create the durable alert (rows to orch-lead and operator-agent), then the marker."""

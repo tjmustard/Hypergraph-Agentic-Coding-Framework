@@ -1,10 +1,12 @@
 """HACF's own lint includes ruff's security rules (S): the excuses are pinned, the script holds.
 
-Four things are held here (mission v0618, slice 01):
+Five things are held here (mission v0618, slice 01; the fifth from v0.6.19):
 
 - the files the lint may not edit keep a per-file row in ``pyproject.toml`` and the count of
   findings that row hides; a new finding in one of them fails, naming file, line and rule;
 - the per-file rows are exactly the ones this slice wrote (a widened or added row fails);
+- no other per-file-ignores table or key, and no S rule in an `ignore` or `extend-ignore` list of
+  pyproject.toml, excuses a security finding;
 - the repository's own config makes a ``shell=True`` call a finding, in a file outside any excuse;
 - ``hyper-publish``'s ``generate_commit_message.py`` runs git without a shell and prints what it
   printed with one (the golden outputs below were recorded from the script at the slice's start).
@@ -83,6 +85,11 @@ ROWS: dict[str, list[str]] = {
 }
 
 ROW_RE = re.compile(r'^"(?P<key>[^"]+)"\s*=\s*\[(?P<codes>[^\]]*)\]\s*(?:#.*)?$')
+PINNED_TABLE = "[tool.ruff.lint.per-file-ignores]"
+IGNORE_KEY = re.compile(r"""^["']?(?:lint\.)?(?:extend-)?ignore["']?\s*=\s*\[(?P<rest>.*)$""")
+STRING_LITERAL = re.compile(r"""\"([^\"]*)\"|'([^']*)'""")
+SECURITY_CODE = re.compile(r"S[0-9]*")
+ALLOWED_PROJECT_WIDE = {"S603", "S607"}
 
 
 def require_ruff() -> None:
@@ -126,6 +133,43 @@ def row_problems(text: str) -> list[str]:
             problems.append(f"pinned row missing: {key}")
         elif rows[key] != ROWS[key]:
             problems.append(f"row changed: {key} = {rows[key]}, pinned {ROWS[key]}")
+    return problems
+
+
+def excuse_problems(text: str) -> list[str]:
+    """Return one line per security excuse outside the pinned rows of a pyproject.toml text.
+
+    Two forms ruff honours are reported: any per-file-ignores table or key but the pinned table,
+    and any S rule, a bare `S` or an `S1`-style prefix included, but S603 and S607 in an `ignore` or
+    `extend-ignore` list of a `[tool.ruff...]` table (a quoted or unquoted key, with or without a
+    `lint.` prefix, basic or literal strings, on one line or over several).
+    """
+    problems: list[str] = []
+    table = ""
+    lines = text.splitlines()
+    index = 0
+    while index < len(lines):
+        stripped = lines[index].strip()
+        index += 1
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("["):
+            table = stripped
+        if "per-file-ignores" in stripped and stripped != PINNED_TABLE:
+            problems.append(f"per-file-ignores outside the pinned table: {stripped}")
+            continue
+        match = IGNORE_KEY.match(stripped) if table.startswith("[tool.ruff") else None
+        if match is None:
+            continue
+        body = match["rest"].split("#", 1)[0]
+        while "]" not in body and index < len(lines):
+            body += " " + lines[index].split("#", 1)[0]
+            index += 1
+        problems.extend(
+            f"security rule ignored project-wide: {code}"
+            for code in (a or b for a, b in STRING_LITERAL.findall(body.split("]", 1)[0]))
+            if SECURITY_CODE.fullmatch(code) and code not in ALLOWED_PROJECT_WIDE
+        )
     return problems
 
 
@@ -202,6 +246,82 @@ def test_a_widened_row_fails_the_row_check(tmp_path: Path) -> None:
         '".agents/scripts/hyper_data.py" = ["S101"]\n\n[tool.ruff.lint.pydocstyle]',
     )
     assert any("unreadable" in p for p in row_problems(doubled))
+
+
+def test_no_security_excuse_outside_the_pinned_rows() -> None:
+    """No other per-file-ignores table or key, and no S rule but S603 and S607 in an ignore list."""
+    assert excuse_problems(PYPROJECT.read_text(encoding="utf-8")) == []
+
+
+EXCUSE_MUTATIONS = {
+    "extend table": (
+        '[tool.ruff.format]\nquote-style = "double"\n',
+        '[tool.ruff.format]\nquote-style = "double"\n\n'
+        '[tool.ruff.lint.extend-per-file-ignores]\n"dev/other.py" = ["S101"]\n',
+        "per-file-ignores outside the pinned table: [tool.ruff.lint.extend-per-file-ignores]",
+    ),
+    "dotted key": (
+        'extend-select = ["S"]\n',
+        'extend-select = ["S"]\nextend-per-file-ignores = {"dev/other.py" = ["S101"]}\n',
+        "per-file-ignores outside the pinned table: "
+        'extend-per-file-ignores = {"dev/other.py" = ["S101"]}',
+    ),
+    "project-wide ignore": (
+        'ignore = ["D100", "D104", "S603", "S607"]',
+        'ignore = ["D100", "D104", "S603", "S607", "S105"]',
+        "security rule ignored project-wide: S105",
+    ),
+    "extend-ignore": (
+        'extend-select = ["S"]\n',
+        'extend-select = ["S"]\nextend-ignore = ["S101"]\n',
+        "security rule ignored project-wide: S101",
+    ),
+    "list over lines": (
+        'ignore = ["D100", "D104", "S603", "S607"]',
+        'ignore = [\n    "D100",\n    "D104",\n    "S603",\n    "S607",\n    "S108",\n]',
+        "security rule ignored project-wide: S108",
+    ),
+    "whole family": (
+        'extend-select = ["S"]\n',
+        'extend-select = ["S"]\nextend-ignore = ["S"]\n',
+        "security rule ignored project-wide: S",
+    ),
+    "literal string": (
+        'extend-select = ["S"]\n',
+        "extend-select = [\"S\"]\nextend-ignore = ['S101']\n",
+        "security rule ignored project-wide: S101",
+    ),
+    "literal string in ignore": (
+        'ignore = ["D100", "D104", "S603", "S607"]',
+        'ignore = ["D100", "D104", "S603", "S607", \'S105\']',
+        "security rule ignored project-wide: S105",
+    ),
+    "quoted key": (
+        'extend-select = ["S"]\n',
+        'extend-select = ["S"]\n"extend-ignore" = ["S101"]\n',
+        "security rule ignored project-wide: S101",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(EXCUSE_MUTATIONS))
+def test_a_security_excuse_outside_the_rows_fails(name: str) -> None:
+    """Each form ruff honours as an excuse, written into a copy of the real text, is reported."""
+    old, new, message = EXCUSE_MUTATIONS[name]
+    text = PYPROJECT.read_text(encoding="utf-8")
+    assert text.count(old) == 1, old
+    assert message in excuse_problems(text.replace(old, new))
+
+
+def test_a_single_quoted_row_key_is_unreadable() -> None:
+    """A row written with a single-quoted key in the pinned table is reported as unreadable."""
+    text = PYPROJECT.read_text(encoding="utf-8")
+    old = '"missions/**/recipe/*.py" = ["S101"]\n'
+    assert text.count(old) == 1
+    mutated = text.replace(old, old + "'dev/other.py' = [\"S101\"]\n")
+    problems = row_problems(mutated)
+    expected = "unreadable line in per-file-ignores: 'dev/other.py'"
+    assert any(expected in p for p in problems), problems
 
 
 def test_the_lint_selects_s_and_ignores_only_s603_and_s607() -> None:

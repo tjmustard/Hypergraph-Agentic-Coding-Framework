@@ -37,7 +37,7 @@ Your objective is to verify newly written code against its strict requirements a
 
 ### [PHASE 2: Test Validation]
 * **Action:** Verify Deterministic Tests pass. A Novel Test passes only against a human-approved fixture in the project's fixtures.
-* **Novel test without a fixture:** record `novel_fixture_needed` with `python3 .agents/scripts/hyper_gates.py record --gate novel_fixture_needed --slice <SID> --reason '<test name>'`. Send the test's candidate outputs to `tests/candidate_outputs/<SID>/` from the command that produces them (the directory is gitignored and agents cannot read it). They stay there until the user promotes them into the project's fixtures.
+* **Novel test without a fixture:** record `novel_fixture_needed` with `python3 .agents/scripts/hyper_gates.py record --gate novel_fixture_needed --slice <SID> --reason '<test name>'`. The project's generator (the command that produces the output, run with its output path) writes the test's candidate outputs to `tests/candidate_outputs/<SID>/`; the audit does not write, read or grade there (the directory is gitignored). They stay there until the user promotes them into the project's fixtures.
 * **Output:** Pass/Fail. If fail, HALT and return to Builder.
 * **Autonomous (engine):** on failure, or when a fixture is missing, write the verdict `FAIL` to `$HACF_OUTBOX/audit.json` (format in Phase 4) and stop.
 

@@ -31,11 +31,12 @@
 - OpenRig 0.7.31 accepted, and a remote lore review page that finds the kit's scanner, names no project and takes `--exclude` (v0.6.15);
 - data-guard records for restricted files that are already published, adoption decided by schema, a lore supersede verb, and OpenRig 0.7.32 accepted (v0.6.16);
 - landing work by pull request on a protected main, for one team: ledger and lore writes travel with the branch, and HACF never pushes main (v0.6.17);
-- checks before landing, each off until you turn it on: credential shapes, this machine's home path in a commit, dependency licences and destructive migrations, with a check that every user story of a mission has a slice (v0.6.18).
+- checks before landing, each off until you turn it on: credential shapes, this machine's home path in a commit, dependency licences and destructive migrations, with a check that every user story of a mission has a slice (v0.6.18);
+- a lore librarian that sorts the lore after each release into a report and a curated review page with one tap per record, and OpenRig 0.8.0 accepted (v0.6.19).
 <!-- /hacf:pitch -->
 
 <p align="center">
-    <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/releases/latest"><img src="https://img.shields.io/badge/release-v0.6.18-blue" alt="Latest Release"/></a>
+    <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/releases/latest"><img src="https://img.shields.io/badge/release-v0.6.19-blue" alt="Latest Release"/></a>
     <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/stargazers"><img src="https://img.shields.io/github/stars/tjmustard/Hypergraph-Agentic-Coding-Framework?style=social" alt="GitHub stars"/></a>
     <a href="https://github.com/tjmustard/Hypergraph-Agentic-Coding-Framework/blob/main/LICENSE"><img src="https://img.shields.io/github/license/tjmustard/Hypergraph-Agentic-Coding-Framework" alt="License"/></a>
 </p>
@@ -261,6 +262,16 @@ What each release added or changed, oldest first. [CHANGELOG.md](CHANGELOG.md) h
 - Pull requests: `land` and `lore` name an earlier landed branch once, `open` refuses a branch named like a state file, an override counts only when `open` wrote it, and a push that cannot ask for a passphrase says what works.
 - HACF's own lint includes ruff's security rules, and its release gate scans for credential shapes, checks licences and writes a software bill of materials.
 
+### The lore librarian and OpenRig 0.8.0 (v0.6.19)
+
+- `/hyper-lore-librarian`: after a release push, in a project that keeps a `lore/librarian/` folder, fresh subagents sort the lore records the release could have made wrong: a PROPOSED record into approve, wait or obsolete, a CANON record into keep, supersede, replace or retire. `hyper_librarian.py` plans the pass and prints its cost first, then writes a per-release report and verdict file under `lore/librarian/`. It never writes lore.
+- `hyper_lore.py review-page --remote --verdicts <file>` makes a curated page from the verdicts: each recommended approval has "Approve with this draft", one tap for that record only, and each recommended rejection shows its reason. `--only <id>` limits a remote page to named records.
+- CANON records are re-checked at each release. A record that needs rewriting stays binding until you approve its replacement, and the supersede commands are printed for your lore session.
+- `hyper_readme.py check --release` exits 3 when a project that keeps librarian reports has none for the previous release.
+- OpenRig 0.8.0 is accepted, and an unlisted 0.8.x is probed as an unlisted 0.7.x is.
+- hacf rig: the lead's context warning is at 300,000 tokens and fires again after a compaction.
+- The data guard reads a path or ref name holding a line break other than a newline whole, and `verdict --oid` of a restricted old version prints its deny verdict. A `## Covers` line with no story ids is reported like a missing one.
+
 ## ⚡ Get Started
 
 ### Supported Platforms
@@ -434,7 +445,7 @@ The v0.6.0 uninstaller deletes only files listed in `.agents/hacf-manifest.json`
 4.  **Script-computed blast radius**: `hypergraph_updater.py` (the name is historical; it writes the ledger) and `hyper_ledger.py impact` compute which components a change touches from the git diff and the ledger's globs, widened by the optional code graph below. Agents do not guess dependencies.
 5.  **Missions and slices**: Specs are `SPEC.md` scopes: the project's `SPEC.md`, a mission per feature (`missions/<m>/SPEC.md`, the SuperPRD) and a slice per module (`missions/<m>/slices/<NN-slug>/SPEC.md`, the MiniPRD).
 6.  **Lifecycle management**: `archive_specs.py` flushes finished specs into `spec/archive/`, which agents never read.
-7.  **Candidate Artifact Protocol**: Novel outputs go to `tests/candidate_outputs/`; only a person promotes them to `tests/fixtures/`.
+7.  **Candidate Artifact Protocol**: The project's generator (the command that produces the output, run with its output path) writes a novel output to `tests/candidate_outputs/`; seats do not write, read or grade there, and only a person promotes it to `tests/fixtures/`.
 
 ### The Optional Code Graph
 
@@ -458,7 +469,7 @@ Every entry point is a `python3 .agents/scripts/<name>.py` command:
 | Code graph | `hyper_codegraph.py` | Optional backend adapter: `index`, `status`, `search`, `symbol_impact`, `diff_impact`, `doctor` |
 | Specs | `hyper_spec.py`, `hyper_jobs.py`, `hyper_stories.py`, `archive_specs.py` | Lint and progress of `SPEC.md` scopes, with the proof job check (`hyper_jobs.py`); the user stories each slice covers (`hyper_stories.py`); the only writer of `spec/archive/` |
 | Scopes | `hyper_scope.py`, `hyper_openrig.py` | Project, mission and slice scopes; OpenRig manifests |
-| Lore | `hyper_lore.py`, `hyper_gates.py` | Lore graph writer (`init`, `propose`, `note`, `index`, …) and the CANON gate |
+| Lore | `hyper_lore.py`, `hyper_gates.py`, `hyper_librarian.py` | Lore graph writer (`init`, `propose`, `note`, `index`, …) and the CANON gate; the lore librarian's `plan`, `packet`, `check` and `report`, which write only under `lore/librarian/` and never lore |
 | Firewall | `hyper_firewall.py`, `hyper_gate_hook.py` | Render `.agentignore` into tool rules; the PreToolUse gate hook |
 | Data licences | `hyper_data.py`, `hyper_licences.py` | The data-licence guard (`adopt`, `validate`, `inventory`, `verdict`, …), off until a project adopts it; the one safe-licence list |
 | README standard | `hyper_readme.py`, `hyper_media.py` | `check` the README, roadmap and CHANGELOG; make the icon and banner sizes |
@@ -543,7 +554,7 @@ The **HACF state** box is the same whether a seat or you run a stage. Seats neve
 
 - **Get the team spec.** `bash HACF-install.sh --rig` copies it to `openrig/hacf/` in your project (or `--rig=<dir>` elsewhere) and names the rig `<slug>-hacf`. The copy is yours: upgrades never refresh it. Planning, launching and recovering a team are in [docs/OpenRig-Team.md](docs/OpenRig-Team.md); the seats and how work moves are in [openrig/hacf/README.md](openrig/hacf/README.md).
 - **Recommended team view.** `openrig/hacf/bin/view-layout.sh --rig <rig>` arranges a team's Herdr view with the lead on top, the build row, then the spec row; see [Recommended team view](docs/OpenRig-Team.md#recommended-team-view). `view-layout.sh` is deprecated: `openrig/hacf/bin/herdr-view.py --rig <rig>` also fixes the seats' window sizes, reopens a detached view, takes the layout from the rig spec and closes idle shells.
-- **Which OpenRig versions HACF calls.** HACF's spec scripts call `rig` for two things, `rig proof add` and `rig scope audit`, and the version contract covers those two. The lore review's feedback row and the team kit's own tools (host operations, the context guard, the team view) call other `rig` commands outside it. `.agents/config/openrig_contract.yml` lists the accepted versions, 0.6.13, 0.7.16, 0.7.21, 0.7.23, 0.7.24, 0.7.26, 0.7.31 and 0.7.32, and one probed range, 0.7.x with x at least 16: an unlisted version in that range is called only after an isolated probe passes. With any other version, HACF writes the OpenRig manifests and proof artifacts itself and prints a warning; with no `rig` on `PATH` it writes them silently.
+- **Which OpenRig versions HACF calls.** HACF's spec scripts call `rig` for two things, `rig proof add` and `rig scope audit`, and the version contract covers those two. The lore review's feedback row and the team kit's own tools (host operations, the context guard, the team view) call other `rig` commands outside it. `.agents/config/openrig_contract.yml` lists the accepted versions, 0.6.13, 0.7.16, 0.7.21, 0.7.23, 0.7.24, 0.7.26, 0.7.31, 0.7.32 and 0.8.0, and two probed ranges, 0.7.x with x at least 16 and 0.8.x: an unlisted version in either range is called only after an isolated probe passes. With any other version, HACF writes the OpenRig manifests and proof artifacts itself and prints a warning; with no `rig` on `PATH` it writes them silently.
 - **Launching is manual and not covered by HACF's tests.** You start a team yourself with `rig up` (run `--plan` first). HACF recorded one throwaway launch, on OpenRig 0.7.16, with the shipped `permission_policy: builtin:yolo` and `non_interruptive: true`: the seats run with permission prompts off. Other permission modes are untested, and `rig down --delete` leaves `.claude/plugins/openrig-core/` and `.claude/settings.local.json` behind (see the [0.6.1 known issues](CHANGELOG.md#061---2026-11-22)).
 - **Maintainer tooling, not installed into projects.** `dev/openrig_compat.sh <version>` checks a new OpenRig release against HACF in isolation, and an optional daily watcher (`dev/openrig_watch.sh`, a systemd user timer) runs it on each new release. The watcher's notifications are settings, `HACF_WATCH_NOTIFY_CMD` and `HACF_WATCH_ROW_DESTINATION`, both unset by default, and its evidence root defaults to `${XDG_STATE_HOME:-~/.local/state}/hacf/evidence`. See [DEVELOPMENT.md](DEVELOPMENT.md#openrig-compatibility).
 
@@ -556,7 +567,7 @@ What HACF creates and uses in your project after an install:
 | `SPEC.md` | Project system of record (`hacf_type: SystemOfRecord`) |
 | `project.yaml`, `workspace.yaml` | OpenRig project and workspace manifests |
 | `lore_hypergraph.yml` | The context hypergraph: the lore graph (`hacf.lore/v1`), written only by `hyper_lore.py` |
-| `lore/` | `MAP.md` (start here), `CANON.md`, `ADRs/`, `STORIES/`, `proposed/`, immutable `canon/` |
+| `lore/` | `MAP.md` (start here), `CANON.md`, `ADRs/`, `STORIES/`, `proposed/`, immutable `canon/`; `librarian/` only in a project that runs the lore librarian: its per-release reports, which are not lore records |
 | `SOURCES.yml`, `DATA_ATTRIBUTION.md` | Optional, only in a project that adopts the data-licence guard: each data file's licence verdict, and the attribution for CC BY data |
 | `missions/<mission>/` | `SPEC.md` (SuperPRD), `mission.yaml`, `slices/<NN-slug>/SPEC.md` (MiniPRD) |
 | `spec/active/` | Workbench: `Draft_PRD.md`, `RedTeam_Report.md` (temporary) |
@@ -648,7 +659,7 @@ The workflow is strictly sequential, and every phase boundary needs a **fresh co
 4.  **Context Clearing (`/hyper-clear`)**: flushes conversation history; specs and metrics are kept.
 
 ### Phase 3: Novel Test Protocol (Human-in-the-Loop)
-1.  Novel outputs go to `tests/candidate_outputs/`.
+1.  The project's generator (the command that produces the output, run with its output path) writes novel outputs to `tests/candidate_outputs/`; seats do not write, read or grade there.
 2.  A person reviews them.
 3.  Only that person moves them to `tests/fixtures/` and updates the slice's proof contract.
 
@@ -736,7 +747,7 @@ The engine caps spending per phase (`autonomy.max_budget_usd_per_phase`) and per
 - Host operations: a heavy process started outside the scheduler is invisible to it.
 - The context guard's "cannot attribute" alert can repeat daily for an idle seat whose sample is attributed.
 - Compact instructions have not run on a live seat, the KEEP hook's command has not run inside Claude Code, and that the keys reach a seat only when its rig is created was measured for one key only; a per-seat relaunch does not deliver them (measured on two rigs).
-- A seat's launch line is judged only on OpenRig 0.7.30; on 0.7.32, the newest accepted version, as on any other, it reads `review (unknown-source)` and nothing is added.
+- A seat's launch line is judged only on OpenRig 0.7.30; on 0.8.0, the newest accepted version, as on any other, it reads `review (unknown-source)` and nothing is added.
 - Two rig spec copies with one rig name share one compact record, and a failed installer rename leaves a record for a missing copy.
 - `HACF-install.sh --rig` adds the system-prompt key only; the hook stays `review` until `apply` runs on the launched rig.
 - Lore: a remote apply prompt the person refuses leaves its single-use 300 s ticket bound to that batch and those bytes.
@@ -746,7 +757,7 @@ The engine caps spending per phase (`autonomy.max_budget_usd_per_phase`) and per
 - Data guard: in a repository that once deleted and re-added `SOURCES.yml`, a push by URL is refused; push to a named remote.
 - Data guard: an invalid `SOURCES.yml` that names the guard's schema on a stale remote-tracking branch blocks pushes until `git fetch --prune` removes it.
 - Data guard: `hash-store --write` and `adopt --from-ts` rewrite `SOURCES.yml` and drop every comment except its leading block.
-- Data guard: no project has adopted it yet, and its push walk was timed on a synthetic repository only.
+- Data guard: its push walk has been timed on a synthetic repository only.
 - Upgrade: the installer replaces a `pre-push` hook that differs from the kit's, and keeps a backup. In a project that has adopted the data guard this includes a Git LFS hook, so pushes then upload no LFS objects; run `git lfs push <remote> <branch>` after each push.
 - Lore: approving in a batch (`apply-review`) a record that an approved record already supersedes leaves it approved without a back-link; `validate` reports it as a notice, and `supersede` sets it.
 - Data guard: a push to a URL, from a clone where no local branch holds an adopted `SOURCES.yml`, can remove that file or its schema unseen. The commit check still refuses the removal; push to a named remote.
@@ -768,8 +779,12 @@ The engine caps spending per phase (`autonomy.max_budget_usd_per_phase`) and per
 - Checks: the PyYAML that the installer installs (with `pip install --user`, no pinned version) is not judged by the licence check and is not in the bill of materials; both read `uv.lock` only.
 - Proofs: the job check finds a cited run whose exit code differs from the job log; it does not prove that a run happened. A cited run of HACF's release gate always gets a warning, because the gate's lines in the log carry no exit code.
 - Pull requests: an override counts only when `open` recorded it in this clone's pull-request state, but anything that can write that state, a seat included, can still make one count. It guards against accidents, not forgery.
-- Data guard: the push check reads a tracked path that holds a line break other than a newline (a form feed or U+2028, for example) as two pieces, so a path or glob in `SOURCES.yml` can miss that file.
-- Stories: `hyper_stories.py` treats a `## Covers` line of only a comma as covering nothing and does not report it, even with `--require`. When every slice's `## Covers` line is empty, it reports the mission as one made before `## Covers` lines existed, and `--require`'s help names only a missing heading.
+- Hooks: the gate hook asks before a shell command that names the lore script in text it cannot clear, such as the `--body` of a `rig queue` call, or after a part of the command it does not know; write such text to a file and pass `--body-file`. Plain `git add` and `git commit` that name the lore script do not ask, which corrects the previous release's line.
+- hacf rig: an idle compaction (from about 200,000 tokens by default) can still come before the lead's 300,000-token warning; the lead keeps its state block current.
+- Lore librarian: by default a pass re-reads a record only when it names a function, class, shell function or heading the release changed, or quotes an identifier on a changed line, plus a rotation of 20 records; a claim made false through a file the record does not anchor waits until the rotation reaches it. `plan --selector files` (or `librarian.selector: files`) and `plan --full` read more.
+- Lore librarian: its sorting has run on test fixtures only; its first pass on a real project's lore comes after this release.
+- Lore: on the librarian's page, approving a record that supersedes a PROPOSED record leaves that record PROPOSED (a consolidated record's members excepted); the page says so, and you reject it on a later page.
+- Data guard: the commit check reads a carriage return in a file name as a newline; whether a path or glob in `SOURCES.yml` can then miss that file has not been tested.
 - **Per-seat models** (v0.6.6): build-execute (`claude-sonnet-5-5`, medium) and desk-scribe (`claude-haiku-5-5`) ship as tiered defaults because they held in the H5 experiment; every other seat, including orch-lead, stays on `claude-opus-5-5`. The result is directional, in API list-price dollars, not the bill (`dev/telemetry/h5-v066.md`). The shipped model ids age while HACF is parked: override a retired id in `overrides.yml`. A fresh `rig up` runs each seat on the harness default until the commands seat-config-upgrade prints are run, and restoring to v0.6.5 leaves `overrides.yml`, which v0.6.5 does not read.
 - **Live seats' first-turn context** (about 48.7k-50.4k tokens) is above the headless probe's 36.9k-41.9k; not re-measured in v0.6.6.
 
@@ -812,13 +827,13 @@ The plan is kept in [docs/ROADMAP.md](docs/ROADMAP.md).
 - v0.6.16: data-guard records for restricted files that are already published, adoption decided by schema, a Git LFS rule, the lore supersede verb, job status that names the runs-alone rule, kept refs for proof commits, and OpenRig 0.7.32 accepted
 - v0.6.17: landing work by pull request for one team (ledger and lore writes on a branch travel as change files; `hyper_pr.py` opens, lands, carries lore and checks; HACF never pushes main), and new README images
 - v0.6.18: checks before landing, each off in a project until it is turned on (a credential scan, a home-path check on commits, dependency licences, a migration lint, and exit codes in proofs checked against the job log), a check that every user story of a mission has a slice, four pull-request fixes, and, in HACF's own gates, a security lint, a tree scan for credentials and a software bill of materials
+- v0.6.19: a lore librarian (a skill that sorts the lore after each release into a report and a curated review page, one tap per record, and writes no lore), OpenRig 0.8.0 accepted, the lead's context warning at 300,000 tokens that fires again after a compaction, and fixes to the data guard, story coverage and HACF's own tests
 
 ### Planned
 
-- v0.6.19: a lore librarian, several teams on one machine, support for commits made without HACF, and signed land commits
-- v0.6.20: teams on different machines, and the first part of organization mode (named approvers sign, not one person)
+- v0.6.20: several teams on one machine, support for commits made without HACF, signed land commits, teams on different machines, and the first part of organization mode (named approvers sign, not one person)
 - v0.6.21: the rest of organization mode: server-side checks, and setup docs for each git host
-- v0.7.0: planning and testing driven by the code graph, with one risk tier. It starts later than planned, because the three versions above now come first: about 34 to 44 slices of work by the last count, which is an estimate, not a date. Legacy flat MiniPRDs are no longer read (no earlier than 2027-01-31)
+- v0.7.0: planning and testing driven by the code graph, with one risk tier. It starts later than planned, because the two versions above now come first: about 30 to 40 slices of work by the last count, which is an estimate, not a date. Legacy flat MiniPRDs are no longer read (no earlier than 2027-01-31)
 - v0.7.1: the rest of the earlier v0.7.0 list, in [docs/ROADMAP.md](docs/ROADMAP.md)
 - Agent compatibility: Aider
 - Agent compatibility: Continue.dev

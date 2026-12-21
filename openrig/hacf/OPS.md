@@ -590,6 +590,9 @@ it goes idle.
      page, never the file. Take provenance from metadata only, and leave `unknown` for the person
      when it cannot be found. A research-use or not-covered file goes to the store by a normal
      commit that deletes it.
+   - A path whose file is own today but whose earlier version was restricted: give that old version
+     its own `store` entry (no store file is needed) with the old blob's `git_oid` and its verdict;
+     `verdict <path> --oid <old>` and inventory's history column then show it.
    - Switch `guard` to `on` when `inventory` shows nothing `unknown` in HEAD.
    - **Every clone that commits runs the HACF upgrade.** `hyper_data.py validate` reports
      `stale hooks` when a clone's hooks differ from the kit's. Refresh them with

@@ -1,6 +1,6 @@
-"""No document promises a version for an item v0.6.6 to v0.6.18 deferred (OPR.0.6.6.1 to .18.1).
+"""No document promises a version for an item v0.6.6 to v0.6.19 deferred (OPR.0.6.6.1 to .19.1).
 
-The README and the CHANGELOG's `[Unreleased]` and `[0.6.18]` to `[0.6.6]` sections may name a
+The README and the CHANGELOG's `[Unreleased]` and `[0.6.19]` to `[0.6.6]` sections may name a
 deferred item but never pair one with a `v0.6.` or `v0.7.` version as a target.
 A "line" here is one bullet (a bullet and its wrapped continuation lines). Released sections
 (`[0.6.5]` and older) are history and are not scanned. `docs/ROADMAP.md` is deliberately not
@@ -189,6 +189,16 @@ DEFERRED = (
     re.compile(r"every way the code can build a path"),
     re.compile(r"names the lore script, even as a plain argument"),  # Known issue
     re.compile(r"matching only a command that runs the lore script"),  # Carried
+    # v0.6.19's deferrals and carried items (OPR.0.6.19.1)
+    re.compile(r"names the lore script in text it cannot clear"),  # Known issue
+    re.compile(r"idle compaction \(from about 200,000 tokens"),
+    re.compile(r"waits until the rotation reaches it"),
+    re.compile(r"sorting has run on test fixtures only"),
+    re.compile(r"leaves that record PROPOSED"),
+    re.compile(r"carriage return in a file name as a newline"),
+    re.compile(r"only mentions the lore script in text"),  # Carried
+    re.compile(r"keeping a carriage return in a file name"),
+    re.compile(r"push walk has been timed on a synthetic repository only"),  # Known issue, reworded
 )
 TARGET = re.compile(r"\bv0\.[67]\.\d+")
 
@@ -212,12 +222,14 @@ def _bullets(text: str) -> list[str]:
 
 
 def _changelog_sections() -> str:
-    """The `[Unreleased]` and `[0.6.18]` to `[0.6.6]` sections of the CHANGELOG."""
+    """The `[Unreleased]` and `[0.6.19]` to `[0.6.6]` sections of the CHANGELOG."""
     text = CHANGELOG.read_text(encoding="utf-8")
     start = text.index("## [Unreleased]")
     end = text.index("## [0.6.5]")
     section = text[start:end]
-    assert all(f"## [0.6.{n}]" in section for n in (18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6))
+    assert all(
+        f"## [0.6.{n}]" in section for n in (19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6)
+    )
     return section
 
 

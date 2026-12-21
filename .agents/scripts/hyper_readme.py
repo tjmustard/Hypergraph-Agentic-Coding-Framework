@@ -71,6 +71,8 @@ EXIT_PASS, EXIT_FAIL, EXIT_USAGE, EXIT_UNKNOWN = 0, 1, 2, 3
 LOCAL_REL = ".agents/local/hacf.yml"
 README_REL = "README.md"
 CHANGELOG_REL = "CHANGELOG.md"
+LIBRARIAN_DIR = "lore/librarian"
+LIBRARIAN_STEM_RE = re.compile(r"v?\d+\.\d+\.\d+")
 SOURCES_REL = "SOURCES.yml"
 DATA_HEADING = "### Data licence"
 DEFAULT_ROADMAP = "docs/ROADMAP.md"
@@ -938,6 +940,35 @@ def _data_step(root: Path, release: Version, report: Report) -> bool:
     return False
 
 
+def _librarian_step(root: Path, release: Version, report: Report) -> None:
+    """Ask for the previous release's lore librarian report, where the project keeps them.
+
+    A project keeps them when `lore/librarian/` holds a `<version>.json`; the librarian's place
+    and second-pass reports do not count.
+    """
+    folder = root / LIBRARIAN_DIR
+    if not any(LIBRARIAN_STEM_RE.fullmatch(path.stem) for path in folder.glob("*.json")):
+        return
+    try:
+        changelog = _read(root / CHANGELOG_REL, CHANGELOG_REL)
+    except Unreadable:
+        return  # the README steps report it
+    below = [version for version in released_versions(changelog or "") if version < release]
+    if not below:
+        return
+    previous = _name(max(below)).removeprefix("v")
+    if any((folder / f"{stem}.json").is_file() for stem in (previous, f"v{previous}")):
+        return
+    report.add(
+        LIBRARIAN_DIR,
+        1,
+        f"lore librarian report for {previous} is missing: run /hyper-lore-librarian for "
+        f"{previous}, or record a skip for this release",
+    )
+    if report.exit != EXIT_FAIL:
+        report.finish("unknown", EXIT_UNKNOWN)
+
+
 def check(root: Path, release: Version | None = None) -> Report:
     """Check the project at `root`; with `release`, also apply the release rules.
 
@@ -951,6 +982,8 @@ def check(root: Path, release: Version | None = None) -> Report:
     _check(root, release, report)
     if refused and report.exit != EXIT_FAIL:
         report.finish("fail", EXIT_FAIL)
+    if release is not None:
+        _librarian_step(root, release, report)
     return report
 
 

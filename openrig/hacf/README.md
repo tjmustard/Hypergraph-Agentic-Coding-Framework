@@ -189,7 +189,7 @@ baseline changes, and per release or month):
 
 | role | `cap_tokens` | `behaviour` | `reset_scope` |
 |---|---|---|---|
-| lead | 350000 | `planned_handover` | mission |
+| lead | 300000 | `planned_handover` | mission |
 | architect | 190000 | `restart_at_durable_point` | mission |
 | red-team | 190000 | `restart_at_durable_point` | mission |
 | resolve | 270000 | `restart_at_durable_point` | mission |
@@ -282,7 +282,9 @@ on another rig is the operator's step, under the standing policy.
 The job fires **once per occupant**, so one long-lived job re-arms itself for every fresh launch.
 The builder's message tells it to write a checkpoint note, never to commit, and to ask the lead
 for a fresh launch; the lead's tells it to plan its handover (`guidance/execute.md`,
-`guidance/lead.md`). The guard never calls `rig watchdog stop` or `update`. **To change a cap**,
+`guidance/lead.md`). The guard never calls `rig watchdog update`, and calls `rig watchdog stop` only to re-arm a fired lead
+warning (a role with `rearm_after_compaction: true`, tokens below half the cap, `--apply`), registering a
+new job in its place. **To change a cap**,
 edit `caps.yml`, then find the old job with `rig watchdog list --json` and stop it with
 `rig watchdog stop <jobId>`; the next tick registers the new one.
 

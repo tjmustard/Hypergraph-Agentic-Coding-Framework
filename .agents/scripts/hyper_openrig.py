@@ -99,6 +99,7 @@ FALLBACK_RIG_VERSIONS = (
     "0.7.26",
     "0.7.31",
     "0.7.32",
+    "0.8.0",
 )
 CONTRACT_MAX_BYTES = 64 * 1024
 CONTRACT_KEYS = ("schema", "accepted", "range", "probe")

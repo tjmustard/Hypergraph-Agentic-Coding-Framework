@@ -104,7 +104,8 @@ Two tasks that cannot be reordered are one slice. Each must be:
 
 - **Bounded.** If it plausibly exceeds the 50k output-token budget, split it.
 - **Testable.** Every mini-requirement has a deterministic test (`input → expected output`) or an
-  explicitly marked **novel test** routed to `tests/candidate_outputs/` for the person to judge.
+  explicitly marked **novel test**, whose output the project's generator writes to
+  `tests/candidate_outputs/` (never a seat) for the person to judge.
   Never mark something novel to avoid writing the assertion.
 - **Unambiguous.** The builder sees only the slice's `SPEC.md` plus the code. A sentence that
   needs the mission to make sense belongs in the slice.

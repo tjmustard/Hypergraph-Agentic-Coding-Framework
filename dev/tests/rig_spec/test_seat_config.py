@@ -1243,3 +1243,33 @@ def test_a_table_without_bash_deny_has_no_cell_until_a_layer_adds_one(full: Path
     seats = resolved(full)
     assert seats["lead"]["bash_deny"]["value"] == {"deny": [ADDED]}
     assert "bash_deny" not in seats["execute"]
+
+
+def test_rearm_key_is_a_caps_key_only(conf: Path) -> None:
+    """T4: rearm_after_compaction is a bool in caps.yml only; resolve's context is unchanged."""
+    assert tool(conf, "validate").returncode == 0
+    before = tool(conf, "resolve", "--section", "context", "--json")
+    assert before.returncode == 0, before.stderr
+    for seats in json.loads(before.stdout)["seats"].values():
+        assert sorted(seats) == ["behaviour", "cap_tokens", "reset_scope"]
+    caps_text = (conf / "caps.yml").read_text()
+    assert "rearm_after_compaction: true" in caps_text
+    (conf / "caps.yml").write_text(caps_text.replace(", rearm_after_compaction: true", ""))
+    without = tool(conf, "resolve", "--section", "context", "--json")
+    assert without.stdout == before.stdout
+    for bad in ("1", '"true"', '"false"', '"yes"'):
+        (conf / "caps.yml").write_text(
+            caps_text.replace("rearm_after_compaction: true", "rearm_after_compaction: " + bad)
+        )
+        refused(conf, "caps.yml: seats.lead.rearm_after_compaction: rearm_after_compaction must be")
+    (conf / "caps.yml").write_text(caps_text)
+    (conf / "overrides.yml").write_text("seats:\n  lead:\n    rearm_after_compaction: true\n")
+    refused(conf, "overrides.yml: seats.lead.rearm_after_compaction: unknown key")
+    (conf / "overrides.yml").unlink()
+    base = (conf / "seat-config.yml").read_text()
+    old = "  lead:      {model: claude-opus-5-5}"
+    assert old in base
+    (conf / "seat-config.yml").write_text(
+        base.replace(old, "  lead:      {model: claude-opus-5-5, rearm_after_compaction: true}")
+    )
+    refused(conf, "seat-config.yml: seats.lead.rearm_after_compaction: unknown key")

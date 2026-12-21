@@ -30,21 +30,14 @@ each release.
 - v0.6.17: landing work by pull request for one team (ledger and lore writes on a branch travel as change files; `hyper_pr.py` opens, lands, carries lore and checks; HACF never pushes main), and new README images
 - v0.6.18: checks before landing, each off in a project until it is turned on (a credential scan, a home-path check on commits, dependency licences, a migration lint, and exit codes in proofs checked against the job log), a check that every user story of a mission has a slice, four pull-request fixes, and, in HACF's own gates, a security lint, a tree scan for credentials and a software bill of materials
   The check that every user story has a slice: idea and approach by Zbigniew Sobiecki (https://github.com/zbigniewsobiecki).
+- v0.6.19: a lore librarian (a skill that sorts the lore after each release into a report and a curated review page, one tap per record, and writes no lore), OpenRig 0.8.0 accepted, the lead's context warning at 300,000 tokens that fires again after a compaction, and fixes to the data guard, story coverage and HACF's own tests
 
 ## Planned
 
-- v0.6.19: a lore librarian, several teams on one machine, support for commits made without HACF, and signed land commits
-  - The lore librarian: a skill, run at the end of each release, that reads all the lore, sorts it for your review (ready to approve, needs more data, superseded or obsolete, or to be replaced by a new record) and offers a curated review page where you approve each record with one tap. It proposes changes and never makes them itself.
-  - From v0.6.18's work: a host-lanes test that sometimes fails when a process from another test worker is counted beside a job that runs alone.
-  - From v0.6.18's work: the data guard's push check reading a tracked path that holds a line break other than a newline as one path.
-  - From v0.6.18's work: test repositories in the pull-request tests whose commits get a different id on each run.
-  - From v0.6.18's work: a test of the pull-request state folder's names that follows every way the code can build a path into it.
-  - From v0.6.18's work: `hyper_stories.py` reporting a `## Covers` line of only a comma, and `--require`'s help naming every invalid `## Covers` line.
-  - From v0.6.18's work: the gate hook matching only a command that runs the lore script, not one that names it as an argument.
-- v0.6.20: teams on different machines, and the first part of organization mode (named approvers sign, not one person)
+- v0.6.20: several teams on one machine, support for commits made without HACF, signed land commits, teams on different machines, and the first part of organization mode (named approvers sign, not one person)
 - v0.6.21: the rest of organization mode: server-side checks, and setup docs for each git host
 - v0.7.0: planning and testing driven by the code graph, with one risk tier
-  - This starts later than planned, because the three versions above now come first. They were about 30 to 40 slices of work when they were counted (a slice is one small change, built and audited on its own), and v0.6.19 has gained the lore librarian, about four slices, since. That is an estimate, not a date.
+  - This starts later than planned, because the two versions above now come first. They were about 30 to 40 slices of work when they were counted (a slice is one small change, built and audited on its own). That is an estimate, not a date.
   - Legacy flat MiniPRDs are no longer read (no earlier than 2027-01-31).
 - v0.7.1: the rest of the earlier v0.7.0 list (planned, not scheduled)
   - Path-protection hook delivered at the seat layer (needs an OpenRig seat-level hook capability).
@@ -105,3 +98,7 @@ Not scheduled (no version is promised):
     - Ledger writes counting only valid change files, or naming the stray file, when a file that is not a change file is in `.agents/ledger/changes/`.
   - Carried from v0.6.18. Each goes into a version when it fits without delaying that version:
     - The remote runner's pre-ship scan reading the home-folder roots from `hyper_scans.py`.
+  - Carried from v0.6.19. Each goes into a version when it fits without delaying that version:
+    - Test repositories in the pull-request tests whose commits get a different id on each run.
+    - The gate hook not asking when a command only mentions the lore script in text, such as a `rig queue` body.
+    - The data guard's commit check keeping a carriage return in a file name.

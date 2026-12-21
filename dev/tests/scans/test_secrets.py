@@ -440,7 +440,7 @@ def test_t5_another_value_is_one_ask_row_naming_it_and_the_core_set_stays(world)
 
 
 def test_t6_credential_hits_gives_what_it_gave_at_the_start() -> None:
-    """T6: `credential_hits` on the existing fixtures, equal to the output at `d0b4330`."""
+    """T6: `credential_hits` on the fixtures, equal to the output at v0618 slice 02's Start."""
     anthropic, github = "sk-" + "ant-" + "api03" + "x" * 20, "gh" + "p_" + "A" * 36
     body = f"+++ b/a.txt\n@@ -0,0 +4,2 @@\n+key {anthropic}\n+token {github}\n+++ /dev/null\n"
     assert he.credential_hits(body) == ["a.txt:4: an Anthropic key", "a.txt:5: a GitHub token"]

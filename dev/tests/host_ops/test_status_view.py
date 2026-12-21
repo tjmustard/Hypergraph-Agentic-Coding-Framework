@@ -320,8 +320,11 @@ def test_an_empty_host(host) -> None:
     assert not host.state.exists()
 
 
-def test_the_queue_a_reservation_and_the_drain(host, three) -> None:
-    """R194: wait_s and the reservation, no token."""
+def test_the_queue_a_reservation_and_the_drain(host, three, monkeypatch) -> None:
+    """R194: wait_s and the reservation, no token; the host's free memory is faked, not read."""
+    meminfo = host.base / "meminfo"
+    meminfo.write_text(f"MemAvailable: {16384 * 1024} kB\n")
+    monkeypatch.setenv("HACF_HOST_MEMINFO", str(meminfo))
     ticket(host, "big", os.getpid(), needs={"ram_mb": 0, "gpu": False})  # it could start now
     report, _ = report_of(cli("status", "--json"))
     [entry] = report["queue"]

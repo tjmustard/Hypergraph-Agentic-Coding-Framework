@@ -32,6 +32,7 @@ CLI:
                 [--drafts <file>]       (LORE_DRAFT_WARRANT, on)
     review-page --remote [--drafts <file>] [--max <n>] [--out <file>] [--ttl-hours 24]
                 [--exclude <id>]... [--scanner <file>]      (LORE_REMOTE_BATCH, on)
+    review-page --remote --verdicts <file> [--only <id>]...
     review-check <export.json>                       (read-only; prints the apply-review line)
     apply-outbox <dir>
     sync
@@ -221,7 +222,13 @@ Remote review page (`review-page --remote`; LORE_REMOTE_BATCH, on; writes no nod
   that would supersede or retire an excluded one, or holds it as a member, is listed for the
   terminal, and a draft for either is dropped with a notice.
 - `--drafts <file>` ({id: one sentence}) shows each node's draft read-only beside "Use draft";
-  `--max <n>` keeps the first n nodes. The page builds hacf.lore-review-decisions/v1 to copy; it
+  `--max <n>` keeps the first n nodes. `--only <id>` (repeatable; not with --exclude) leaves off
+  every PROPOSED node not named, the same way.
+- `--verdicts <file>` (hacf.lore-verdicts/v1; not with --drafts) shows only the recommended
+  approvals, each with its draft and "Approve with this draft", then the recommended rejections
+  with the reason read-only. A waiting, unjudged or changed node is left off, and a node an
+  approval supersedes is held (unless consolidated: it stays listed under that approval).
+  The page builds hacf.lore-review-decisions/v1 to copy; it
   has no save, no storage, no network. No root, path, user name or nonce is on the page.
 - A path the page would show that a never-read line matches refuses (the line number only), and
   nothing is written without a `clean` scan by hacf-payload-scan.py: --scanner, else a non-empty
@@ -311,6 +318,7 @@ import contextlib
 import copy
 import fcntl
 import fnmatch
+import functools
 import hashlib
 import html
 import io
@@ -5268,6 +5276,22 @@ REMOTE_SCRIPT = _swap_once(
     _relabel_script(PLAIN_ASK) + "  function promptText() {\n",
 )
 
+# The verdict page's script: "Approve with this draft" chooses approve and fills the draft for its
+# own node only. It moves no focus and touches no other node.
+REMOTE_SCRIPT_VERDICTS = _swap_once(
+    REMOTE_SCRIPT,
+    '    var button = node.querySelector("button.draft");\n',
+    '    var tap = node.querySelector("button.approve-draft");\n'
+    "    if (tap) {\n"
+    '      tap.addEventListener("click", function () {\n'
+    '        node.querySelector("input[type=radio][value=approve]").checked = true;\n'
+    '        node.querySelector("textarea").value = batch.drafts[node.dataset.id];\n'
+    "        refresh();\n"
+    "      });\n"
+    "    }\n"
+    '    var button = node.querySelector("button.draft");\n',
+)
+
 REMOTE_STYLE = (
     PAGE_STYLE
     + """
@@ -5279,6 +5303,259 @@ REMOTE_STYLE = (
 FIT_BANNER = (
     "Too many effects for one phone prompt: decide some of these in your terminal, or choose fewer."
 )
+
+
+# ---------------------------------------------------------------------------
+# the lore librarian's verdict file (hacf.lore-verdicts/v1)
+# ---------------------------------------------------------------------------
+
+VERDICTS_SCHEMA = "hacf.lore-verdicts/v1"
+VERDICT_MODES = ("incremental", "full", "place")
+VERDICT_SELECTORS = ("symbols", "files")
+VERDICT_VALUES = {
+    "PROPOSED": ("approve", "wait", "obsolete"),
+    "CANON": ("keep", "supersede", "replace", "retire"),
+}
+VERDICT_REASONED = ("obsolete", "replace", "retire")
+_VERDICT_TOP = ("schema", "tag", "mode", "selector", "graph_sha256", "verdicts", "report")
+_VERDICT_KEYS = (
+    "value",
+    "sha",
+    "draft",
+    "reason",
+    "evidence",
+    "missing",
+    "successor",
+    "with",
+    "carried_from",
+)
+_PATH_ENDINGS = (".py", ".md", ".sh", ".yml", ".yaml", ".json", ".toml", ".txt")
+
+
+class Verdict(NamedTuple):
+    """One node's verdict as written, and whether its sha is still the node's page sha."""
+
+    entry: dict
+    current: bool
+
+
+def page_shas(top: Path, data: dict) -> dict[str, str]:
+    """The page's content sha256 of every node it lists (what a verdict's sha binds)."""
+    return _page_project(top, data).shas
+
+
+def _verdict_refused(name: str, rule: str) -> UsageError:
+    return UsageError(f"refused: verdicts {_printable(name)}: {rule}")
+
+
+def _one_line(value: Any) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) <= DRAFT_MAX
+        and value.strip() != ""
+        and value.splitlines() == [value]
+    )
+
+
+def _check_verdict(node_id: str, entry: Any, index: dict[str, dict]) -> None:
+    """Refuse one verdict that breaks a rule of the schema."""
+
+    def refuse(rule: str) -> None:
+        raise _verdict_refused(node_id, rule)
+
+    if node_id not in index:
+        refuse("not a node in the graph")
+    if not isinstance(entry, dict):
+        refuse("the verdict is not an object")
+    for key in entry:
+        if key not in _VERDICT_KEYS:
+            refuse(f"unknown key {_printable(str(key))}")
+    status, value = index[node_id].get("status"), entry.get("value")
+    if value not in VERDICT_VALUES.get(status, ()):
+        refuse(f"that value is not valid for a {status} node")
+    if not isinstance(entry.get("sha"), str):
+        refuse("sha must be a string")
+    if value == "approve":
+        draft = entry.get("draft")
+        if not isinstance(draft, str):
+            refuse("approve needs a draft")
+        problem = _draft_problem(draft.strip(), index[node_id])
+        if problem:
+            refuse(problem.removeprefix("refused: "))
+    elif "draft" in entry:
+        refuse("only approve has a draft")
+    for key, needed in (("reason", VERDICT_REASONED), ("missing", ("wait",))):
+        if value in needed and key not in entry:
+            refuse(f"{value} needs {key}")
+        if value not in needed and key in entry:
+            refuse(f"{value} has no {key}")
+    for key in ("reason", "evidence", "missing"):
+        if key in entry and not _one_line(entry[key]):
+            refuse(f"{key} must be one line of 1-{DRAFT_MAX} characters")
+    if "successor" in entry and not (
+        isinstance(entry["successor"], str) and entry["successor"] in index
+    ):
+        refuse("successor is not a node in the graph")
+    others = entry.get("with", [])
+    if not isinstance(others, list) or not all(isinstance(o, str) and o in index for o in others):
+        refuse("with must list nodes in the graph")
+
+
+def _check_verdict_pairs(verdicts: dict[str, dict], index: dict[str, dict]) -> None:
+    """Refuse a PROPOSED supersede pair that the page cannot offer (R827, P437)."""
+    for x_id in sorted(verdicts):
+        value = verdicts[x_id]["value"]
+        for y_id in _id_list(index[x_id].get("supersedes")):
+            if y_id == x_id or index.get(y_id, {}).get("status") != "PROPOSED":
+                continue
+            other = verdicts.get(y_id, {})
+            pair = f"{x_id} supersedes {y_id}"
+            if value == "approve":
+                if other.get("value") != "obsolete" or other.get("successor") != x_id:
+                    raise _verdict_refused(
+                        x_id, f"{pair}, so {y_id} must be obsolete with successor {x_id}"
+                    )
+            elif value == "obsolete" and other.get("value") in ("approve", "obsolete"):
+                raise _verdict_refused(x_id, f"{pair}: decide one now and put the other in wait")
+
+
+def load_verdicts(path: str, data: dict, shas: dict[str, str]) -> dict[str, Verdict]:
+    """Return {id: Verdict} of a verdict file; refuse (exit 2) one that breaks a rule.
+
+    A stale sha is not refused: its Verdict is not current. The one reader of the schema.
+    """
+    try:
+        doc = json.loads(Path(path).read_bytes().decode("utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+        raise _verdict_refused("file", "not a readable UTF-8 JSON file") from None
+    if not isinstance(doc, dict):
+        raise _verdict_refused("file", "not a JSON object")
+    for key in doc:
+        if key not in _VERDICT_TOP:
+            raise _verdict_refused("file", f"unknown key {_printable(str(key))}")
+    if doc.get("schema") != VERDICTS_SCHEMA:
+        raise _verdict_refused("file", f"schema is not {VERDICTS_SCHEMA}")
+    if doc.get("mode") not in VERDICT_MODES:
+        raise _verdict_refused("file", "mode is not incremental, full or place")
+    if doc.get("selector") not in VERDICT_SELECTORS:
+        raise _verdict_refused("file", "selector is not symbols or files")
+    graph_sha = doc.get("graph_sha256")
+    if not (isinstance(graph_sha, str) and re.fullmatch(r"[0-9a-f]{64}", graph_sha)):
+        raise _verdict_refused("file", "graph_sha256 is not 64 hex characters")
+    if "report" in doc and not isinstance(doc["report"], dict):
+        raise _verdict_refused("file", "report is not an object")
+    verdicts = doc.get("verdicts")
+    if not isinstance(verdicts, dict):
+        raise _verdict_refused("file", "verdicts is not an object")
+    index = node_map(data)
+    for node_id, entry in verdicts.items():
+        _check_verdict(node_id, entry, index)
+    _check_verdict_pairs(verdicts, index)
+    return {
+        node_id: Verdict(entry, entry["sha"] == shas.get(node_id))
+        for node_id, entry in verdicts.items()
+    }
+
+
+class _VerdictPlan(NamedTuple):
+    """What --verdicts leaves off, and what the page says about the rest."""
+
+    left_off: frozenset
+    counts: dict  # wait, unjudged, changed, held
+    held: dict  # {X: [the Y its approval supersedes, held for a later page]}
+
+
+def _verdict_plan(
+    top: Path, data: dict, verdicts: dict[str, Verdict], excluded: frozenset
+) -> _VerdictPlan:
+    """Sort every PROPOSED node not already excluded into the page or a reason it is left off.
+
+    A member of a consolidated node the page lists stays nested under it, as without verdicts.
+    """
+    index = node_map(data)
+    ids = [
+        n
+        for n, node in index.items()
+        if node.get("status") == "PROPOSED" and ID_RE.fullmatch(n) and n not in excluded
+    ]
+    approved = {n for n, v in verdicts.items() if v.entry["value"] == "approve"}
+    consolidated = {
+        n
+        for n in ids
+        if LORE_CONSOLIDATE
+        and index[n].get("context") == "consolidation"
+        and not consolidated_problems(data, index[n], top)
+    }
+    held: dict[str, list[str]] = {}
+    for x_id in sorted(approved - consolidated, key=_id_key):
+        for y_id in _id_list(index[x_id].get("supersedes")):
+            if y_id != x_id and y_id in ids:
+                held.setdefault(x_id, []).append(y_id)
+    why: dict[str, str] = {y: "held" for ys in held.values() for y in ys}
+    for node_id in ids:
+        if node_id in why:
+            continue
+        verdict = verdicts.get(node_id)
+        if verdict is None:
+            why[node_id] = "unjudged"
+        elif not verdict.current:
+            why[node_id] = "changed"
+        elif verdict.entry["value"] == "wait":
+            why[node_id] = "wait"
+    for x_id in consolidated:
+        if x_id not in why:
+            for member in _id_list(index[x_id].get("supersedes")):
+                why.pop(member, None)  # an excluded one was never sorted
+    counts = {key: 0 for key in ("wait", "unjudged", "changed", "held")}
+    for reason in why.values():
+        counts[reason] += 1
+    return _VerdictPlan(frozenset(why), counts, held)
+
+
+def _check_shown_paths(
+    top: Path, verdicts: dict[str, Verdict], ids: list[str], never: list[tuple[int, str]]
+) -> None:
+    """Refuse when a path in a shown draft, reason or evidence line matches the never-read list."""
+    for node_id in ids:
+        entry = verdicts[node_id].entry
+        for key in ("draft", "reason", "evidence"):
+            text = entry.get(key, "")
+            words = text.split() + re.split(r"[\s`'\"()\[\]{}<>,;=|]+", text)
+            for word in words:
+                token = word.lstrip("`'\"([{<").rstrip("`'\")]}>.,;:!?")
+                token = re.sub(r"(:\d+(-\d+)?)+$", "", token)
+                if "/" not in token and not token.endswith(_PATH_ENDINGS):
+                    continue
+                hit = _never_read_match(
+                    os.path.normpath(os.path.join(top, os.path.expanduser(token))), never
+                )
+                if hit:
+                    raise _verdict_refused(
+                        node_id, f"its text names a path on the never-read list (line {hit[0]})"
+                    )
+
+
+def _left_off_line(counts: dict) -> str:
+    held = f", held {counts['held']}" if counts["held"] else ""
+    return (
+        f"<p>Left off: {sum(counts.values())} (wait {counts['wait']}, no verdict "
+        f"{counts['unjudged']}, changed since read {counts['changed']}{held})</p>\n"
+    )
+
+
+def _verdict_html(entry: dict, held: list[str]) -> str:
+    """The read-only lines of one article: the recommendation, its evidence and reason."""
+    lines = [f"<p><strong>Recommendation: {_page_text(entry['value'])}</strong></p>"]
+    if "evidence" in entry:
+        shown = _page_text(entry["evidence"])
+        lines.append(f"<p><strong>Evidence (read-only):</strong> {shown}</p>")
+    if "reason" in entry:
+        lines.append(
+            "<p><strong>Why the librarian recommends rejecting (read-only):</strong> "
+            f"{_page_text(entry['reason'])}</p>"
+        )
+    lines += [f"<p>{_page_text(y)} stays PROPOSED; reject it on a later page.</p>" for y in held]
+    return "\n".join(lines) + "\n"
 
 
 class _RemoteNode(NamedTuple):
@@ -5435,7 +5712,9 @@ def _remote_entries(
     return offered, terminal
 
 
-def _remote_node_html(item: _RemoteNode, index: int, draft: str | None) -> str:
+def _remote_node_html(
+    item: _RemoteNode, index: int, draft: str | None, verdict: str = "", tap: bool = False
+) -> str:
     node = item.node
     node_id = node["id"]
     rows = [
@@ -5473,8 +5752,11 @@ def _remote_node_html(item: _RemoteNode, index: int, draft: str | None) -> str:
     if draft is not None:
         drafted = f"<p><strong>Draft warrant (read-only):</strong> {_page_text(draft)}</p>\n"
         button = '<button type="button" class="draft">Use draft</button>\n'
+    if tap:
+        button += '<button type="button" class="approve-draft">Approve with this draft</button>\n'
     return (
-        f'<article data-id="{node_id}">{head}<pre>\n{_page_text(item.body)}</pre>\n{effects}'
+        f'<article data-id="{node_id}">{head}{verdict}'
+        f"<pre>\n{_page_text(item.body)}</pre>\n{effects}"
         f"{_page_members(node_id, item.members) if item.members else ''}"
         f"<fieldset><legend>Decision for {node_id}</legend>{radios}</fieldset>\n{drafted}"
         f'<label><span class="ask">{PLAIN_ASK[0]}</span>'
@@ -5485,18 +5767,52 @@ def _remote_node_html(item: _RemoteNode, index: int, draft: str | None) -> str:
     )
 
 
+def _section(title: str, listed: str) -> str:
+    return f"<section><h2>{title}</h2>\n{listed or '<p>Nothing to decide here.</p>'}</section>\n"
+
+
+def _one_section(offered: list[_RemoteNode], drafts: dict[str, str]) -> str:
+    listed = "".join(_remote_node_html(item, 0, drafts.get(item.node["id"])) for item in offered)
+    return _section("Decide here", listed)
+
+
+def _verdict_sections(
+    verdicts: dict[str, Verdict],
+    held: dict[str, list[str]],
+    offered: list[_RemoteNode],
+    drafts: dict[str, str],
+) -> str:
+    out = ""
+    for value, title in (
+        ("approve", "Recommended: approve"),
+        ("obsolete", "Recommended: reject (superseded or obsolete)"),
+    ):
+        listed = ""
+        for item in offered:
+            node_id = item.node["id"]
+            entry = verdicts[node_id].entry
+            if entry["value"] == value:
+                extra = _verdict_html(entry, held.get(node_id, []))
+                listed += _remote_node_html(item, 0, drafts.get(node_id), extra, value == "approve")
+        out += _section(title, listed)
+    return out
+
+
 def render_remote_page(
     offered: list[_RemoteNode],
     terminal: list[tuple[str, str, str]],
     meta: dict,
     export_text: str,
     drafts: dict[str, str],
+    script: str = REMOTE_SCRIPT,
+    layout: Callable[[list[_RemoteNode], dict[str, str]], str] | None = None,
+    note: str = "",
 ) -> str:
     """Return the self-contained remote page: no root, path, user name or nonce anywhere."""
-    script_sha = base64.b64encode(hashlib.sha256(REMOTE_SCRIPT.encode("utf-8")).digest()).decode()
+    script_sha = base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode()
     policy = f"default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-{script_sha}'"
     embedded = export_text.replace("<", "\\u003c").replace("/", "\\u002f")
-    listed = "".join(_remote_node_html(item, 0, drafts.get(item.node["id"])) for item in offered)
+    sections = (layout or _one_section)(offered, drafts)
     elsewhere = ""
     if terminal:
         rows = "".join(
@@ -5513,20 +5829,20 @@ def render_remote_page(
         f"{_page_text(meta['created_at'])}, expires {_page_text(meta['expires_at'])}.</p>\n"
         f'<p><output id="counter">0 chosen of {len(offered)}</output> '
         '<output id="length"></output></p>\n'
-        '<p id="message" role="status"></p>\n</header>\n'
+        f'{note}<p id="message" role="status"></p>\n</header>\n'
         "<p>Choose each node on its own; a node you leave unchosen stays as it is. Every decision "
         "needs a warrant in your own words, or that node's own draft copied by its draft "
         "button. Each "
         "node lists what approving it also moves.</p>\n"
         '<p>The prompt your phone will show reads:</p>\n<pre id="prompt"></pre>\n'
-        f"<section><h2>Decide here</h2>\n{listed or '<p>Nothing to decide here.</p>'}</section>\n"
+        f"{sections}"
         f"{elsewhere}"
         "<section><h2>Your decisions</h2>\n"
         "<p>Press Copy decisions and paste the text into the project's lore session.</p>\n"
         '<textarea id="decisions" rows="8" readonly autocomplete="off"></textarea>\n'
         '<button type="button" id="copy">Copy decisions</button></section>\n'
         f'<script type="application/json" id="batch">{embedded}</script>\n'
-        f"<script>{REMOTE_SCRIPT}</script>\n</body>\n</html>\n"
+        f"<script>{script}</script>\n</body>\n</html>\n"
     )
 
 
@@ -5694,10 +6010,14 @@ def do_review_page_remote(
     max_nodes: int | None,
     scanner: str | None,
     exclude: list[str] | tuple[str, ...] = (),
+    verdicts_file: str | None = None,
+    only: list[str] | tuple[str, ...] = (),
 ) -> tuple[Path, Path, int, int, int]:
     """Write the remote page, its local manifest and the batch record.
 
     `exclude` leaves those ids off the page, the export, the manifest and the batch record.
+    `only` leaves off every PROPOSED id it does not name, and `verdicts_file` every one the
+    librarian does not recommend deciding now, both the same way.
 
     Returns (page, manifest, offered, left over by --max, decided in the terminal).
     """
@@ -5726,11 +6046,22 @@ def do_review_page_remote(
     if data is None:
         raise Refused(NO_GRAPH)
     left_off = frozenset(exclude)
-    project = _page_project(top, data, left_off)
     index = node_map(data)
-    for node_id in dict.fromkeys(exclude):
-        if index.get(node_id, {}).get("status") != "PROPOSED":
-            print(f"notice: --exclude {_printable(node_id)}: not on the page")
+    if only:
+        left_off = frozenset(
+            i for i, node in index.items() if node.get("status") == "PROPOSED" and i not in only
+        )
+    verdicts: dict[str, Verdict] = {}
+    plan: _VerdictPlan | None = None
+    if verdicts_file is not None:
+        verdicts = load_verdicts(verdicts_file, data, page_shas(top, data))
+        plan = _verdict_plan(top, data, verdicts, left_off)
+        left_off |= plan.left_off
+    project = _page_project(top, data, left_off)
+    for flag, named in (("--exclude", exclude), ("--only", only)):
+        for node_id in dict.fromkeys(named):
+            if index.get(node_id, {}).get("status") != "PROPOSED":
+                print(f"notice: {flag} {_printable(node_id)}: not on the page")
     offered, terminal = _remote_entries(top, data, project, never, left_off)
     drafts: dict[str, str] = {}
     if drafts_file is not None:
@@ -5738,12 +6069,25 @@ def do_review_page_remote(
         drafts = _load_drafts(
             drafts_file, {item.node["id"]: item.node for item in offered}, dropped
         )
+    if plan is not None:  # sectioned before --max cuts: approvals first
+        offered.sort(key=lambda item: verdicts[item.node["id"]].entry["value"] != "approve")
     left = 0
     if max_nodes is not None and len(offered) > max_nodes:
         left = len(offered) - max_nodes
         offered = offered[:max_nodes]
     drafts = {i: t for i, t in drafts.items() if i in {item.node["id"] for item in offered}}
     ids = {item.node["id"] for item in offered}
+    script, layout, note = REMOTE_SCRIPT, None, ""
+    if plan is not None:
+        _check_shown_paths(top, verdicts, [item.node["id"] for item in offered], never)
+        drafts = {
+            item.node["id"]: verdicts[item.node["id"]].entry["draft"].strip()
+            for item in offered
+            if verdicts[item.node["id"]].entry["value"] == "approve"
+        }
+        script = REMOTE_SCRIPT_VERDICTS
+        layout = functools.partial(_verdict_sections, verdicts, plan.held)
+        note = _left_off_line(plan.counts)
     batch_id = f"review-{now:%Y%m%dT%H%M%SZ}-{secrets.token_hex(4)}"
     meta = {
         "batch_id": batch_id,
@@ -5782,7 +6126,7 @@ def do_review_page_remote(
         "reason_max": REMOTE_REASON_MAX,
     }
     export_text = json.dumps(export)
-    text = render_remote_page(offered, terminal, meta, export_text, drafts)
+    text = render_remote_page(offered, terminal, meta, export_text, drafts, script, layout, note)
     _scan_remote(text, export_text, scanner, top, label)
     manifest["page_sha256"] = hashlib.sha256(text.encode("utf-8")).hexdigest()
     manifest["export_sha256"] = hashlib.sha256(_canonical(export).encode("utf-8")).hexdigest()
@@ -7534,6 +7878,8 @@ def cmd_review_page(ns: argparse.Namespace) -> int:
         return _cmd_review_page_remote(ns)
     if ns.max is not None or ns.scanner is not None:
         raise UsageError("--max and --scanner need --remote")
+    if ns.verdicts is not None or ns.only:
+        raise UsageError("--verdicts and --only need --remote")
     page, nodes, projects = do_review_page(
         ns.all_projects, ns.out, ns.ttl_hours, tuple(ns.exclude), ns.drafts
     )
@@ -7555,8 +7901,12 @@ def _cmd_review_page_remote(ns: argparse.Namespace) -> int:
         raise UsageError(REMOTE_OFF)
     if ns.all_projects:
         raise UsageError(REMOTE_ONE)
+    if ns.only and ns.exclude:
+        raise UsageError("--only cannot be used with --exclude")
+    if ns.verdicts is not None and ns.drafts is not None:
+        raise UsageError("--verdicts cannot be used with --drafts: the verdicts hold the drafts")
     page, manifest, nodes, left, terminal = do_review_page_remote(
-        ns.out, ns.ttl_hours, ns.drafts, ns.max, ns.scanner, ns.exclude
+        ns.out, ns.ttl_hours, ns.drafts, ns.max, ns.scanner, ns.exclude, ns.verdicts, ns.only
     )
     print(f"remote review page: {page}")
     print(f"manifest: {manifest} (stays on this machine; never publish it)")
@@ -7970,6 +8320,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--drafts", metavar="F", help="JSON {id: one-sentence drafted warrant}")
     p.add_argument("--max", type=int, metavar="N", help="--remote: offer only the first N nodes")
     p.add_argument("--scanner", metavar="F", help="--remote: the payload scanner to run")
+    p.add_argument(
+        "--verdicts",
+        metavar="F",
+        help="--remote: show only the lore librarian's recommendations (hacf.lore-verdicts/v1)",
+    )
+    p.add_argument(
+        "--only",
+        action="append",
+        default=[],
+        metavar="ID",
+        help="--remote: leave every PROPOSED node not named off the page (repeatable)",
+    )
 
     p = command("review-check", cmd_review_check, "check a lore review export (writes nothing)")
     _add_channel(p)

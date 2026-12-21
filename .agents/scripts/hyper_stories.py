@@ -14,14 +14,15 @@ It reads the mission's `SPEC.md` and each `slices/*/SPEC.md` and writes nothing.
   metrics, prose) is not a story.
 - A slice names the stories it delivers under a `## Covers` heading. The first non-empty line is
   `US<n>[, US<m> ...]` or `none: <why>`; a slice with `none:` covers nothing and is listed with
-  its reason. An empty `## Covers`, or `none:` with no reason, is not a valid line: the slice is
-  listed with the slices that have no `## Covers`.
+  its reason. An empty `## Covers`, a line of only commas, or `none:` with no reason, is not a
+  valid line: the slice is listed with the slices that have no valid `## Covers` line.
 - A covering slice's tests are the checkbox items (`- [ ]`, `- [x]`) under its `## Proof contract`.
 
 Exit codes: 0 nothing to fix, 1 a story no slice covers, a slice naming an id the mission does not
 have, a covering slice with no proof-contract item, or (with `--require`) a slice with no
-valid `## Covers` line, 2 usage. A mission whose slices have no `## Covers` heading at all was made
-before v0.6.18: it prints `no Covers lines (made before v0.6.18)` and exits 0, unless `--require`.
+valid `## Covers` line, 2 usage. A mission in which no slice has a `## Covers` heading at all was
+made before v0.6.18: it prints `no Covers lines (made before v0.6.18)` and exits 0, unless
+`--require`. Once any slice has the heading, that line never appears.
 A mission with no user-stories section prints `no user-story section` and exits 0.
 """
 
@@ -77,6 +78,7 @@ def slice_info(name: str, text: str) -> dict:
     """What one slice SPEC says: its Covers line and the count of its proof-contract items."""
     info: dict = {
         "slice": name,
+        "has_heading": False,
         "has_covers": False,
         "covers": [],
         "none": None,
@@ -89,19 +91,20 @@ def slice_info(name: str, text: str) -> dict:
             info["proof_items"] += sum(1 for line in body if CHECKBOX.match(line))
         elif heading == "## Covers" and not seen:
             seen = True
+            info["has_heading"] = True
             first = next((line.strip() for line in body if line.strip()), "")
             none = NONE_LINE.match(first)
             if none:
                 info["none"] = none.group(1).strip()
                 info["has_covers"] = bool(info["none"])
                 continue
-            info["has_covers"] = bool(first)
             for token in (part.strip() for part in first.split(",")):
                 if STORY_ID.fullmatch(token):
                     if token not in info["covers"]:
                         info["covers"].append(token)
                 elif token:
                     info["bad"].append(token)
+            info["has_covers"] = bool(info["covers"] or info["bad"])
     return info
 
 
@@ -116,7 +119,7 @@ def check(mission: Path, require: bool) -> dict:
         slice_info(path.parent.name, read(path))
         for path in sorted((mission / "slices").glob("*/SPEC.md"))
     ]
-    with_covers = [s for s in slices if s["has_covers"]]
+    any_heading = any(s["has_heading"] for s in slices)
     report.update(
         {
             "stories": [
@@ -130,7 +133,7 @@ def check(mission: Path, require: bool) -> dict:
             "no_proof": [],
         }
     )
-    if not with_covers and not require:
+    if not any_heading and not require:
         report["status"] = "no Covers lines (made before v0.6.18)"
         return report
     report["uncovered"] = [s["id"] for s in report["stories"] if not s["slices"]]
@@ -163,7 +166,7 @@ def render(report: dict) -> str:
     if report["uncovered"]:
         lines.append("uncovered stories: " + ", ".join(report["uncovered"]))
     if report["no_covers"]:
-        lines.append("slices with no `## Covers`: " + ", ".join(report["no_covers"]))
+        lines.append("slices with no valid `## Covers` line: " + ", ".join(report["no_covers"]))
     for item in report["unknown"]:
         lines.append(f"slice {item['slice']}: `## Covers` names {item['id']}, not a story here")
     if report["no_proof"]:
@@ -187,7 +190,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--require",
         action="store_true",
-        help="exit 1 for a slice with no `## Covers` heading, and for a mission with none",
+        help="exit 1 for a slice with no valid `## Covers` line, and for a mission with none",
     )
     parser.add_argument("--json", action="store_true", help="print the report as JSON")
     args = parser.parse_args(argv)

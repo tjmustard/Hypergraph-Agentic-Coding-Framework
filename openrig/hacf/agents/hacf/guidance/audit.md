@@ -58,8 +58,9 @@ section by section and record a verdict per item:
 For a **novel test**, the skill's Phase 2 is the rule: it passes only against a human-approved
 output in `tests/fixtures/`. Without one, record
 `python3 .agents/scripts/hyper_gates.py record --gate novel_fixture_needed --slice <SID> --reason '<test name>'`
-and send the candidate outputs to `tests/candidate_outputs/<SID>/` from the command that produces
-them. That is **no verdict**: do not write the loop record and do not increment the counter — a
+and run the command that produces the candidate outputs with its output path set to
+`tests/candidate_outputs/<SID>/`: the project's generator writes them to `tests/candidate_outputs/<SID>/`,
+never the audit. That is **no verdict**: do not write the loop record and do not increment the counter — a
 missing approval is not a build failure. Hand the row to the **lead**, who raises it with the
 person. Never read `tests/candidate_outputs/` to form a view.
 

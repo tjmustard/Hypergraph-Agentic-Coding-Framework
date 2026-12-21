@@ -241,6 +241,40 @@ shares a member with another chosen node.
 bodies in the first sitting, then at most 80. There is no limit on how many members one node replaces; a
 node larger than the budget is reviewed alone.
 
+## The lore librarian
+
+The librarian (`/hyper-lore-librarian`) judges the lore against a release, so that records the
+release made wrong come back to you. It proposes and never decides.
+
+**Who runs it, and when.** The lead, after a release push, in a project where `lore/librarian/`
+exists; a project without that folder is not affected. The first run happens on your word and
+creates the folder. Fresh subagents, given no earlier verdict, read the records the release could
+have made wrong. It runs once per tag, unless your row asks for a second pass.
+
+**The values.** A PROPOSED record gets one of approve, wait or obsolete. A CANON record gets one of
+keep, supersede, replace or retire. A CANON record stays binding until you act.
+
+**The page.** `hyper_lore.py review-page --remote --verdicts <file>` shows only the recommended
+approvals, each with one "Approve with this draft" tap, and the recommended rejections with the
+reason read-only. The one tap is for approve only; a reject keeps two taps and your own warrant.
+
+**What it writes.** A verdict file, `lore/librarian/<tag>.json`, and a report beside it,
+`<tag>.md`, committed together and alone. The report holds one issue list, for the records that
+need your call, and the commands to run in your lore session for records a newer one supersedes.
+
+**Place mode.** New records written from your answers are read once more, alone, to say where each
+fits (`plan --tag <tag> --place <id>...`, report `<tag>-place-<n>`). A record gets one place round
+per tag; issues found there wait for the next release.
+
+**The release check.** Where the folder holds a report, `hyper_readme.py`'s `check --release` exits 3
+when the previous release's report is missing; you choose between running the librarian and
+recording a skip.
+
+**Budget.** The plan prints the estimated tokens before any subagent starts. Over budget, it stops
+and the lead asks you; no record is dropped to fit.
+
+**What it never does.** It writes no lore, runs no lore verb, talks to no one and decides nothing.
+
 ## The lore gate is procedural
 
 On both paths below, approval stops accidents and rule-following agents, not a determined seat. A record

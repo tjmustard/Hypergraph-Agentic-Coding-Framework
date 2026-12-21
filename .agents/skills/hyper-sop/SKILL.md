@@ -61,7 +61,7 @@ Wait for the user's response, then provide the exact steps:
 
 ## Step 4: Remind About Testing and Iteration
 
-- **Novel Tests:** Subjective/AI-generated outputs go to `tests/candidate_outputs/<SID>/` for human review. Only the user promotes an approved output into the project's fixtures and updates the spec's test definition to `deterministic`.
+- **Novel Tests:** Subjective/AI-generated outputs are written to `tests/candidate_outputs/<SID>/` by the project's generator (the command that produces the output, run with its output path) for human review; seats do not write, read or grade there. Only the user promotes an approved output into the project's fixtures and updates the spec's test definition to `deterministic`.
 - **Iterative Updates:** Future features follow the identical Phase 1 → Phase 2 loop. Agents read the existing ledger, root `SPEC.md` and `lore/MAP.md` and perform Delta Extractions automatically.
 
 ## Step 5: Next Actions

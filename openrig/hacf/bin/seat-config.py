@@ -72,6 +72,7 @@ CAPS_SCHEMA = "hacf.caps/v1"
 BASE_KEYS = ("model", "effort")
 SEAT_KEYS = BASE_KEYS + ("tools", "bash_deny", "skills", "instructions", "harness")
 CONTEXT_KEYS = ("cap_tokens", "behaviour", "reset_scope")
+CAPS_ONLY_KEYS = ("rearm_after_compaction",)  # read by the context guard; caps.yml entries only
 RESERVED_V1 = ("harness", "instructions", "skills", "tools", "bash_deny", "mcp")
 RESERVED = ("mcp",)
 TOP_KEYS = {
@@ -363,6 +364,11 @@ def check_value(file, path, key, value, problems):
         if value not in BEHAVIOURS:
             problems.add(
                 file, path, "behaviour must be one of %s, got %r" % ("|".join(BEHAVIOURS), value)
+            )
+    elif key == "rearm_after_compaction":
+        if not isinstance(value, bool):
+            problems.add(
+                file, path, "rearm_after_compaction must be true or false, got %r" % (value,)
             )
     elif key == "reset_scope":
         if value not in RESET_SCOPES:
@@ -712,7 +718,7 @@ def load_all(directory, caps_path, problems, roles_path=None, project_root=None,
         elif roles is not None:
             for role in sorted(roles - set(seats)):
                 problems.add(cname, "seats.%s" % role, "no cap for this role of roles.yml")
-            check_seats(cname, seats, roles, CONTEXT_KEYS, RESERVED_V1, problems)
+            check_seats(cname, seats, roles, CONTEXT_KEYS + CAPS_ONLY_KEYS, RESERVED_V1, problems)
     result["caps"] = caps
     return result
 

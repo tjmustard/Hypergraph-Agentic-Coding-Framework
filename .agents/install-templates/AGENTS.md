@@ -87,7 +87,7 @@ Never guess architectural dependencies. Use the updater's or `hyper_ledger.py im
 ### 6. File Lifecycle Rules
 - Never write to `spec/archive/` by hand; use `archive_specs.py`.
 - Never read `spec/archive/` or `tests/candidate_outputs/` during agentic tasks (`.agentignore`).
-- Only a person promotes a candidate output into `tests/fixtures/`.
+- The project's generator (the command that produces the output, run with its output path) writes a candidate output to `tests/candidate_outputs/<SID>/`; seats do not write, read or grade there. Only a person promotes it into `tests/fixtures/`.
 
 ### 7. Always-On Coding Rules
 Apply every rule file in `.agents/rules/`.
@@ -127,7 +127,7 @@ rules (`.claude/settings.json`) and best-effort ignore files for the other selec
 
 The rendered Claude Code rules deny Read and Edit of `spec/archive/**` and
 `tests/candidate_outputs/**` (also for recognized Bash file commands such as `cat`, `sed`, `tee`
-and redirect targets), deny Read of `.env`, `node_modules/`, `__pycache__/` and `.git/`, and deny
+and redirect targets; the project's generator, not a seat, writes a candidate output there), deny Read of `.env`, `node_modules/`, `__pycache__/` and `.git/`, and deny
 Edit of `architecture.yml`, `lore_hypergraph.yml`, `lore/CANON.md`, `lore/canon/**` and the
 mission and slice manifests. Gated `hyper_lore.py` verbs need a confirmation.
 
@@ -156,6 +156,7 @@ engine is Linux-only. OS-level enforcement exists only in the engine's sandboxed
 | `hyper-audit` | 2 | Verifies the build, reconciles the ledger, runs the lore gate |
 | `hyper-lore-approve` | any | Gated review of PROPOSED and stale CANON lore nodes |
 | `hyper-lore-consolidate` | any | Drafts consolidated lore decisions (members move to SUPERSEDED; the person approves) |
+| `hyper-lore-librarian` | any | After a release, sorts each lore record in fresh-context subagents and writes a report; proposes only, never writes lore |
 | `hyper-discover` | -1 | Scans the codebase → initializes the ledger |
 | `hyper-baseline` | -1 | Reverse-engineers the system → baseline SuperPRD |
 | `hyper-init` | 0 | Scaffolds standard repository docs |

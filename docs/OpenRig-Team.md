@@ -178,10 +178,11 @@ HACF calls `rig` for two things: `rig proof add` when it writes a proof artifact
 depends on that rig's version (`rig --version`) and on the project's contract file.
 
 **The contract file.** `.agents/config/openrig_contract.yml` lists the accepted versions (today
-0.6.13, 0.7.16 and 0.7.21) and one probed range (0.7.x with x at least 16). The installer copies it
+0.6.13, 0.7.16, 0.7.21, 0.7.23, 0.7.24, 0.7.26, 0.7.31, 0.7.32 and 0.8.0) and two probed ranges
+(0.7.x with x at least 16, and 0.8.x). The installer copies it
 with the rest of `.agents/config/`, so a project's copy changes only when you upgrade HACF; nothing
 else rewrites it. If the file is missing, unreadable or malformed, or has a key HACF does not know,
-HACF drops the whole file, uses its compiled-in list (0.6.13, 0.7.16, 0.7.21) with no range, and
+HACF drops the whole file, uses its compiled-in list (the same nine versions) with no range, and
 prints one warning. A doubt about the file never widens what HACF calls.
 
 **The rule.**
@@ -189,9 +190,9 @@ prints one warning. A doubt about the file never widens what HACF calls.
 | `rig --version` | What HACF does |
 |---|---|
 | a listed version | calls `rig` (delegates) |
-| unlisted, inside the range (e.g. 0.7.22) | calls `rig` only after the range probe passed for it; otherwise writes the files itself and warns |
+| unlisted, inside a range (e.g. 0.7.22 or 0.8.1) | calls `rig` only after the range probe passed for it; otherwise writes the files itself and warns |
 | unlisted, outside the range, same `major.minor` as a listed one (e.g. 0.7.15) | writes the files itself and warns |
-| a new minor or major (e.g. 0.8.0) | never calls it; writes the files itself and warns that a new version arrives only through a HACF release |
+| a new minor or major (e.g. 0.9.0) | never calls it; writes the files itself and warns that a new version arrives only through a HACF release |
 | no `rig` found | writes the files itself, silently |
 
 "Writes the files itself" means HACF produces the same OpenRig manifests and proof artifacts

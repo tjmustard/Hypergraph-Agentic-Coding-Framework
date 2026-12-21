@@ -208,7 +208,9 @@ If either is empty, stop and tell the lead. Report the name and email you commit
 ## Novel output stops the line
 
 If the slice contains a **novel test** — an output a deterministic assertion cannot judge —
-write the result to `tests/candidate_outputs/<SID>/` and **halt**. Do not grade your own novel
+run the project's generator (the command that produces the output) with its output path set to
+`tests/candidate_outputs/<SID>/`: the project's generator writes it to `tests/candidate_outputs/<SID>/`,
+never you, and you **halt**. Seats do not write, read or grade there. Do not grade your own novel
 output and do not move it to `tests/fixtures/`: that promotion belongs to the person.
 
 **Commit the code you built before you halt.** The auditor will judge a commit, and the person's

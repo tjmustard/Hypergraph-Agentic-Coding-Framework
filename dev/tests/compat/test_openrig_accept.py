@@ -61,16 +61,16 @@ _BASE = _shipped_contract()
 V1, V2, V3, V4, V5 = unlisted_patches(_BASE, 5)
 _PEOPLE = [e.version for e in _BASE.accepted if e.accepted_by == "person"]
 PERSON_TOP = max(_PEOPLE, key=lambda v: tuple(int(x) for x in v.split(".")))
-_TOP_PATCH = int(PERSON_TOP.split(".")[2])
 _MIN_PATCH = _BASE.range[0][2]
-_MINOR = ".".join(PERSON_TOP.split(".")[:2])
+_MINOR = ".".join(str(x) for x in _BASE.range[0][:2])
+_TOP_PATCH = max(int(v.split(".")[2]) for v in _PEOPLE if v.startswith(f"{_MINOR}."))
 EVIDENCE_NAME = f"openrig-compat-{V1}-20261123T060000Z"
 
 # ---------------------------------------------------------------------------------------------
 # Mini-requirement 1: the patch table (mission R15)
 
 PATCH_TABLE = [
-    (V1, True), ("0.8.0", False), ("1.7.22", False), (f"{_MINOR}.{_MIN_PATCH - 1}", False),
+    (V1, True), ("0.9.0", False), ("1.7.22", False), (f"{_MINOR}.{_MIN_PATCH - 1}", False),
     (f"{_MINOR}.{_TOP_PATCH - 1}", False), (PERSON_TOP, False), ("0.7.22-rc.1", False),
     ("0.7.22+build.1", False), ("0.7.022", False), ("v0.7.22", False), ("", False),
 ]  # fmt: skip
@@ -263,7 +263,7 @@ def test_accept_head_moved(tmp_path: Path) -> None:
 def test_accept_not_a_patch(tmp_path: Path) -> None:
     """Accept not a patch."""
     root = _repo(tmp_path)
-    got = oc.accept(root, "0.8.0", _evidence(tmp_path, _green_verdict("0.8.0"), "0.8.0"), OK)
+    got = oc.accept(root, "0.9.0", _evidence(tmp_path, _green_verdict("0.9.0"), "0.9.0"), OK)
     assert got["result"] == "not-a-patch" and _commits(root) == 1
 
 

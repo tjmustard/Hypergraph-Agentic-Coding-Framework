@@ -2,8 +2,8 @@
 
 Every installer run happens in a temp project against a temp upstream built from this working
 tree (uncommitted edits included), with failing download shims first on PATH, no controlling
-terminal and, when the host allows it, no network (`unshare -rn`). Nothing is written inside the
-HACF checkout.
+terminal, git limited to `file` and dead HTTP proxies (plus `unshare -rn` when the host allows it).
+Nothing is written inside the HACF checkout.
 """
 
 from __future__ import annotations
@@ -202,15 +202,31 @@ def network_wrapper() -> list[str]:
     return ["unshare", "-rn"] if proc.returncode == 0 else []
 
 
+# Network guard (R844): `unshare -rn` fails on some hosts, so git is limited to `file` and HTTP
+# clients are pointed at a proxy nothing listens on. A fetch then fails at once.
+DEAD_PROXY = "http://127.0.0.1:9"
+OFFLINE_ENV = {
+    "GIT_ALLOW_PROTOCOL": "file",
+    "http_proxy": DEAD_PROXY,
+    "https_proxy": DEAD_PROXY,
+    "HTTP_PROXY": DEAD_PROXY,
+    "HTTPS_PROXY": DEAD_PROXY,
+    "ALL_PROXY": DEAD_PROXY,
+    "no_proxy": "",
+    "NO_PROXY": "",
+}
+
+
 def install_env(
     scratch: Path,
     url: str,
     env: Optional[dict[str, Optional[str]]] = None,
     path_prefix: Optional[Path] = None,
 ) -> dict[str, str]:
-    """Return the installer's environment: HACF_TEST=1, the temp upstream and the shims first.
+    """Return the installer's environment: temp upstream, shims first and `OFFLINE_ENV`.
 
-    `env` entries set to None are removed (for example HACF_TEST, to test the real defaults).
+    HACF_TEST=1 is set. `env` entries set to None are removed (for example HACF_TEST, to test
+    the real defaults).
     """
     bin_dir = scratch / "bin"
     if not bin_dir.exists():
@@ -219,6 +235,7 @@ def install_env(
         scratch,
         HACF_TEST="1",
         HACF_REPO_URL=url,
+        **OFFLINE_ENV,
         PATH=os.pathsep.join(
             [*([str(path_prefix)] if path_prefix else []), str(bin_dir), os.environ["PATH"]]
         ),

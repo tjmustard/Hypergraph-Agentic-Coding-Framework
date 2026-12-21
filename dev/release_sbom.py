@@ -7,10 +7,14 @@ the gate's public-only clone with `UV_OFFLINE=1`, writes what uv printed as
 same JSON without the two fields that change on every run (`serialNumber` and
 `metadata.timestamp`), so that two runs agree.
 
-The bill lists HACF's locked dev toolchain only. The kit's runtime needs PyYAML, which the installer
-installs without a pinned version, so it is not in this file. uv writes no licences, so the file
-holds none; the release gate's `licences` step reports them beside it. Nothing is added to what uv
-wrote, and nothing is installed, synced or fetched.
+The bill lists HACF's locked dev toolchain only, the dev-locked `pyyaml` among it. The PyYAML that
+the installer installs for the kit's runtime, without a pinned version, is not what this file
+records. uv writes no licences, so the file holds none; the release gate's `licences` step reports
+them beside it. Nothing is added to what uv wrote, and nothing is installed, synced or fetched.
+
+`--frozen` exports the lock as it is: a `uv.lock` that no longer matches `pyproject.toml` is
+exported without a complaint. The gate's earlier steps catch a stale lock, because `check.sh`
+(step 6) and `ruff` (step 7) run `uv run --locked`, which fails on one.
 """
 
 from __future__ import annotations

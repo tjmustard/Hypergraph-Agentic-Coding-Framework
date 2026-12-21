@@ -23,8 +23,16 @@ ROLES = HACF / "roles.yml"
 GUARD = HACF / "bin" / "context-guard.sh"
 
 # TJ 2026-11-23 23:57Z, as approved again on 2026-11-24 ("Approve caps", OPR.99.0.10.1)
+# Lead re-pinned by OPR.99.0.35.12 under P396 (exact, red against the 350000 entry). TJ, P432 "A"
+# (2026-12-19): the lead's warning at 300k, re-armed after a compaction, a check before a handover;
+# no idle-compaction change.
 TJ_CAPS = {
-    "lead": {"cap_tokens": 350000, "behaviour": "planned_handover", "reset_scope": "mission"},
+    "lead": {
+        "cap_tokens": 300000,
+        "behaviour": "planned_handover",
+        "reset_scope": "mission",
+        "rearm_after_compaction": True,
+    },
     "architect": {
         "cap_tokens": 190000,
         "behaviour": "restart_at_durable_point",
@@ -83,12 +91,24 @@ def test_caps_cover_roles_yml() -> None:
     assert set(yaml.safe_load(CAPS.read_text())["seats"]) == set(roles)
 
 
+def test_readme_caps_table_lead_row_equals_caps_yml() -> None:
+    """P447: the README caps table's lead cell is caps.yml's lead cap_tokens."""
+    lead_cap = yaml.safe_load(CAPS.read_text())["seats"]["lead"]["cap_tokens"]
+    rows = [
+        [c.strip() for c in ln.strip().strip("|").split("|")]
+        for ln in (HACF / "README.md").read_text().splitlines()
+        if ln.startswith("| lead |")
+    ]
+    assert len(rows) == 1 and rows[0][1] == str(lead_cap)
+
+
 def test_caps_header_names_the_decision() -> None:
     """The comment header names TJ's 23:57Z decision and the re-evaluation note."""
     text = CAPS.read_text()
     header = text.split("schema:", 1)[0]
     assert "23:57Z" in header and "TJ" in header
     assert "re-evaluate" in header.lower()
+    assert "P432" in header and "rearm_after_compaction" in header
 
 
 def good() -> dict:
@@ -141,6 +161,21 @@ BAD = [
     ("scope-missing", _drop(("seats", "audit", "reset_scope")), "reset_scope"),
     ("entry-not-mapping", _set(("seats", "audit"), 250000), "seats.audit"),
     ("seats-not-mapping", _set(("seats",), []), "seats"),
+    (
+        "rearm-not-bool",
+        _set(("seats", "lead", "rearm_after_compaction"), "yes"),
+        "rearm_after_compaction",
+    ),
+    (
+        "rearm-str-true",
+        _set(("seats", "lead", "rearm_after_compaction"), "true"),
+        "rearm_after_compaction",
+    ),
+    (
+        "rearm-int-one",
+        _set(("seats", "lead", "rearm_after_compaction"), 1),
+        "rearm_after_compaction",
+    ),
     ("reevaluate-missing", _drop(("reevaluate",)), "reevaluate"),
     ("reevaluate-not-list", _set(("reevaluate",), "monthly"), "reevaluate"),
     ("reevaluate-non-string", _set(("reevaluate",), ["monthly", 3]), "reevaluate"),

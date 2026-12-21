@@ -58,8 +58,8 @@ an extra change in this diff.
 ## The person decides what is published
 
 Push a branch, open a pull request or post a comment only when the person said so for that work. Phase 3 of
-the framework is explicitly human-in-the-loop: a novel output lands in `tests/candidate_outputs/` and waits
-for a person to look at it, and only that person promotes it to `tests/fixtures/`. Never promote your own
+the framework is explicitly human-in-the-loop: a novel output is written to `tests/candidate_outputs/` by the project's generator, never by a seat, and waits
+for a person to look at it; only that person promotes it to `tests/fixtures/`. Never promote your own
 novel output. Never answer another seat's prompt on the person's behalf.
 Never print, log or commit a secret (a token, a key, a password or an .env value).
 

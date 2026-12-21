@@ -7,8 +7,10 @@ network; `hyper_pr.py` is never run on this repository.
 
 from __future__ import annotations
 
+import ast
 import json
 import os
+import posixpath
 import re
 import stat
 import subprocess
@@ -244,45 +246,257 @@ def test_t2_the_other_slugs_still_open(world: World) -> None:
 # ---- T3: every name under the state folder is reserved or a slug form -------------------------
 
 SOURCES = ("hyper_pr.py", "hyper_pr_lore.py", "hyper_pr_check.py")
-BY_NAME = re.compile(r"STATE_DIR\}/([^\"'\s]+)")
-BY_JOIN = re.compile(r"STATE_DIR\s*/\s*f?[\"']([^\"']+)[\"']")
-FIRST = re.compile(r"\{(?:P\.)?(slug|STATE_[A-Z]+)\}(?P<rest>.*)")
-BASE_ENDS = re.compile(r"(?:$|[^\w{\-])")
-# The two lines that name the folder without building a name under it: its definition, and the
-# folder itself (the glob of what is there). Any other line that names it is a form below.
-BARE_USES = ('STATE_DIR = ".agents/state/pr"', "folder = top / STATE_DIR")
+FOLDER = ".agents/state/pr"
+# What a state expression may have read from it, and the calls it may be an argument of. Anything
+# else done with one is refused.
+ATTRS = ("exists", "glob", "is_dir", "is_symlink", "mkdir", "parent", "read_text", "unlink")
+PASSES = ("str", "os.path.realpath")  # the result still names the same path
+TAKES = ("P._write_file", "_write_file", "shutil.rmtree")
+GIT_CALLS = ("_read", "C.git_bytes")  # a list of git arguments may hold one
+NAME_AFTER = re.compile(r"[\s)\u2026]")
 
 
-def is_reserved_or_slug(literal: str, reserved: tuple[str, ...]) -> bool:
-    """True when the first part of a name under `STATE_DIR` is `{slug}` or a reserved name."""
-    if literal.startswith("{"):
-        got = FIRST.match(literal)
-        if got is None or not BASE_ENDS.match(got.group("rest")):
+def dotted(node: ast.AST) -> str:
+    """`a.b.c` for a name or an attribute chain, else an empty string."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute) and dotted(node.value):
+        return f"{dotted(node.value)}.{node.attr}"
+    return ""
+
+
+def reserved_value(node: ast.AST) -> str | None:
+    """The reserved name a `STATE_*` constant stands for, or None."""
+    value = getattr(hyper_pr, dotted(node).removeprefix("P."), None)
+    return value if value in hyper_pr.STATE_NAMES else None
+
+
+def render(parts: list[ast.expr]) -> str:
+    """An f-string's parts as text: `{slug}`, `{suffix}`, a reserved name's value, else `{?}`."""
+    out = []
+    for part in parts:
+        if isinstance(part, ast.Constant):
+            out.append(str(part.value))
+        elif dotted(part.value) in ("slug", "suffix"):
+            out.append("{%s}" % dotted(part.value))
+        else:
+            out.append(reserved_value(part.value) or "{?}")
+    return "".join(out)
+
+
+def is_state_name(text: str) -> bool:
+    """A reserved name, with or without one extension, or `{slug}.<ext>`."""
+    reserved = "|".join(map(re.escape, hyper_pr.STATE_NAMES))
+    form = rf"(?:{reserved})(?:\.\w+)?|\{{slug\}}\.(?:\w+|\{{suffix\}})"
+    return re.fullmatch(form, text) is not None
+
+
+def is_message(node: ast.JoinedStr) -> bool:
+    """An f-string with white space in its own text: words for a person, not a path."""
+    return any(
+        c.isspace() for v in node.values if isinstance(v, ast.Constant) for c in str(v.value)
+    )
+
+
+def tail_is_accepted(parts: list[ast.expr], prose: bool) -> bool:
+    """What an f-string says after a state expression: nothing, or `/<name>`.
+
+    In a message (an f-string with white space in it) the name ends at white space, `)` or an
+    ellipsis, and `{slug}` before an ellipsis stands for that branch's files.
+    """
+    tail = render(parts)
+    end = NAME_AFTER.search(tail) if prose else None
+    if end:
+        if end.group() == "\u2026" and tail[: end.start()] == "/{slug}":
+            return True
+        tail = tail[: end.start()]
+    return tail == "" or (tail.startswith("/") and is_state_name(tail[1:]))
+
+
+class Source:
+    """One script's syntax tree, and the names in it that hold a path into the state folder."""
+
+    def __init__(self, name: str, text: str) -> None:
+        """Parse `text` and collect the aliases of each scope."""
+        self.name = name
+        self.tree = ast.parse(text)
+        self.parents = {c: p for p in ast.walk(self.tree) for c in ast.iter_child_nodes(p)}
+        self.aliases: dict[ast.AST, set[str]] = {}
+        imported = {
+            a.asname or a.name
+            for n in ast.walk(self.tree)
+            if isinstance(n, ast.ImportFrom)
+            for a in n.names
+            if a.name == "STATE_DIR"
+        }
+        self.aliases[self.tree] = {"STATE_DIR"} | imported
+        # outermost first, so a function sees the names of the scopes around it
+        kinds = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef)
+        for scope in [n for n in ast.walk(self.tree) if isinstance(n, kinds)]:
+            self.collect(scope)
+
+    def scope_of(self, node: ast.AST) -> ast.AST:
+        """The function or module that `node` is in."""
+        node = self.parents.get(node, self.tree)
+        while not isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef)):
+            node = self.parents[node]
+        return node
+
+    def collect(self, scope: ast.AST) -> None:
+        """Add the names that `scope` binds to a state expression, until no more turn up."""
+        if scope is not self.tree:
+            self.aliases[scope] = set(self.aliases[self.scope_of(scope)])
+        binds = [
+            n
+            for n in ast.walk(scope)
+            if isinstance(n, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and n.value
+            if self.scope_of(n) is scope
+        ]
+        found = -1
+        while found != len(self.aliases[scope]):
+            found = len(self.aliases[scope])
+            for bind in binds:
+                if self.is_state(bind.value, scope):
+                    targets = bind.targets if isinstance(bind, ast.Assign) else [bind.target]
+                    self.aliases[scope] |= {t.id for t in targets if isinstance(t, ast.Name)}
+
+    def is_state(self, node: ast.AST, scope: ast.AST) -> bool:
+        """True when `node` is a path that holds the state folder; a message is not one."""
+        if isinstance(node, ast.Name):
+            return node.id in self.aliases[scope]
+        if isinstance(node, ast.Attribute):
+            return node.attr == "STATE_DIR" or (
+                node.attr == "parent" and self.is_state(node.value, scope)
+            )
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            return self.is_state(node.left, scope) or self.is_state(node.right, scope)
+        if isinstance(node, ast.JoinedStr):
+            return not is_message(node) and any(
+                isinstance(v, ast.FormattedValue) and self.is_state(v.value, scope)
+                for v in node.values
+            )
+        if isinstance(node, ast.Call) and dotted(node.func) in PASSES and node.args:
+            return self.is_state(node.args[0], scope)
+        return False
+
+    def use_is_accepted(self, node: ast.expr, scope: ast.AST) -> bool:
+        """What is done with one state expression."""
+        parent = self.parents[node]
+        if isinstance(parent, ast.BinOp) and isinstance(parent.op, ast.Div):
+            if node is parent.right and not self.is_state(parent.left, scope):
+                return True
+            if node is parent.right:
+                return False
+            right = parent.right
+            if isinstance(right, ast.Constant):
+                return is_state_name(str(right.value))
+            if isinstance(right, ast.JoinedStr):
+                return is_state_name(render(right.values))
+            return reserved_value(right) is not None
+        if isinstance(parent, ast.FormattedValue):
+            joined = self.parents[parent]
+            rest = joined.values[joined.values.index(parent) + 1 :]
+            return tail_is_accepted(rest, is_message(joined))
+        if isinstance(parent, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
+            return self.may_bind(parent)
+        if isinstance(parent, ast.Attribute):
+            return parent.attr in ATTRS or (
+                parent.attr == "startswith" and isinstance(node, ast.Call)
+            )
+        if isinstance(parent, ast.List):
+            call = self.parents[parent]
+            return isinstance(call, ast.Call) and dotted(call.func) in GIT_CALLS
+        if isinstance(parent, ast.Call):
+            return dotted(parent.func) in PASSES + TAKES and parent.args[:1] == [node]
+        return isinstance(parent, ast.Return)
+
+    def may_bind(self, bind: ast.Assign | ast.AnnAssign | ast.NamedExpr) -> bool:
+        """True when the names bound are ones the check can follow.
+
+        Not an attribute or an item, not a class body's name (read through `self`), and not a
+        `global` or `nonlocal` name (read in another function).
+        """
+        shared = {
+            name
+            for n in ast.walk(self.tree)
+            if isinstance(n, (ast.Global, ast.Nonlocal))
+            for name in n.names
+        }
+        targets = bind.targets if isinstance(bind, ast.Assign) else [bind.target]
+        if not all(isinstance(t, ast.Name) and t.id not in shared for t in targets):
             return False
-        word = got.group(1)
-        # a constant counts only if it is one of the reserved names itself
-        return word == "slug" or getattr(hyper_pr, word, None) in reserved
-    return literal.split(".")[0] in reserved
+        node = self.parents[bind]
+        while not isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef)):
+            if isinstance(node, ast.ClassDef):
+                return False
+            node = self.parents[node]
+        return True
+
+    def is_definition(self, node: ast.AST) -> bool:
+        """True for the string of `STATE_DIR`'s own assignment."""
+        parent = self.parents[node]
+        return (
+            self.name == "hyper_pr.py"
+            and isinstance(parent, ast.Assign)
+            and parent in self.tree.body
+            and [dotted(t) for t in parent.targets] == ["STATE_DIR"]
+        )
+
+    def check(self) -> tuple[list[str], int]:
+        """`file:line: reason` for each refused use, and how many state expressions were read."""
+        bad, seen = [], 0
+        for node in ast.walk(self.tree):
+            why = ""
+            if isinstance(node, ast.Call) and dotted(node.func).split(".")[-1] == "_state_path":
+                given = node.args[1:2] + [k.value for k in node.keywords if k.arg == "slug"]
+                if not given or not (dotted(given[0]) == "slug" or reserved_value(given[0])):
+                    why = "_state_path of a name that is neither slug nor reserved"
+            if isinstance(node, ast.AugAssign) and self.is_state(node.target, self.scope_of(node)):
+                why = "a state path changed in place"
+            if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
+                text = node.value if isinstance(node.value, str) else node.value.decode("latin-1")
+                path = posixpath.normpath(text)
+                if (path + "/").startswith(FOLDER + "/") and not self.is_definition(node):
+                    why = "a second literal of the state folder"
+            if isinstance(node, ast.expr) and not isinstance(getattr(node, "ctx", None), ast.Store):
+                scope = self.scope_of(node)
+                if self.is_state(node, scope):
+                    seen += 1
+                    if not self.use_is_accepted(node, scope):
+                        why = "a use of the state folder that is not a reserved or slug name"
+            if why:
+                bad.append(f"{self.name}:{node.lineno}: {why}")
+        return bad, seen
 
 
-def unreserved(text: str, reserved: tuple[str, ...]) -> list[str]:
-    """Each line naming `STATE_DIR` that is not a bare use or a form with an accepted name.
+def check_sources(folder: Path) -> list[str]:
+    """`file:line: reason` for each use in the three scripts that the check refuses.
 
-    A line passes when it is one of `BARE_USES` or a comment, or when every `STATE_DIR` on it is
-    followed by `}/<name>` or ` / "<name>"` and the name is a reserved one or `{slug}`. Anything
-    else (`os.path.join`, `Path(...) /`, `+` concatenation, a name that is not reserved) is bad.
+    It reads syntax trees. It follows a name that one function or module binds to a path into the
+    folder. It does not reach:
+
+    - an alias passed to or returned from another function, or imported from another kit module
+      (only `STATE_DIR` itself is followed);
+    - `getattr`, and names built at run time from data;
+    - what `slug` or `suffix` holds (the third argument of `_state_path` is not read), or a
+      `STATE_*` name bound again;
+    - `_state_path` under another name, and what is done with the result of a call
+      (`_state_path(...).with_name(...)`, `.relative_to(...)`);
+    - a folder path assembled from pieces (`".agents/state" + "/pr"`);
+    - an f-string with white space: it is read as a message, so the name after the folder is
+      checked up to the first white space, `)` or ellipsis, and the message is not followed as a
+      path;
+    - what a git command does with a folder it is given in its arguments (`git mv x <folder>`):
+      a state path in a list passed to `_read` or `C.git_bytes` is allowed, and so is whatever
+      another function of either name does with it.
+
+    A state path may also be returned, passed to `_write_file`, `shutil.rmtree`, `str` or
+    `os.path.realpath`, and have `exists`, `glob`, `is_dir`, `is_symlink`, `mkdir`, `parent`,
+    `read_text` or `unlink` read from it (what `glob` matches is not checked).
     """
     bad = []
-    for line in text.split("\n"):
-        if "STATE_DIR" not in line or line.strip().startswith("#"):
-            continue
-        if line.strip() in BARE_USES:
-            continue
-        found = BY_NAME.findall(line) + BY_JOIN.findall(line)
-        if len(found) != line.count("STATE_DIR") or not all(
-            is_reserved_or_slug(literal, reserved) for literal in found
-        ):
-            bad.append(line.strip())
+    for name in SOURCES:
+        bad += Source(name, (folder / name).read_text(encoding="utf-8")).check()[0]
     return bad
 
 
@@ -291,15 +505,59 @@ def read_source(name: str) -> str:
     return (Path(hyper_pr.__file__).with_name(name)).read_text(encoding="utf-8")
 
 
-def test_t3_every_use_of_the_state_folder_is_reserved_or_a_slug_form() -> None:
-    """T3 (F16): each `hyper_pr*.py` line naming `STATE_DIR` is a bare use or an accepted form."""
+def test_t5_every_use_of_the_state_folder_is_reserved_or_a_slug_form(tmp_path: Path) -> None:
+    """T5 (F16, B87): the real sources pass, and the check reads the uses that are there."""
     assert hyper_pr.STATE_NAMES == ("checks", "lore", "lore-tree")
-    seen = 0
-    for name in SOURCES:
-        text = read_source(name)
-        seen += len(BY_NAME.findall(text)) + len(BY_JOIN.findall(text))
-        assert unreserved(text, hyper_pr.STATE_NAMES) == [], name
-    assert seen >= 4, "the scan found almost nothing: its patterns no longer match the code"
+    assert check_sources(Path(hyper_pr.__file__).parent) == []
+    seen = sum(Source(name, read_source(name)).check()[1] for name in SOURCES)
+    assert seen >= 20, "the check found almost nothing: it no longer matches the code"
+
+
+# ---- T1 to T4: the four constructions of B87 --------------------------------------------------
+
+
+def planted(tmp_path: Path, name: str, code: str) -> tuple[Path, int]:
+    """A copy of the three scripts with `code` added to `name`; the line of its marked statement."""
+    for source in SOURCES:
+        (tmp_path / source).write_text(read_source(source), encoding="utf-8")
+    text = read_source(name) + "\n\n" + code
+    (tmp_path / name).write_text(text, encoding="utf-8")
+    [line] = [n for n, ln in enumerate(text.split("\n"), 1) if ln.endswith("# planted")]
+    return tmp_path, line
+
+
+def refuses(tmp_path: Path, name: str, code: str) -> None:
+    """The check on the planted copy names the planted file and line."""
+    folder, line = planted(tmp_path, name, code)
+    found = check_sources(folder)
+    assert any(bad.startswith(f"{name}:{line}: ") for bad in found), (name, line, found)
+
+
+def test_t1_a_name_joined_to_an_alias_of_the_folder_is_refused(tmp_path: Path) -> None:
+    """T1, rule (a)."""
+    code = 'def _planted(top):\n    folder = top / STATE_DIR\n    return folder / "x"  # planted\n'
+    refuses(tmp_path, "hyper_pr.py", code)
+
+
+def test_t2_a_state_path_of_another_name_is_refused(tmp_path: Path) -> None:
+    """T2, rule (b)."""
+    code = 'def _planted(top):\n    return P._state_path(top, "extra")  # planted\n'
+    refuses(tmp_path, "hyper_pr_check.py", code)
+
+
+def test_t3_an_f_string_below_a_folder_of_a_reserved_stem_is_refused(tmp_path: Path) -> None:
+    """T3, rule (c)."""
+    code = 'EXTRA = f"{P.STATE_DIR}/lore.d/extra.json"  # planted\n'
+    refuses(tmp_path, "hyper_pr_lore.py", code)
+
+
+def test_t4_a_second_literal_of_the_folder_is_refused(tmp_path: Path) -> None:
+    """T4, rule (d)."""
+    code = (
+        'OTHER = ".agents/state/pr"  # planted\n\n\n'
+        'def _planted(top):\n    return top / OTHER / "x"\n'
+    )
+    refuses(tmp_path, "hyper_pr.py", code)
 
 
 MUTANT_LINES = [
@@ -318,15 +576,46 @@ MUTANT_LINES = [
     'EXTRA = Path(P.STATE_DIR) / "extra.json"',
     'EXTRA = P.STATE_DIR + "/extra.json"',
     'EXTRA = top / STATE_DIR / "checks.json" / str(STATE_DIR)',
+    # aliases: of the module, of a function, imported, of a whole name, of the parent
+    'HERE = P.STATE_DIR\nEXTRA = f"{HERE}/extra.json"',
+    'def f(top):\n    a = top / STATE_DIR\n    b = a\n    b /= "x"',
+    'def f(top):\n    if (a := top / STATE_DIR):\n        return a / "x"',
+    'from hyper_pr import STATE_DIR as HERE\nEXTRA = top / HERE / "x"',
+    'EXTRA = f"{STATE}.bak"\nSTATE = f"{P.STATE_DIR}/{P.STATE_LORE}.json"',
+    'def f(top):\n    a = top / STATE_DIR / "lore-tree"\n    return a.parent / "x"',
+    # other things done with the folder
+    'EXTRA = (top / STATE_DIR).joinpath("x")',
+    'EXTRA = "{}/x".format(P.STATE_DIR)',
+    "EXTRA = [P.STATE_DIR]",
+    'EXTRA = str(top / STATE_DIR) + "/x"',
+    # a message still names only reserved files
+    'EXTRA = f"see {STATE_DIR}/extra.json now"',
+    'EXTRA = f"see {STATE_DIR}/extra\u2026"',
+    # `_state_path` by keyword, and a second literal with a name after it
+    'EXTRA = _state_path(top, slug="extra")',
+    'EXTRA = top / ".agents/state/pr/extra.json"',
+    # a list is allowed for git's arguments only
+    'EXTRA = "/".join([STATE_DIR, "x"])',
+    'EXTRA = os.sep.join([STATE_DIR, "x"])',
+    'def f(top):\n    return "/".join([str(top / STATE_DIR), "x"])',
+    'subprocess.run(["touch", STATE_DIR, "x"])',
+    # other spellings of the folder's literal
+    'EXTRA = "./.agents/state/pr"',
+    'EXTRA = b".agents/state/pr"',
+    # bound where another function reads it
+    'class C:\n    D = top / STATE_DIR\n\n    def f(self):\n        return self.D / "x"',
+    'def f(top):\n    global G\n    G = top / STATE_DIR\n\ndef g():\n    return G / "x"',
+    "def f(top):\n    a = 0\n\n    def g():\n        nonlocal a\n        a = top / STATE_DIR\n\n"
+    '    g()\n    return a / "x"',
 ]
 
 
 @pytest.mark.parametrize("line", MUTANT_LINES)
 def test_t3_a_new_unreserved_use_turns_the_scan_red(line: str) -> None:
-    """T3's mutants: one added line that no reserved name or slug form covers is found."""
+    """One added construction that no reserved name or slug form covers is found."""
     for name in SOURCES:
         mutant = read_source(name) + "\n" + line + "\n"
-        assert unreserved(mutant, hyper_pr.STATE_NAMES), (name, line)
+        assert Source(name, mutant).check()[0], (name, line)
 
 
 @pytest.mark.parametrize(
@@ -337,11 +626,14 @@ def test_t3_a_new_unreserved_use_turns_the_scan_red(line: str) -> None:
         'OK = top / STATE_DIR / f"{slug}.{suffix}"',
         'OK = f"{STATE_DIR}/{slug}.md"',
         'OK = top / STATE_DIR / "lore.json"',
+        "OK = top / P.STATE_DIR / P.STATE_TREE",
+        'OK = f"see {STATE_DIR}/{slug}\u2026 (or {STATE_DIR}/{slug}.md)"',
+        "OK = P._state_path(top, P.STATE_CHECKS)",
     ],
 )
 def test_t3_the_accepted_forms_stay_green(line: str) -> None:
-    """The scan is strict, not blind: a reserved constant, a reserved name and a slug pass."""
-    assert unreserved(line + "\n", hyper_pr.STATE_NAMES) == []
+    """The check is strict, not blind: a reserved constant, a reserved name and a slug pass."""
+    assert Source("x.py", line + "\n").check()[0] == []
 
 
 def test_t3_the_state_paths_are_built_from_the_reserved_names() -> None:

@@ -7,6 +7,100 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.19] - 2026-12-21
+
+### Added
+- `hyper_readme.py check --release`: in a project that keeps lore librarian reports, exits 3 when the previous release's report is missing.
+- OpenRig 0.8.0 is accepted by the person, the first 0.8 version: its compat baseline (no help, watched or harness change against 0.7.32), a probed 0.8 range, and HACF's npx download target 0.8.0; a 0.7.x rig is called as before.
+- `hyper_lore.py review-page --remote --verdicts <file>`: a curated page from the lore librarian's verdicts, with "Approve with this draft" per recommended approval and the reason shown for each recommended rejection; `--only <id>` limits a remote page to named nodes.
+- `/hyper-lore-librarian` and `hyper_librarian.py`: after a release, fresh subagents sort each lore record into approve, wait or obsolete (CANON: keep, supersede, replace, retire) from what the release changed; the script writes a per-release report and verdict file under `lore/librarian/` and never writes lore; CANON records are re-checked, with exact supersede commands for the person's lore session and one issue list.
+
+### Fixed
+- `hyper_stories.py`: a `## Covers` line with no story ids (only commas) is reported like a missing one; the "made before v0.6.18" line appears only when no slice has the heading.
+- Data guard: a tracked path or ref name holding a line break other than `\n` (form feed, U+2028 and the like) is read whole by the push guard and inventory; `verdict --oid` of a restricted old version of an own file prints its deny verdict.
+- HACF's own tests: the installer tests can no longer reach the network (a fetch fails at once instead of cloning from GitHub), a host-lanes test and a host status test no longer depend on other test workers or on the machine's free memory, the pull-request state-folder test reads the scripts' syntax tree, and the lore librarian's read-only tests also catch a write whose error is ignored.
+
+### Changed
+- hacf rig: the lead's context warning is at 300,000 tokens (was 350,000) and fires again after a compaction; the lead checks for a recent compaction before proposing a handover.
+- The lead's release text gains an opt-in lore librarian step after the push.
+- Kit texts say a novel output is written to `tests/candidate_outputs/` by the project's generator; seats never write there (the firewall already denied it).
+- HACF's own lint check also refuses a security excuse written outside the pinned per-file rows: another per-file-ignores table, or a security rule in the project-wide ignore list.
+
+### Known issues
+- Hooks: the gate hook asks before a shell command that names the lore script in text it cannot clear, such as the `--body` of a `rig queue` call, or after a part of the command it does not know; write such text to a file and pass `--body-file`. Plain `git add` and `git commit` that name the lore script do not ask, which corrects the previous release's line.
+- hacf rig: an idle compaction (from about 200,000 tokens by default) can still come before the lead's 300,000-token warning; the lead keeps its state block current.
+- Lore librarian: by default a pass re-reads a record only when it names a function, class, shell function or heading the release changed, or quotes an identifier on a changed line, plus a rotation of 20 records; a claim made false through a file the record does not anchor waits until the rotation reaches it. `plan --selector files` (or `librarian.selector: files`) and `plan --full` read more.
+- Lore librarian: its sorting has run on test fixtures only; its first pass on a real project's lore comes after this release.
+- Lore: on the librarian's page, approving a record that supersedes a PROPOSED record leaves that record PROPOSED (a consolidated record's members excepted); the page says so, and you reject it on a later page.
+- Data guard: the commit check reads a carriage return in a file name as a newline; whether a path or glob in `SOURCES.yml` can then miss that file has not been tested.
+- Checks: nothing looks up known vulnerabilities in dependencies; `hyper_scans.py licences` judges licences only.
+- Checks: the secret scan knows HACF's own list of credential shapes, each taken from its issuer's published format. It is not a general secret scanner, and a credential in any other format is not found.
+- Checks: HACF ships no CI template. Each check runs on your machine: in the commit hook, in `hyper_pr.py check`, or in HACF's own `check.sh` and release gate.
+- Checks: the commit check for this machine's home path reads added lines only. It does not see file names, commit messages, or a path written in an encoded form.
+- Checks: the remote runner's pre-ship scan keeps its own copy of the home-folder roots; a test keeps the two copies equal.
+- Checks: the PyYAML that the installer installs (with `pip install --user`, no pinned version) is not judged by the licence check and is not in the bill of materials; both read `uv.lock` only.
+- Proofs: the job check finds a cited run whose exit code differs from the job log; it does not prove that a run happened. A cited run of HACF's release gate always gets a warning, because the gate's lines in the log carry no exit code.
+- Pull requests: an override counts only when `open` recorded it in this clone's pull-request state, but anything that can write that state, a seat included, can still make one count. It guards against accidents, not forgery.
+- Pull requests: a revert of a landed pull request leaves the ledger as it was; flag its nodes on a branch. When its lore still waits, `lore` and `check` stop and name the entries: `abandon` the lore branch, then run `lore`.
+- Pull requests: only one clone lands. Run `open`, `land` and `lore` in that clone; landing from a second clone is not supported.
+- Pull requests: in a project with an accepted-published data record, each `hacf/pr/` branch is created on the host first, by hand, before `open` pushes to it.
+- Pull requests: HACF runs git without a terminal, so a push that needs a typed password or passphrase fails. Git's own message is shown, and HACF says that it is not known whether the push arrived; use an SSH agent or a stored credential.
+- Pull requests: on a server that falls back to git's older protocols, a remote `hacf/pr/` branch that is a symbolic link to a missing branch, or to a branch other than main, is not detected, so a push can create a stray branch or move that other branch.
+- Ledger: a `.json` file put by hand under `.agents/ledger/changes/` makes every ledger write refused, even with change files off, and the refusal's advice to copy the ledger from the clone that lands does not help; move that file out of the folder.
+- Data guard: a push to a URL, from a clone where no local branch holds an adopted `SOURCES.yml`, can remove that file or its schema unseen. The commit check still refuses the removal; push to a named remote.
+- Host operations: a job that the 7-day over-budget rule holds waits until it can start alone, but another rig's job may still join beside it once it runs.
+- Upgrade: when a file in `.git/hooks` is a symlink, the installer writes the kit's hook into the file the link points to; the old bytes are in the backup.
+- Lore: on the remote review page, an offered node's `supersedes` or `relates to` row can show the bare id of a node left off with `--exclude`; that node's title, body and effects are not on the page.
+- Lore: the remote review page shows node text as written, so a node whose text names a private item keeps the page refused until it is left off with `--exclude`.
+- A seat's launch line is judged only on OpenRig 0.7.30; on 0.8.0, the newest accepted version, as on any other, it reads `review (unknown-source)` and nothing is added.
+- Data guard: for a file with no `SOURCES.yml` entry, the push check sees one path per file, so a file committed under both a guarded and an unguarded path can be missed; a file with a verdict is matched by its git object id under any path.
+- Data guard: submodules and Git LFS object uploads are not guarded; the guard sees an LFS pointer file only.
+- Data guard: it is an accident guard. A clone without HACF's hooks, `--no-verify`, `-c core.hooksPath`, or a tool that pushes with your credentials is not guarded; in a project that has adopted it, `hyper_data.py validate` reports a clone whose hooks differ from the kit's.
+- Data guard: in a repository that once deleted and re-added `SOURCES.yml`, a push by URL is refused; push to a named remote.
+- Data guard: an invalid `SOURCES.yml` that names the guard's schema on a stale remote-tracking branch blocks pushes until `git fetch --prune` removes it.
+- Data guard: `hash-store --write` and `adopt --from-ts` rewrite `SOURCES.yml` and drop every comment except its leading block.
+- Data guard: its push walk has been timed on a synthetic repository only.
+- Upgrade: the installer replaces a `pre-push` hook that differs from the kit's, and keeps a backup. In a project that has adopted the data guard this includes a Git LFS hook, so pushes then upload no LFS objects; run `git lfs push <remote> <branch>` after each push.
+- Lore: approving in a batch (`apply-review`) a record that an approved record already supersedes leaves it approved without a back-link; `validate` reports it as a notice, and `supersede` sets it.
+
+### Carried
+- Carried: the gate hook not asking when a command only mentions the lore script in text, such as a `rig queue` body.
+- Carried: the data guard's commit check keeping a carriage return in a file name.
+- Carried: the remote runner's pre-ship scan reading the home-folder roots from `hyper_scans.py`.
+- Carried: test repositories in the pull-request tests whose commits get a different id on each run.
+- Carried: a branch name that is not valid UTF-8 ending a ledger write in a traceback when change files are on.
+- Carried: the ledger accepting a node id that ends in a line break.
+- Carried: with change files on, a lore proposal whose `--supersedes` names a record that does not exist is accepted, where direct mode refuses it.
+- Carried: ledger writes counting only valid change files, or naming the stray file, when a file that is not a change file is in `.agents/ledger/changes/`.
+- Carried: the push check seeing the removal of `SOURCES.yml` or its schema in a push by URL.
+- Carried: the installer writing a kit hook through a symlinked hook file.
+- Carried: a test of the Git LFS push notice with several pushed branches.
+- Carried: the spec lint ending in a traceback on an impossible date in a proof header, and fetching a missing commit in a partial clone.
+- Carried: a check that fails when the rendered agent permission rules are out of date.
+- Carried: the README kit's image steps: a transparent icon, and a pick, change and approve loop.
+- Carried, not scheduled: holding back other jobs as soon as a job that must run alone is next in line, and naming that rule on the blocked-head line.
+- Carried, not scheduled: refusing a job beside a running job that must run alone.
+- Carried, not scheduled: team seats on the `agy` harness.
+- Carried: a push by URL after `SOURCES.yml` was deleted and re-added.
+- Carried: the auditor filling a slice proof's residue section at each pass.
+- Carried: many component ledger descriptions are near the size limit, some nodes list no inputs or outputs, and one component is not resolved cleanly in the code graph.
+- Carried: a consolidated node nested in another hiding its own members on the review page.
+- Carried: the remote review page proposing rounds for a batch over 500 characters.
+- Carried: the review pages at a phone's width, and the raw project path as the terminal page's heading.
+- Carried: the tag on a question for the person being fixed text in the shipped guidance.
+- Carried: an idle point that drains the queue and does not quiesce it.
+- Carried: `slice create --order` appending out of order, which the lint does not report.
+- Carried: proof of the restore order after a compaction.
+- Carried: the on-demand walk under a home folder that is a repository.
+- Carried: heavy processes started outside the scheduler, which it cannot see.
+- Carried: the context guard's daily repeat of "cannot attribute" for an attributed idle seat.
+- Carried: the compact record shared by two rig spec copies with one rig name, and the record a failed rename leaves.
+
+### Upgrade note
+- hacf rig: the lead's cap in `caps.yml` is 300,000 tokens (was 350,000), with `rearm_after_compaction: true`. The context guard reads the `caps.yml` its host line names (the HACF checkout's in the documented line), so the new cap applies once that file is upgraded; a locally edited copy is kept. A lead warning that is already registered keeps 350,000 until it fires or you stop it: find it with `rig watchdog list --json`, stop it with `rig watchdog stop <jobId>`, and the guard's next tick registers it at 300,000. After that, once the warning has fired and a compaction has brought the lead below half the cap, the guard registers it again by itself. That a new warning fires for the same lead was checked on OpenRig 0.8.0.
+- OpenRig 0.8.0 is accepted, and an unlisted 0.8.x is probed as an unlisted 0.7.x is. With your download consent, HACF's `npx` fallback now fetches `@openrig/cli@0.8.0`. A rig on a listed 0.7.x version is called as before.
+- The upgrade adds `hyper_librarian.py` to `.agents/scripts/` and the `/hyper-lore-librarian` skill. Nothing runs them: the lead's release step runs the librarian only in a project that has a `lore/librarian/` folder, and `hyper_readme.py check --release` changes only there.
+
 ## [0.6.18] - 2026-12-17
 
 ### Added

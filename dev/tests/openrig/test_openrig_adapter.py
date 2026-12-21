@@ -445,9 +445,10 @@ def _stub_rig(bin_dir: Path, version: str, log: Path) -> None:
 def test_rig_version_rule(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
-    """0.6.13, 0.7.16 and 0.7.21 delegate; in-range 0.7.x, 0.6.14 and 0.7.0 are native; 0.8 stops.
+    """0.6.13, 0.7.16 and 0.7.21 delegate; in-range 0.7.x, 0.6.14 and 0.7.0 are native.
 
-    The set is read from .agents/config/openrig_contract.yml; 0.5.9 stops too.
+    0.8.0 delegates; 0.9 stops. The set is read from
+    .agents/config/openrig_contract.yml; 0.5.9 stops too.
     """
     mission = _mission(tmp_path / "ws", {"04-adapter": _spec("OPR.0.6.0.4")})
     slice_dir = mission / "slices" / "04-adapter"
@@ -462,11 +463,12 @@ def test_rig_version_rule(
         "0.6.13": "delegate",
         "0.7.16": "delegate",
         "0.7.21": "delegate",
+        "0.8.0": "delegate",
         in_range: "native",
         "0.6.14": "native",
         "0.7.0": "native",
         "0.5.9": "stop",
-        "0.8.0": "stop",
+        "0.9.0": "stop",
     }
     named = " or ".join(contract.versions)
     for index, (version, mode) in enumerate(expectations.items()):
@@ -501,7 +503,7 @@ def test_rig_version_rule(
             assert not hyper_openrig.c1_problems(target.read_text(encoding="utf-8"))
             header = hyper_openrig.split_frontmatter(target.read_text(encoding="utf-8"))[2]
             assert header["slice"] == "OPR.0.6.0.4" and header["verdict"] == "PASS"
-    stop_text = hyper_openrig.version_decision("0.8.0")[1]
+    stop_text = hyper_openrig.version_decision("0.9.0")[1]
     assert ".agents/config/openrig_contract.yml" in stop_text
     assert "test_openrig_live.py passes" in stop_text
     assert hyper_openrig.ACCEPTED_RIG_VERSIONS == contract.versions

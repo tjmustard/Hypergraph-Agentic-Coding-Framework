@@ -1,0 +1,42 @@
+{
+ "pass text": [
+  0,
+  "warning: DOI move to Built not checked: no v* tag\npass: the README, the roadmap file and CHANGELOG.md agree on 3 released version(s)\n",
+  ""
+ ],
+ "pass json": [
+  0,
+  "{\n  \"status\": \"pass\",\n  \"exit\": 0,\n  \"released\": [\n    \"v0.1.0\",\n    \"v0.2.0\",\n    \"v0.3.0\"\n  ],\n  \"lists\": {\n    \"pitch\": [\n      \"v0.1.0\",\n      \"v0.2.0\",\n      \"v0.3.0\"\n    ],\n    \"features\": [\n      \"v0.1.0\",\n      \"v0.2.0\",\n      \"v0.3.0\"\n    ],\n    \"built\": [\n      \"v0.1.0\",\n      \"v0.2.0\",\n      \"v0.3.0\"\n    ],\n    \"roadmap\": [\n      \"v0.1.0\",\n      \"v0.2.0\",\n      \"v0.3.0\"\n    ]\n  },\n  \"problems\": [],\n  \"warnings\": [\n    \"DOI move to Built not checked: no v* tag\"\n  ],\n  \"version_source\": null\n}\n",
+  ""
+ ],
+ "fail text": [
+  1,
+  "warning: DOI move to Built not checked: no v* tag\nfail: README.md:3: the pitch ends where README Built has v0.3.0 (README.md:29)\nfail: README.md:10: pitch: the last entry is v0.2.0, not v0.3.0\n",
+  ""
+ ],
+ "fail json": [
+  1,
+  "{\n  \"status\": \"fail\",\n  \"exit\": 1,\n  \"released\": [\n    \"v0.1.0\",\n    \"v0.2.0\",\n    \"v0.3.0\"\n  ],\n  \"lists\": {\n    \"pitch\": [\n      \"v0.1.0\",\n      \"v0.2.0\"\n    ],\n    \"features\": [\n      \"v0.1.0\",\n      \"v0.2.0\",\n      \"v0.3.0\"\n    ],\n    \"built\": [\n      \"v0.1.0\",\n      \"v0.2.0\",\n      \"v0.3.0\"\n    ],\n    \"roadmap\": [\n      \"v0.1.0\",\n      \"v0.2.0\",\n      \"v0.3.0\"\n    ]\n  },\n  \"problems\": [\n    {\n      \"file\": \"README.md\",\n      \"line\": 3,\n      \"text\": \"the pitch ends where README Built has v0.3.0 (README.md:29)\"\n    },\n    {\n      \"file\": \"README.md\",\n      \"line\": 10,\n      \"text\": \"pitch: the last entry is v0.2.0, not v0.3.0\"\n    }\n  ],\n  \"warnings\": [\n    \"DOI move to Built not checked: no v* tag\"\n  ],\n  \"version_source\": null\n}\n",
+  ""
+ ],
+ "not-adopted text": [
+  3,
+  "warning: README not adopted (no hacf:pitch marker)\n",
+  ""
+ ],
+ "not-adopted json": [
+  3,
+  "{\n  \"status\": \"unknown\",\n  \"exit\": 3,\n  \"released\": [\n    \"v0.1.0\",\n    \"v0.2.0\",\n    \"v0.3.0\"\n  ],\n  \"lists\": {\n    \"pitch\": [],\n    \"features\": [],\n    \"built\": [],\n    \"roadmap\": []\n  },\n  \"problems\": [],\n  \"warnings\": [\n    \"README not adopted (no hacf:pitch marker)\"\n  ],\n  \"version_source\": null\n}\n",
+  ""
+ ],
+ "no-changelog text": [
+  3,
+  "unknown: CHANGELOG.md:1: no CHANGELOG.md\n",
+  ""
+ ],
+ "no-changelog json": [
+  3,
+  "{\n  \"status\": \"unknown\",\n  \"exit\": 3,\n  \"released\": [],\n  \"lists\": {\n    \"pitch\": [],\n    \"features\": [],\n    \"built\": [],\n    \"roadmap\": []\n  },\n  \"problems\": [\n    {\n      \"file\": \"CHANGELOG.md\",\n      \"line\": 1,\n      \"text\": \"no CHANGELOG.md\"\n    }\n  ],\n  \"warnings\": [],\n  \"version_source\": null\n}\n",
+  ""
+ ]
+}

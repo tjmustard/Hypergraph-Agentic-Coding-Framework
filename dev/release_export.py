@@ -2613,9 +2613,10 @@ def step_sbom(run: GateRun, out: StepOutcome) -> None:
     """Step 14: a CycloneDX bill of materials of HACF's locked dev toolchain, offline (v0.6.18).
 
     The bill lists HACF's locked dev toolchain, from `uv.lock` in the public-only clone of step 5.
-    The kit's runtime needs PyYAML, which the installer installs without a pinned version, so it is
-    not in this file. It holds no licences (uv writes none); the `licences` step's report beside it
-    does. It records the sha256 of the file as written and a second sha256 that two runs agree on.
+    The PyYAML that the installer installs for the kit's runtime, without a pinned version, is not
+    what it records (the dev-locked `pyyaml` is listed). It holds no licences (uv writes none); the
+    `licences` step's report beside it does. It records the sha256 of the file as written and a
+    second sha256 that two runs agree on.
     """
     if run.clone is None:
         out.verdict, out.note = "FAIL", "no public-only clone to read (step 5 did not make one)"

@@ -168,7 +168,7 @@ def test_t3_a_third_field_that_varies_fails_naming_its_path(
 
 
 def test_t4_a_failing_uv_fails_with_its_last_line(shim: Shim, clone: Path, tmp_path: Path) -> None:
-    """MR 4: uv failing (offline, missing, a stale lock) fails the step with uv's last line."""
+    """MR 4: uv failing (offline, missing) fails the step with uv's last line."""
     shim.mode("fail", last="the lockfile needs to be updated")
     out = sbom_step(clone, tmp_path / "report")
     assert out.verdict == "FAIL"

@@ -130,7 +130,7 @@ python3 .agents/scripts/hyper_engine.py gc --older-than 14d --apply
 
 Standard CI cannot test subjective or AI-generated outputs. If a spec contains a novel test:
 
-1. The Builder or Auditor writes the result to `tests/candidate_outputs/` and halts.
+1. The project's generator (the command that produces the output, run with its output path) writes the result to `tests/candidate_outputs/`; the Builder or Auditor runs it and halts. Seats do not write, read or grade there.
 2. Review the file yourself.
 3. If the output is correct, move it to `tests/fixtures/`. Only a person promotes a candidate.
 4. Change the spec's test definition from novel to deterministic. Later runs regress against the approved baseline.

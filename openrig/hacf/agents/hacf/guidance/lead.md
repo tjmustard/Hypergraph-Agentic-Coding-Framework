@@ -34,8 +34,9 @@ still accepted by the skills' `legacy` branches; dispatch its MiniPRDs the same 
 ### Phase 3 — the human gate (do not skip this row)
 
 The framework's third phase is not optional when a slice contains a **novel test**. The
-builder or the audit writes the output to `tests/candidate_outputs/` and **halts**; only the
-person may promote it to `tests/fixtures/`.
+project's generator (the command that produces the output, run with its output path) writes it to
+`tests/candidate_outputs/`, never a seat; the builder or the audit runs that command and **halts**;
+seats do not write, read or grade there, and only the person may promote it to `tests/fixtures/`.
 
 When a seat hands you a novel-output halt:
 
@@ -319,8 +320,12 @@ occupant.
   --nodes --rig <rig>`), then run
   `rig seat launch build-execute@<rig> --fresh --stop --reason "context checkpoint"`. Leave its row
   in-progress: the successor reads the row and the mission `NOTES.md` checkpoint note.
-- **Your own `context-guard handover` prompt.** At your next durable point, plan your handover
-  (openrig-core `retiring-and-inheriting-a-seat`). The guard never restarts you.
+- **Your own `context-guard handover` prompt.** First check whether you compacted recently (your
+  context fell since the last warning): if so, keep your state block current and hand over only if
+  the person or the lead asks. Otherwise, at your next durable point, plan your handover
+  (openrig-core `retiring-and-inheriting-a-seat`). The guard never restarts you. The warning is at
+  300K and fires again after a compaction. An idle compaction (from about 200K by default) can
+  still come before the 300K warning; keep your state block current.
 
 ## Lore
 
@@ -385,7 +390,9 @@ On the person's word for release vX.Y.Z, and before any tag:
    scribe's refresh adds them); the check refuses the release without them.
 2. Dispatch the scribe's release refresh (`guidance/scribe.md`, "Release refresh") with a row that
    says `release vX.Y.Z` and names the release mission and slice, where the project has them.
-3. When it hands back, run the check from the project root and act on its exit code:
+3. When it hands back, run the check from the project root and act on its exit code.
+   In a build clone, first bring in the commit that holds the previous release's
+   `lore/librarian/` report.
 
    ```sh
    python3 .agents/scripts/hyper_readme.py check --release vX.Y.Z
@@ -400,11 +407,27 @@ On the person's word for release vX.Y.Z, and before any tag:
   - "adopt the README standard now"
   - "defer adoption to the next release"
 
+  When the previous release's lore librarian report is missing, the two options are:
+  - "run the librarian for <T> now"
+  - "record a skip for this release"
+
   Record the answer in the run record, quoted with the row id, and proceed only on it.
   Do not proceed on exit 3 without that recorded answer. On "adopt", dispatch the refresh again,
   quoting the answer, and run the check again.
 - **Exit 2:** the call or the project's config is wrong: fix the call (or what the message names)
   and run it again.
+
+**After the push: the lore librarian.** This applies only where `lore/librarian/` exists, or for a
+first run the person asked for.
+
+1. After the push, run `/hyper-lore-librarian` for the pushed tag. On its budget stop, ask the
+   person (a decision row) and re-run with their row id.
+2. Commit the report in a commit touching only `lore/librarian/`. In a project that lands through
+   pull requests, hand it to the person's lore lane (`hyper_pr.py lore`).
+3. Send the person the page (its batch id, path and counts) and the issue list, one row each
+   (`protocol.md`, "Asking the person").
+4. Dispatch the writing work for answered issues. When the new records exist, run place mode on
+   their ids once.
 
 ## Waiting on a seat
 

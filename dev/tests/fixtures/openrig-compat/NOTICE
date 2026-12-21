@@ -10,7 +10,7 @@ comparison only: the compat test reads them to report what changed between OpenR
   Copyright: Copyright 2026 Mike Schwarz
   License:   Apache License, Version 2.0 (full text below)
 
-Versions: 0.7.16, 0.7.21, 0.7.23, 0.7.24, 0.7.26, 0.7.31 and 0.7.32 (harness/agy/ from 0.7.23 on).
+Versions: 0.7.16, 0.7.21, 0.7.23, 0.7.24, 0.7.26, 0.7.31, 0.7.32 and 0.8.0 (harness/agy/ from 0.7.23 on).
 
 HACF itself is MIT-licensed (see LICENSE at the repository root); the OpenRig files above are
 distributed under the Apache License 2.0.

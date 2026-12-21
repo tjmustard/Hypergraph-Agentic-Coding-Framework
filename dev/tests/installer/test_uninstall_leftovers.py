@@ -4,7 +4,7 @@ K9 must never remove a file that may hold a user's unfinished merge. A legacy hy
 goes only on a sha256 the uninstaller's own clone lists for that exact path; a
 <STEM>.hacf-v0.6.0.md sidecar goes only when it equals the sidecar of the HACF block still in its
 instruction file (a finished merge), checked before the block is removed. Every run happens in a
-temp project; nothing is written inside the HACF checkout.
+temp project against the local bare upstream; nothing is written inside the HACF checkout.
 """
 
 from __future__ import annotations
@@ -28,7 +28,6 @@ WINDSURF_BYTES = (
     b"Read `.agents/skills/hyper-tutorial/SKILL.md` and follow its instructions precisely.\n"
 )
 SIDECAR = "AGENTS.hacf-v0.6.0.md"
-NO_URL = {"HACF_REPO_URL": None}
 
 
 @pytest.fixture
@@ -60,7 +59,7 @@ def _block(agents: Path) -> bytes:
 
 
 def _uninstall(project: Path, scratch: Path, upstream, *args: str):
-    return run_uninstall_script(scratch, upstream.url, project, *args, "-y", env=NO_URL)
+    return run_uninstall_script(scratch, upstream.url, project, *args, "-y")
 
 
 def test_a_empty_claude_pointer_is_removed_in_manifest_mode(
@@ -194,7 +193,7 @@ def test_dry_run_lists_each_decision_and_removes_nothing(
     _leftover(installed, CLAUDE_PTR).write_bytes(b"")
     pristine = hyper_blocks.sidecar_text(Path("AGENTS.md"), _block(installed / "AGENTS.md"))
     (installed / SIDECAR).write_bytes(pristine)
-    run = run_uninstall_script(scratch, upstream.url, installed, "--dry-run", env=NO_URL)
+    run = run_uninstall_script(scratch, upstream.url, installed, "--dry-run")
     assert run.returncode == 0, run.output
     assert f"{CLAUDE_PTR} (HACF legacy file, sha matched)" in run.output
     assert f"{SIDECAR} (merge finished" in run.output

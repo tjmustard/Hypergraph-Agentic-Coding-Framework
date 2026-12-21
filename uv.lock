@@ -22,7 +22,7 @@ wheels = [
 
 [[package]]
 name = "hypergraph-coding-agent-framework"
-version = "0.6.18"
+version = "0.6.19"
 source = { virtual = "." }
 
 [package.dev-dependencies]

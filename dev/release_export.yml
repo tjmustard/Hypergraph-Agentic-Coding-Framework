@@ -86,6 +86,9 @@ releases:
       paths:
         - dev/release_export.yml
     openrig_accepted: ["0.6.13", "0.7.16", "0.7.21", "0.7.23", "0.7.24", "0.7.26", "0.7.31", "0.7.32"]
+  - version: "0.6.18"
+    source: 9d8c9978ca0e6dadcf5ec1f89a7cea28c57cf79b
+    openrig_accepted: ["0.6.13", "0.7.16", "0.7.21", "0.7.23", "0.7.24", "0.7.26", "0.7.31", "0.7.32"]
 exclude:
   # HACF's own development records (private).
   - path: lore/
@@ -189,6 +192,9 @@ expected_skips:
   - versions: all
     nodeid: dev/tests/data_guard/test_sources_schema.py::test_validate_on_a_sha256_repository
     reason_contains: "object-format=sha256"
+  - versions: ">=0.6.19"
+    nodeid: dev/tests/lore/test_lore_verdicts_page.py::test_t3_one_press_changes_one_node_only
+    reason_contains: "node is not on PATH"
 top_level:
   - .agent
   - .agentignore

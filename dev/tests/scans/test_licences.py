@@ -970,7 +970,7 @@ def test_t5_a_branch_with_no_base_lock_judges_every_package(world) -> None:  # n
     ], out
 
 
-# ---- T7 (US1): golden outputs recorded at Start (d370c65), no `scans:` key -------------------
+# ---- T7 (US1): golden outputs recorded at v0618 slice 04's Start commit, no `scans:` key -----
 
 GOLDEN: dict[str, str] = {
     "recommend": (
