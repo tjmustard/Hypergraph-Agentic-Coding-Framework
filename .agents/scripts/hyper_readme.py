@@ -944,17 +944,23 @@ def _librarian_step(root: Path, release: Version, report: Report) -> None:
     """Ask for the previous release's lore librarian report, where the project keeps them.
 
     A project keeps them when `lore/librarian/` holds a `<version>.json`; the librarian's place
-    and second-pass reports do not count.
+    and second-pass reports do not count. The duty starts with the first report: the previous
+    release is asked for only when a report at or before it is kept.
     """
     folder = root / LIBRARIAN_DIR
-    if not any(LIBRARIAN_STEM_RE.fullmatch(path.stem) for path in folder.glob("*.json")):
+    kept = [
+        _version(path.stem.removeprefix("v"))
+        for path in folder.glob("*.json")
+        if LIBRARIAN_STEM_RE.fullmatch(path.stem)
+    ]
+    if not kept:
         return
     try:
         changelog = _read(root / CHANGELOG_REL, CHANGELOG_REL)
     except Unreadable:
         return  # the README steps report it
     below = [version for version in released_versions(changelog or "") if version < release]
-    if not below:
+    if not below or min(kept) > max(below):
         return
     previous = _name(max(below)).removeprefix("v")
     if any((folder / f"{stem}.json").is_file() for stem in (previous, f"v{previous}")):

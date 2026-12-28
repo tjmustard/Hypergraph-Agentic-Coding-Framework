@@ -1,6 +1,6 @@
-"""No document promises a version for an item v0.6.6 to v0.6.19 deferred (OPR.0.6.6.1 to .19.1).
+"""No document promises a version for an item v0.6.6 to v0.6.20 deferred (OPR.0.6.6.1 to .20.1).
 
-The README and the CHANGELOG's `[Unreleased]` and `[0.6.19]` to `[0.6.6]` sections may name a
+The README and the CHANGELOG's `[Unreleased]` and `[0.6.20]` to `[0.6.6]` sections may name a
 deferred item but never pair one with a `v0.6.` or `v0.7.` version as a target.
 A "line" here is one bullet (a bullet and its wrapped continuation lines). Released sections
 (`[0.6.5]` and older) are history and are not scanned. `docs/ROADMAP.md` is deliberately not
@@ -199,6 +199,13 @@ DEFERRED = (
     re.compile(r"only mentions the lore script in text"),  # Carried
     re.compile(r"keeping a carriage return in a file name"),
     re.compile(r"push walk has been timed on a synthetic repository only"),  # Known issue, reworded
+    # v0.6.20's deferrals and carried items (OPR.0.6.20.1)
+    re.compile(r"however small the overrun"),  # Known issue
+    re.compile(r"`guard: on` written without quotes"),
+    re.compile(r"a `rewrite:` line; written as its own key"),
+    re.compile(r"the over-budget hold: its length whatever the overrun"),  # Carried
+    re.compile(r"hint for `guard: on` without quotes"),
+    re.compile(r"skill's `rewrite:` line for an inaccurate record"),
 )
 TARGET = re.compile(r"\bv0\.[67]\.\d+")
 
@@ -222,13 +229,13 @@ def _bullets(text: str) -> list[str]:
 
 
 def _changelog_sections() -> str:
-    """The `[Unreleased]` and `[0.6.19]` to `[0.6.6]` sections of the CHANGELOG."""
+    """The `[Unreleased]` and `[0.6.20]` to `[0.6.6]` sections of the CHANGELOG."""
     text = CHANGELOG.read_text(encoding="utf-8")
     start = text.index("## [Unreleased]")
     end = text.index("## [0.6.5]")
     section = text[start:end]
     assert all(
-        f"## [0.6.{n}]" in section for n in (19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6)
+        f"## [0.6.{n}]" in section for n in (20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6)
     )
     return section
 

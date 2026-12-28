@@ -12,6 +12,7 @@ summary: >
 culture_file: CULTURE.md
 
 docs:
+  - path: QUICKSTART.md
   - path: README.md
 
 # Start steps shared by every seat; each seat's role file comes from its profile.

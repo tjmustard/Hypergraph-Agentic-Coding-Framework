@@ -105,7 +105,7 @@ def test_malformed_contract_falls_back(tmp_path: Path, case: str) -> None:
         path.write_text(CASES[case], encoding="utf-8")
     contract = hyper_openrig.load_contract(path)
     _assert_fallback(contract, path)
-    assert hyper_openrig.contract_rig_version(contract) == "0.8.0"
+    assert hyper_openrig.contract_rig_version(contract) == "0.8.4"
 
 
 def test_missing_contract_falls_back(tmp_path: Path) -> None:
@@ -210,7 +210,7 @@ def test_watcher_entry_does_not_move_rig_version(tmp_path: Path) -> None:
 
 
 def test_shipped_contract() -> None:
-    """The shipped file parses as `file`: nine person entries and two ranges."""
+    """The shipped file parses as `file`: eleven person entries and two ranges."""
     contract = hyper_openrig.load_contract(SHIPPED)
     assert contract.source == "file" and contract.warning is None
     people = [e for e in contract.accepted if e.accepted_by == "person"]
@@ -224,6 +224,8 @@ def test_shipped_contract() -> None:
         "0.7.31",
         "0.7.32",
         "0.8.0",
+        "0.8.3",
+        "0.8.4",
     ]
     assert all(e.integrity.startswith("sha512-") and e.verdict for e in people)
     assert contract.range == ((0, 7, 16), (0, 8, 0))
@@ -294,6 +296,36 @@ def test_the_0_8_0_baseline_holds_the_agy_harness_and_a_review() -> None:
     _assert_reviewed_baseline("0.8.0")
 
 
+def test_the_0_8_3_baseline_holds_the_agy_harness_and_a_review() -> None:
+    """The 0.8.3 baseline is complete and private-path free (R156, OPR.99.0.36.1)."""
+    _assert_reviewed_baseline("0.8.3")
+
+
+def test_the_0_8_4_baseline_holds_the_agy_harness_and_a_review() -> None:
+    """The 0.8.4 baseline is complete and private-path free (R156, OPR.99.0.38.3)."""
+    _assert_reviewed_baseline("0.8.4")
+
+
+def test_the_0_8_4_watched_files_equal_0_8_3s() -> None:
+    """0.8.4's watched files are 0.8.3's, byte for byte, so a 0.8.5 run is not re-raised (R874)."""
+    base = REPO / "dev" / "tests" / "fixtures" / "openrig-compat"
+    old = sorted(
+        p.relative_to(base / "0.8.3" / "watched")
+        for p in (base / "0.8.3" / "watched").rglob("*")
+        if p.is_file()
+    )
+    new = sorted(
+        p.relative_to(base / "0.8.4" / "watched")
+        for p in (base / "0.8.4" / "watched").rglob("*")
+        if p.is_file()
+    )
+    assert old and old == new
+    for rel in old:
+        assert (base / "0.8.3" / "watched" / rel).read_bytes() == (
+            base / "0.8.4" / "watched" / rel
+        ).read_bytes(), rel
+
+
 def _show(*args: str) -> subprocess.CompletedProcess:
     # No `rig` on PATH: `contract show` resolves rig (slice 2), and tests never run the host's.
     dirs = os.environ.get("PATH", "").split(os.pathsep)
@@ -318,6 +350,8 @@ PERSON_PINNED = [
     "0.7.31",
     "0.7.32",
     "0.8.0",
+    "0.8.3",
+    "0.8.4",
 ]
 
 
@@ -385,7 +419,7 @@ def test_check_accepted_cases() -> None:
     assert check_accepted([*PEOPLE, _entry("0.7.22", "watcher")], "0.7.22,0.7.22") is not None
     assert check_accepted([*PEOPLE[:2], _entry("0.7.21", "watcher")], "0.7.21") is not None
     assert check_accepted([*PEOPLE, _entry("0.7.22", "person")], "0.7.22") is not None
-    assert highest_person(PERSON_PINNED) == "0.8.0"
+    assert highest_person(PERSON_PINNED) == "0.8.4"
 
 
 def test_contract_show() -> None:
@@ -402,8 +436,10 @@ def test_contract_show() -> None:
     assert "verdict: openrig-compat-0.7.31-20261210T144718Z" in proc.stdout
     assert "verdict: openrig-compat-0.7.32-20261212T142505Z" in proc.stdout
     assert "verdict: openrig-compat-0.8.0-20261219T160810Z" in proc.stdout
+    assert "verdict: openrig-compat-0.8.3-20261222T142704Z" in proc.stdout
+    assert "verdict: openrig-compat-0.8.4-20261227T142330Z" in proc.stdout
     assert "range: 0.7.x (x >= 16), 0.8.x (x >= 0)\n" in proc.stdout
-    assert "RIG_VERSION: 0.8.0" in proc.stdout
+    assert "RIG_VERSION: 0.8.4" in proc.stdout
 
     proc = _show("--json")
     assert proc.returncode == 0, proc.stderr

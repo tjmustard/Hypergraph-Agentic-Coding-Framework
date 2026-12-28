@@ -532,8 +532,36 @@ def test_policy_env_form(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_unknown_openrig_version_launch_line(fake: Fake) -> None:
     """Unknown openrig version launch line."""
-    fake.version("0.7.31")
-    assert fake.outcomes() == ("added", "review (unknown-source: launch line, OpenRig 0.7.31)")
+    fake.version("0.8.5")
+    assert fake.outcomes() == ("added", "review (unknown-source: launch line, OpenRig 0.8.5)")
+
+
+# every accepted version from the 0.7.21 floor on: v0612 slice 22 for 0.7.30, v0620's static proof
+# (PreCompact named only in openrig-core's plugin hook file, with 0.7.30's one entry) for the rest
+LISTED = (
+    "0.7.21",
+    "0.7.23",
+    "0.7.24",
+    "0.7.26",
+    "0.7.30",
+    "0.7.31",
+    "0.7.32",
+    "0.8.0",
+    "0.8.3",
+    "0.8.4",
+)
+
+
+def test_the_launch_line_table_is_exact(fake: Fake) -> None:
+    """The table holds exactly the proven versions, in order (B109)."""
+    assert fake.module.LAUNCH_LINE_KNOWN == LISTED
+
+
+@pytest.mark.parametrize("version", LISTED)
+def test_every_listed_version_judges_the_launch_line(fake: Fake, version: str) -> None:
+    """A listed version's launch line is judged, not unknown-source (B109)."""
+    fake.version(version)
+    assert "unknown-source: launch line" not in fake.outcomes()[1]
 
 
 # --- managed compaction, harness, P1 ----------------------------------------------------------

@@ -466,12 +466,20 @@ def test_no_member_key_below_the_floor(tmp_path: Path, version: str) -> None:
 
 
 def test_at_the_floor_h_is_added_and_k_is_review(tmp_path: Path) -> None:
-    """0.7.21's launch line is not proven: K stays review."""
-    w = Compact(tmp_path, "0.7.21")
+    """0.7.22's launch line is not proven: K stays review."""
+    w = Compact(tmp_path, "0.7.22")
     out = w.ok()
     assert line(out, "H") == "added"
     assert line(out, "K").startswith("review (unknown-source: launch line, ")
     assert "plugin_dirs" not in w.rig_text()
+
+
+def test_on_an_accepted_version_k_is_judged(tmp_path: Path) -> None:
+    """0.8.4's launch line is proven (B109): K is not review for that reason."""
+    w = Compact(tmp_path, "0.8.4")
+    out = w.ok()
+    assert line(out, "H") == "added"
+    assert not line(out, "K").startswith("review (unknown-source: launch line")
 
 
 def test_nothing_planted_is_printed_or_recorded(world: Compact) -> None:

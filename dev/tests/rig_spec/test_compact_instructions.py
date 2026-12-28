@@ -88,7 +88,8 @@ TAILS = {
         "the range `Start..sha`",
         "the iteration",
         "the latest verdict line",
-        "Never run `hypergraph_updater.py` in any mode.",
+        "Never pass `--apply` to `hypergraph_updater.py`; run it only as guidance/audit.md Phase 3 "
+        "says.",
     ),
     "scribe": ("`Base..HEAD`", "the doc files touched", "the commit pending"),
 }
@@ -146,6 +147,13 @@ def test_the_role_tail(role: str) -> None:
     tail = squash(parts[1])
     for needle in TAILS[role]:
         assert needle in tail, needle
+
+
+def test_the_audit_tail_allows_the_phase_3_updater_run() -> None:
+    """The old any-mode rule is gone; the tail points to the audit guidance's Phase 3 (B112)."""
+    tail = squash(role_text("audit").split(TAIL_HEADING, 1)[1])
+    assert "in any mode" not in tail
+    assert "guidance/audit.md Phase 3" in tail
 
 
 @pytest.mark.parametrize("role", ROLES)

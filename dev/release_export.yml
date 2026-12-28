@@ -89,6 +89,9 @@ releases:
   - version: "0.6.18"
     source: 9d8c9978ca0e6dadcf5ec1f89a7cea28c57cf79b
     openrig_accepted: ["0.6.13", "0.7.16", "0.7.21", "0.7.23", "0.7.24", "0.7.26", "0.7.31", "0.7.32"]
+  - version: "0.6.19"
+    source: 2f80132bf182bd31993d49ea0e5d933e6ded71b4
+    openrig_accepted: ["0.6.13", "0.7.16", "0.7.21", "0.7.23", "0.7.24", "0.7.26", "0.7.31", "0.7.32", "0.8.0"]
 exclude:
   # HACF's own development records (private).
   - path: lore/

@@ -31,13 +31,16 @@ each release.
 - v0.6.18: checks before landing, each off in a project until it is turned on (a credential scan, a home-path check on commits, dependency licences, a migration lint, and exit codes in proofs checked against the job log), a check that every user story of a mission has a slice, four pull-request fixes, and, in HACF's own gates, a security lint, a tree scan for credentials and a software bill of materials
   The check that every user story has a slice: idea and approach by Zbigniew Sobiecki (https://github.com/zbigniewsobiecki).
 - v0.6.19: a lore librarian (a skill that sorts the lore after each release into a report and a curated review page, one tap per record, and writes no lore), OpenRig 0.8.0 accepted, the lead's context warning at 300,000 tokens that fires again after a compaction, and fixes to the data guard, story coverage and HACF's own tests
+- v0.6.20: OpenRig 0.8.3 and 0.8.4 accepted, a seat's launch line judged on every accepted OpenRig version from 0.7.21, a quickstart for the team kit, and fixes to the release check's librarian step, the audit seat's compaction rules and the upgrade copy test
 
 ## Planned
 
-- v0.6.20: several teams on one machine, support for commits made without HACF, signed land commits, teams on different machines, and the first part of organization mode (named approvers sign, not one person)
-- v0.6.21: the rest of organization mode: server-side checks, and setup docs for each git host
+- v0.6.21: fairer host scheduling (a hold after a memory overrun that is scaled to the overrun, ends early after clean jobs, holds a free lane only after a wait, and can be lifted by the operator) and more tests at once (CPU use measured per job, and an opt-in CPU share per job, off by default)
+- v0.6.22: several teams on one machine, support for commits made without HACF, signed land commits, teams on different machines, and the first part of organization mode (named approvers sign, not one person)
+- v0.6.23: the rest of organization mode: server-side checks, and setup docs for each git host; and review lenses on each pull request (a security lens and a licence lens, run by the team's own audit seat on this machine, not in CI; the person posts any comment)
+- v0.6.24: containment: the commands a seat runs for tests and builds run in a box (no network, other folders hidden), a switch that cuts one seat off pushing, the network or writing while it runs and gives it back, and a throwaway preview of a pull request that uses test data only
 - v0.7.0: planning and testing driven by the code graph, with one risk tier
-  - This starts later than planned, because the two versions above now come first. They were about 30 to 40 slices of work when they were counted (a slice is one small change, built and audited on its own). That is an estimate, not a date.
+  - This starts later than planned, because the four versions above now come first. They were about 30 to 40 slices of work when they were counted (a slice is one small change, built and audited on its own); the review lenses and containment add about 12 more, and the host scheduling and test throughput version about 6. That is an estimate, not a date.
   - Legacy flat MiniPRDs are no longer read (no earlier than 2027-01-31).
 - v0.7.1: the rest of the earlier v0.7.0 list (planned, not scheduled)
   - Path-protection hook delivered at the seat layer (needs an OpenRig seat-level hook capability).
@@ -102,3 +105,6 @@ Not scheduled (no version is promised):
     - Test repositories in the pull-request tests whose commits get a different id on each run.
     - The gate hook not asking when a command only mentions the lore script in text, such as a `rig queue` body.
     - The data guard's commit check keeping a carriage return in a file name.
+  - Carried from v0.6.20. Each goes into a version when it fits without delaying that version:
+    - The data guard's `adopt` hint for `guard: on` without quotes.
+    - The lore librarian skill's `rewrite:` line for an inaccurate record.

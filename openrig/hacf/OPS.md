@@ -456,7 +456,8 @@ The classes (`kept` and `review` lines print a path or a name, never a file's te
 - `openrig-drift`: an OpenRig plugin hook that is not the one HACF knows (`review`).
 - `foreign`: another PreCompact hook (`review`).
 - `unknown-source: <which>`: something the seat loads that cannot be judged offline (`review`).
-  The launch line is judged only on OpenRig 0.7.30; any other version gives this.
+  The launch line is judged on the accepted OpenRig versions from 0.7.21 on (the table in
+  seat-config-upgrade.py); any other version gives this.
 
 `review` changes nothing.
 

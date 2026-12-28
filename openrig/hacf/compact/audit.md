@@ -40,4 +40,4 @@ and the branch. Live state wins over the summary.
 ## Your role: audit
 
 Keep the range `Start..sha`, the iteration and the latest verdict line.
-Never run `hypergraph_updater.py` in any mode.
+Never pass `--apply` to `hypergraph_updater.py`; run it only as guidance/audit.md Phase 3 says.

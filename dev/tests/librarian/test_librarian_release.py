@@ -90,9 +90,11 @@ def test_t2_a_report_for_the_previous_release_passes(tmp_path: Path, name: str) 
     "names",
     [
         ["v0.1.0.json"],
-        ["v0.3.0.json"],
+        ["v0.1.0.json", "v0.3.0.json"],
+        ["0.1.0.json", "v0.4.0.json"],
         ["v0.1.0.json", "v0.2.0-place-1.json", "v0.2.0-again-1.json", "v0.2.0.md"],
     ],
+    ids=["kept-before", "kept-then-skipped", "kept-then-skipped-later", "only-place-and-again"],
 )
 def test_t2_a_missing_report_is_unknown_with_the_exact_line(
     tmp_path: Path, names: list[str]
@@ -143,11 +145,26 @@ def test_t2_an_unknown_stays_unknown(tmp_path: Path, kind: str) -> None:
         (["notes.json", "v0.1.0-again-1.json"], "v0.3.0"),
         ([], "v0.3.0"),
         (["v0.1.0.json"], "v0.1.0"),
+        (["v0.3.0.json"], "v0.3.0"),
+        (["0.3.0.json", "v0.3.0.md"], "v0.3.0"),
+        (["v0.4.0.json"], "v0.3.0"),
+        (["v0.1.0-place-1.json", "v0.2.0-again-1.json", "v0.3.0.json"], "v0.3.0"),
+        (["v0.1.0.md", "v0.3.0.json"], "v0.3.0"),
     ],
-    ids=["place-only", "no-report", "empty-folder", "none-below"],
+    ids=[
+        "place-only",
+        "no-report",
+        "empty-folder",
+        "none-below",
+        "first-report",
+        "first-report-bare",
+        "first-report-later",
+        "first-report-after-place",
+        "first-report-after-md",
+    ],
 )
 def test_t2_nothing_is_required(tmp_path: Path, names: list[str], release: str) -> None:
-    """T2: no report in the folder, or no released version below X."""
+    """T2: no report, no release below X, or no report at or before the release below X."""
     root = with_reports(tmp_path, names)
     (root / "lore" / "librarian").mkdir(parents=True, exist_ok=True)
     data = kit.report(tmp_path, root, "--release", release)

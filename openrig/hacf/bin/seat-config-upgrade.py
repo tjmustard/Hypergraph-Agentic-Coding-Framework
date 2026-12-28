@@ -1461,8 +1461,21 @@ def model_plan(src, live, rig_seats, verbs, project_root=None, plan=()) -> tuple
 COMPACT_FLOOR = (0, 7, 21)  # the 0.7.21 floor: older OpenRig gets no keys
 GATE_TIMEOUT = 10  # seconds
 # Exact OpenRig versions whose added launch-line sources are known to carry no other PreCompact
-# hook (v0612 slice 22's proof, OPR.99.0.25.22, "Detection answers"). Any other is unknown-source.
-LAUNCH_LINE_KNOWN = ("0.7.30",)
+# hook: 0.7.30 by v0612 slice 22's live proof (OPR.99.0.25.22, "Detection answers"); each other by
+# v0620's static proof that its package names PreCompact only in openrig-core's plugin hook file,
+# with 0.7.30's one entry (OPR.99.0.38.4). Any other version is unknown-source.
+LAUNCH_LINE_KNOWN = (
+    "0.7.21",
+    "0.7.23",
+    "0.7.24",
+    "0.7.26",
+    "0.7.30",
+    "0.7.31",
+    "0.7.32",
+    "0.8.0",
+    "0.8.3",
+    "0.8.4",
+)
 POLICY_ENV = "OPENRIG_POLICIES_CLAUDE_COMPACTION_"
 RESTORE_SCRIPT = "skills/claude-compaction-restore/scripts/precompact-hook.mjs"
 RESTORE_RE = re.compile(

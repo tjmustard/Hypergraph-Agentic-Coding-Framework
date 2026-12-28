@@ -340,6 +340,73 @@ def test_check_5_names_a_skipped_seat(uct_wt, capsys, monkeypatch) -> None:
     assert lines(out)[5] == "FAIL"
     assert "seat spec-resolve@demo-hacf skipped (no role 'bogus' in roles.yml)" in out
     assert "no planned seat for role resolve" in out
+    assert "not-HACF" in out  # the note is shown even when check 5 fails
+
+
+def _add_custodian(self) -> None:
+    """A node with a profile that is no HACF role (a custodian seat), shaped as the fake's nodes."""
+    nodes = json.loads((self.fake / "ps.json").read_text())
+    (resolve,) = [n for n in nodes if n["logicalId"] == "spec.resolve"]
+    nodes.append(
+        {
+            **resolve,
+            "logicalId": "ops.custodian",
+            "canonicalSessionName": "custodian@demo-hacf",
+            "profile": "custodian",
+        }
+    )
+    (self.fake / "ps.json").write_text(json.dumps(nodes))
+
+
+def test_check_5_names_a_not_hacf_seat_and_passes(uct_wt, capsys, monkeypatch) -> None:
+    """(g) A seat whose role is not in roles.yml is named not-HACF, and check 5 passes (B111)."""
+    _after_setup(uct_wt, monkeypatch, _add_custodian)
+    assert uct_wt.main(["fixture"]) == 0
+    out = capsys.readouterr().out
+    assert lines(out)[5] == "PASS"
+    check_5 = next(line for line in out.splitlines() if line.startswith("PASS 5"))
+    assert (
+        "seat custodian@demo-hacf skipped (no role 'custodian' in roles.yml): not-HACF" in check_5
+    )
+
+
+def test_check_5_fails_a_seat_skipped_for_another_reason(
+    uct_wt, tmp_path, capsys, monkeypatch
+) -> None:
+    """(h) A seat skipped for any other reason still fails check 5 (the fix is not too broad)."""
+    uct = uct_wt
+    held = tmp_path / "held"
+    shutil.copytree(uct.REPO_ROOT / "openrig" / "hacf", held / "openrig" / "hacf")
+    script = held / "openrig" / "hacf" / "bin" / "seat-config-upgrade.py"
+    text = script.read_text(encoding="utf-8")
+    original = 'seat["skip"] = f"no role {role!r} in roles.yml"'
+    assert text.count(original) == 1
+    script.write_text(text.replace(original, 'seat["skip"] = f"held {role!r}"'), encoding="utf-8")
+    monkeypatch.setattr(uct, "SEAT_CONFIG", script)
+    _after_setup(uct, monkeypatch, _add_custodian)
+    assert uct.main(["fixture"]) == 1
+    out = capsys.readouterr().out
+    assert lines(out)[5] == "FAIL"
+    check_5 = next(line for line in out.splitlines() if line.startswith("FAIL 5"))
+    assert "seat custodian@demo-hacf skipped (held 'custodian')" in check_5
+    assert "not-HACF" not in check_5
+
+
+@pytest.mark.parametrize(
+    ("why", "not_hacf"),
+    [
+        ("no role 'custodian' in roles.yml", True),
+        ("no role None in roles.yml", True),
+        ("no role 'x' in roles.yml, and more", False),
+        ("rig seat status x --json unreadable", False),
+        ("held 'custodian'", False),
+    ],
+)
+def test_check_5_sorts_each_skip_kind(uct, why: str, not_hacf: bool) -> None:
+    """(i) Only a role missing from roles.yml is named not-HACF; every other reason is not."""
+    notes = uct.LiveTest.not_hacf_seats(f"seats (x):\n  s@demo-hacf: skipped ({why})\n")
+    assert notes == ([f"seat s@demo-hacf skipped ({why}): not-HACF"] if not_hacf else [])
+    assert bool(uct.NOT_HACF_SKIP_RE.fullmatch(why)) is not_hacf
 
 
 def test_f_the_fake_serves_only_the_recorded_shape(uct_wt, capsys, monkeypatch) -> None:

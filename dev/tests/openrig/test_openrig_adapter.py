@@ -8,6 +8,7 @@ replaced. Every file a test writes lives under tmp_path.
 from __future__ import annotations
 
 import ast
+import json
 import os
 import shutil
 import stat
@@ -117,6 +118,36 @@ def test_render_matches_fixture() -> None:
         assert yaml.safe_load(renderers[name]())["schema"] == schema
     sources = (OPENRIG_FIXTURE / "SOURCES.md").read_text(encoding="utf-8")
     assert "v0.6.13" in sources and hyper_openrig.RIG_COMMIT in sources
+
+
+def test_a_0_8_3_mission_yaml_differs_only_by_its_id_line() -> None:
+    """HACF's mission.yaml is rig's template up to 0.8.0; rig 0.8.3 adds one `id` line (R873).
+
+    HACF never writes that line, and a mission.yaml that rig 0.8.3 wrote keeps it through
+    `splice_mission_status` (OPR.99.0.36.1, US2).
+    """
+    base = FIXTURES_DIR / "openrig-compat"
+
+    def render(version: str) -> str:
+        raw = (base / version / "watched" / "missionManifest.tmpl").read_text(encoding="utf-8")
+        assert raw.startswith("`") and raw.endswith("`")
+        body = raw[1:-1]
+        body = body.replace("${JSON.stringify(name)}", json.dumps("m-083"))
+        return body.replace("${JSON.stringify(id)}", json.dumps("id-083"))
+
+    ours = hyper_openrig.render_mission_yaml("m-083")
+    assert render("0.8.0") == ours
+    new = render("0.8.3")
+    id_line = '  id: "id-083"\n'
+    assert new.count(id_line) == 1 and new.count('  name: "m-083"\n' + id_line) == 1
+    assert new.replace(id_line, "") == ours
+    spliced = hyper_openrig.splice_mission_status(new, "active")
+    assert spliced == new.replace("status: planned", "status: active")
+    assert yaml.safe_load(spliced)["metadata"] == {
+        "name": "m-083",
+        "id": "id-083",
+        "status": "active",
+    }
 
 
 @pytest.mark.parametrize("shape", sorted(MISSION_SHAPES))

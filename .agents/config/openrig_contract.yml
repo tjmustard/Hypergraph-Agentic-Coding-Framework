@@ -20,6 +20,8 @@ accepted:
   - {version: "0.7.31", integrity: "sha512-QGQidUchvpmHMlojuKwgvUdeNxzSZXC8ki6STIOZfLcR5QoTc4TNGwyB1gSFyIJesJQ9pbQaXQPYXExkQauWRw==", verdict: "openrig-compat-0.7.31-20261210T144718Z", accepted_by: person}
   - {version: "0.7.32", integrity: "sha512-qUicrSHZTrJ1b3eMnJpfbPu8f4u995y4E/+PJOBSNwDsFaeBlZoltlGAn/cZy65/8rrXjhcSAR3lY1ab8BjgBg==", verdict: "openrig-compat-0.7.32-20261212T142505Z", accepted_by: person}
   - {version: "0.8.0", integrity: "sha512-cttGGzBGMxjn7fE4kkregYoXSZ3CUk3z3AZ0uxbFqtxG0gjJ/pQaRFfllZfdGQUkKgdUNV6ugutNm3ICZU66kw==", verdict: "openrig-compat-0.8.0-20261219T160810Z", accepted_by: person}
+  - {version: "0.8.3", integrity: "sha512-PWbluPoO1pTxR9anZi58gJsCoBIOJ2lssFGtQ9ZTM+m9ihnyFYkzF2jPTMoOCmOqkcAN0i9DgOhNclA4VG4RZg==", verdict: "openrig-compat-0.8.3-20261222T142704Z", accepted_by: person}
+  - {version: "0.8.4", integrity: "sha512-EFf1SEnwVFOoXX/X2s9U9jXcgn7Lgfa3U56QZCvGDl8zC2K3ICYnIJQQ+GoWueCJ5gG+7RxIAAx/cZenmDB9ew==", verdict: "openrig-compat-0.8.4-20261227T142330Z", accepted_by: person}
 range:
   - {major: 0, minor: 7, min_patch: 16}
   - {major: 0, minor: 8, min_patch: 0}

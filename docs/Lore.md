@@ -266,9 +266,9 @@ need your call, and the commands to run in your lore session for records a newer
 fits (`plan --tag <tag> --place <id>...`, report `<tag>-place-<n>`). A record gets one place round
 per tag; issues found there wait for the next release.
 
-**The release check.** Where the folder holds a report, `hyper_readme.py`'s `check --release` exits 3
-when the previous release's report is missing; you choose between running the librarian and
-recording a skip.
+**The release check.** From a project's first report on, `hyper_readme.py`'s `check --release`
+exits 3 when the previous release's report is missing; a release before the first report is never
+asked for. You choose between running the librarian and recording a skip.
 
 **Budget.** The plan prints the estimated tokens before any subagent starts. Over budget, it stops
 and the lead asks you; no record is dropped to fit.

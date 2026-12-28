@@ -15,7 +15,8 @@ Dev only, not shipped. Both modes run checks 1-9 on throwaway copies and never w
   5 per spec copy: seat-config-upgrade.py plan exits 0 or 1 and prints its plan, which lists
     every role of the copied spec's rig.yaml members (a member's `profile`, else its `id`) and
     every HACF node of the rig, with none skipped (v0.6.6: a plan of zero seats no longer
-    passes); for each HACF seat whose resolved model (HACF's seat-config.yml
+    passes; v0.6.20: a seat skipped for "no role ... in roles.yml" is named as not-HACF and
+    does not fail); for each HACF seat whose resolved model (HACF's seat-config.yml
     and the copy's overrides.yml) differs from its `rig ps --nodes --full` model, the plan prints
     that seat's `model <role> <seat>:` line with its set-model (or `manual`) and rollback lines,
     the lead's block last (v0.6.6); apply exits 0
@@ -77,6 +78,8 @@ SEAT_RESOLVER = HACF_DIR / "bin" / "seat-config.py"
 MODEL_HEAD_RE = re.compile(r"^  model (\S+) (\S+): ", re.M)
 PLAN_SEAT_RE = re.compile(r"^  (\S+) \(([^)]+)\):$", re.M)
 PLAN_SKIP_RE = re.compile(r"^  (\S+): skipped \((.*)\)$", re.M)
+# seat-config-upgrade.py's skip for a node whose role is not in roles.yml: not a HACF seat (B111)
+NOT_HACF_SKIP_RE = re.compile(r"no role (?:'[^']*'|None) in roles\.yml")
 SHIMS = ("curl", "wget", "pip", "pip3", "uv", "uvx", "npx", "npm")
 BARE_ENTRY = {"type": "stdio", "command": "codebase-memory-mcp", "args": []}
 CHECKS = {
@@ -500,7 +503,8 @@ class CopyTest:
         Fails when (i) the plan lists zero seats, (ii) a role of the copied spec's rig.yaml
         members has no planned seat (without a copy: a roles.yml role; a copy listing no members
         fails), (iii) the planned seats are not the rig's HACF nodes (a roles.yml role) in number,
-        (iv) a seat is skipped.
+        (iv) a seat is skipped for any reason but "no role ... in roles.yml" (a not-HACF seat,
+        which `not_hacf_seats` names instead; B111).
         """
         roles = sorted(yaml.safe_load(ROLES_YML.read_text(encoding="utf-8"))["roles"])
         wanted = roles if copy is None else member_roles(copy / "rig.yaml")
@@ -513,7 +517,11 @@ class CopyTest:
         if not wanted:
             failures.append("the copied spec's rig.yaml lists no members")
         failures += [f"no planned seat for role {role}" for role in wanted if role not in have]
-        failures += [f"seat {session} skipped ({why})" for session, why in skipped]
+        failures += [
+            f"seat {session} skipped ({why})"
+            for session, why in skipped
+            if not NOT_HACF_SKIP_RE.fullmatch(why)
+        ]
         ps = run(["rig", "ps", "--nodes", "--rig", self.rig, "--full", "--json"], self.env)
         try:
             nodes = json.loads(ps.stdout) if ps.returncode == 0 else None
@@ -539,12 +547,24 @@ class CopyTest:
             )
         return failures + self.model_failures(plan_text, nodes, copy)
 
+    @staticmethod
+    def not_hacf_seats(plan_text: str) -> list[str]:
+        """The seats the plan skipped as not-HACF (no role in roles.yml): named, never a failure."""
+        return [
+            f"seat {session} skipped ({why}): not-HACF"
+            for session, why in PLAN_SKIP_RE.findall(plan_text)
+            if NOT_HACF_SKIP_RE.fullmatch(why)
+        ]
+
     def plan_apply(self, i: int, copy: Path, home: Path) -> Path | None:
         """Check 5 for one spec copy: plan, then apply; the backup dir apply printed."""
         plan = self.seat_config(home, "plan", "--live-spec", str(copy), "--rig", self.rig)
         self.save(f"plan-{copy.name}.txt", plan.stdout)
         planned = plan.returncode in (0, 1) and bool(plan.stdout.strip())
         gaps = self.coverage_failures(plan.stdout, copy)
+        others = self.not_hacf_seats(plan.stdout)
+        if others:
+            self.spec_notes[5].append(f"{copy.name}: " + "; ".join(others))
         if gaps:
             self.spec_notes[5].append(f"{copy.name}: " + "; ".join(gaps))
             self.spec_fail.add(5)
